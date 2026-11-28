@@ -22,9 +22,9 @@ from core.d1_prf_https_qualification_candidate import b64, decode
 from core.d1_prf_transport_candidate import no_duplicates, proof_bytes, exact
 
 SESSION_TABLE = "d1_physical_lab_session_candidate"
-LAB_HOST = "ep-frosty-tooth-b921hjv8-pooler.c-7.eu-central-1.aws.neon.tech"
-LAB_DB = "iamina925_empty"
-LAB_ROLE = "d1_safari_runtime"
+LAB_HOST = "ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech"
+LAB_DB = "iamina_physical_lab"
+LAB_ROLE = "d1_physical_runtime"
 
 
 def check_lab_database():
@@ -32,7 +32,8 @@ def check_lab_database():
     cfg = connection.settings_dict
     require(connection.vendor == "postgresql" and cfg["HOST"] == LAB_HOST
             and cfg["NAME"] == LAB_DB and cfg["USER"] == LAB_ROLE
-            and cfg.get("OPTIONS", {}).get("sslmode") == "verify-full")
+            and cfg.get("OPTIONS", {}).get("sslmode") == "verify-full"
+            and cfg.get("OPTIONS", {}).get("sslrootcert") == "system")
     with connection.cursor() as cur:
         cur.execute("SELECT current_database(), current_user, current_setting('server_version_num')::integer")
         name, role, version = cur.fetchone()

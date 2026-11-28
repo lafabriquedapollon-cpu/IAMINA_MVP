@@ -768,7 +768,7 @@ def test_physical_packaged_candidate_modules_exact():
         assert (STATIC/name).read_bytes()==(root/name).read_bytes()
 
 
-@pytest.mark.parametrize("variant",["valid","production","wrong_project","wrong_host","wrong_role","tls_unverified"])
+@pytest.mark.parametrize("variant",["valid","production","wrong_project","wrong_host","wrong_role","tls_unverified","legacy_role","wrong_db","wrong_db_host","wrong_root"])
 def test_physical_preview_settings_gate(monkeypatch,variant):
     import runpy
     host="iamina-d1-6-safari-django-preview-20261113-84yi058tz.vercel.app"
@@ -777,13 +777,17 @@ def test_physical_preview_settings_gate(monkeypatch,variant):
         "IAMINA_PHYSICAL_E2E":"synthetic-v1","IAMINA_D1_SAFARI_LAB_ONLY":"synthetic-preview-v1",
         "IAMINA_ENV":"development","VERCEL_URL":host,"IAMINA_PHYSICAL_OPERATOR_SHA256":"a"*64,
         "IAMINA_PHYSICAL_ISSUER_PKCS8":"a"*180,"SECRET_KEY":"test-only-secret-"+"x"*32,
-        "DATABASE_URL":"postgresql://d1_safari_runtime:unused@ep-frosty-tooth-b921hjv8-pooler.c-7.eu-central-1.aws.neon.tech/iamina925_empty?sslmode=verify-full&sslrootcert=system",
+        "DATABASE_URL":"postgresql://d1_physical_runtime:unused@ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech/iamina_physical_lab?sslmode=verify-full&sslrootcert=system",
     }
     if variant=="production":config["VERCEL_ENV"]="production"
     elif variant=="wrong_project":config["VERCEL_PROJECT_ID"]="wrong"
     elif variant=="wrong_host":config["VERCEL_URL"]="iamina-certified.vercel.app"
-    elif variant=="wrong_role":config["DATABASE_URL"]=config["DATABASE_URL"].replace("d1_safari_runtime","iamina925_empty_owner")
+    elif variant=="wrong_role":config["DATABASE_URL"]=config["DATABASE_URL"].replace("d1_physical_runtime","physical_lab_owner")
     elif variant=="tls_unverified":config["DATABASE_URL"]=config["DATABASE_URL"].replace("verify-full","require")
+    elif variant=="legacy_role":config["DATABASE_URL"]=config["DATABASE_URL"].replace("d1_physical_runtime","d1_safari_runtime")
+    elif variant=="wrong_db":config["DATABASE_URL"]=config["DATABASE_URL"].replace("/iamina_physical_lab?","/iamina925_empty?")
+    elif variant=="wrong_db_host":config["DATABASE_URL"]=config["DATABASE_URL"].replace("ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech","ep-frosty-tooth-b921hjv8-pooler.c-7.eu-central-1.aws.neon.tech")
+    elif variant=="wrong_root":config["DATABASE_URL"]=config["DATABASE_URL"].replace("sslrootcert=system","sslrootcert=wrong")
     for k,v in config.items():monkeypatch.setenv(k,v)
     if variant=="valid":
         module=runpy.run_module("amina.physical_lab_settings")

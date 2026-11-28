@@ -27,9 +27,9 @@ url=os.environ.get("DATABASE_URL","")
 parsed=urlsplit(url)
 params=parse_qs(parsed.query,keep_blank_values=True)
 require(parsed.scheme in ("postgres","postgresql") and
-        parsed.hostname=="ep-frosty-tooth-b921hjv8-pooler.c-7.eu-central-1.aws.neon.tech"
-        and parsed.port in (None,5432) and parsed.path=="/iamina925_empty"
-        and unquote(parsed.username or "")=="d1_safari_runtime"
+        parsed.hostname=="ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech"
+        and parsed.port in (None,5432) and parsed.path=="/iamina_physical_lab"
+        and unquote(parsed.username or "")=="d1_physical_runtime"
         and params.get("sslmode")==["verify-full"]
         and set(params)<=set(("sslmode","sslrootcert","channel_binding"))
         and params.get("sslrootcert")==["system"])
