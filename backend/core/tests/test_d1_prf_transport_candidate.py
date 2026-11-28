@@ -797,3 +797,114 @@ def test_physical_preview_settings_gate(monkeypatch,variant):
     else:
         with pytest.raises(ValueError,match="Physical lab configuration refused"):
             runpy.run_module("amina.physical_lab_settings")
+
+
+@pytest.mark.parametrize("variant",[
+    "valid", "missing_flag", "empty_flag", "wrong_flag", "missing_project",
+    "wrong_project", "missing_target", "production", "missing_vercel",
+    "missing_lab_marker", "host_only", "marker_only", "settings_only",
+    "wrong_db", "wrong_host", "missing_issuer",
+])
+def test_physical_wsgi_fails_closed_in_fresh_process(variant):
+    import os
+    import subprocess
+    import sys
+
+    # No inherited product settings, database URL or secrets. The deliberately
+    # unusable fixture password is never used: startup must not connect.
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR") if k in os.environ}
+    env.update({
+        "VERCEL": "1", "VERCEL_ENV": "preview",
+        "VERCEL_PROJECT_ID": "prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP",
+        "VERCEL_URL": "iamina-d1-6-safari-django-preview-20261113-84yi058tz.vercel.app",
+        "IAMINA_PHYSICAL_E2E": "synthetic-v1",
+        "IAMINA_D1_SAFARI_LAB_ONLY": "synthetic-preview-v1",
+        "IAMINA_ENV": "development",
+        "IAMINA_PHYSICAL_OPERATOR_SHA256": "a" * 64,
+        "IAMINA_PHYSICAL_ISSUER_PKCS8": "a" * 180,
+        "SECRET_KEY": "test-only-secret-" + "x" * 32,
+        "DATABASE_URL": "postgresql://d1_physical_runtime:unused@ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech/iamina_physical_lab?sslmode=verify-full&sslrootcert=system",
+        "DJANGO_SETTINGS_MODULE": "amina.vercel_settings",
+    })
+    changes = {
+        "missing_flag": {"IAMINA_PHYSICAL_E2E": None},
+        "empty_flag": {"IAMINA_PHYSICAL_E2E": ""},
+        "wrong_flag": {"IAMINA_PHYSICAL_E2E": "wrong"},
+        "missing_project": {"VERCEL_PROJECT_ID": None},
+        "wrong_project": {"VERCEL_PROJECT_ID": "other"},
+        "missing_target": {"VERCEL_ENV": None},
+        "production": {"VERCEL_ENV": "production"},
+        "missing_vercel": {"VERCEL": None},
+        "missing_lab_marker": {"IAMINA_D1_SAFARI_LAB_ONLY": None},
+        "host_only": {"VERCEL_PROJECT_ID": None, "IAMINA_PHYSICAL_E2E": None,
+                      "IAMINA_D1_SAFARI_LAB_ONLY": None},
+        "marker_only": {"VERCEL_PROJECT_ID": None, "IAMINA_PHYSICAL_E2E": None,
+                        "VERCEL_URL": None},
+        "settings_only": {"VERCEL_PROJECT_ID": None, "IAMINA_PHYSICAL_E2E": None,
+                          "VERCEL_URL": None, "IAMINA_D1_SAFARI_LAB_ONLY": None,
+                          "DJANGO_SETTINGS_MODULE": "amina.physical_lab_settings"},
+        "wrong_db": {"DATABASE_URL": "postgresql://other:unused@other.test/other?sslmode=verify-full&sslrootcert=system"},
+        "wrong_host": {"VERCEL_URL": "foreign.vercel.app"},
+        "missing_issuer": {"IAMINA_PHYSICAL_ISSUER_PKCS8": None},
+    }
+    for name, value in changes.get(variant, {}).items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
+    program = """
+import sys
+from django.db.backends.base.base import BaseDatabaseWrapper
+def forbidden_connection(*args, **kwargs):
+    raise AssertionError("unexpected database connection during startup")
+BaseDatabaseWrapper.connect = forbidden_connection
+try:
+    from api.index import app
+except ValueError as exc:
+    assert str(exc) == "Physical lab configuration refused"
+    assert "amina.vercel_settings" not in sys.modules
+    assert "amina.settings" not in sys.modules
+    print("PHYSICAL_WSGI_REFUSED")
+else:
+    from django.conf import settings
+    assert callable(app)
+    assert settings.SETTINGS_MODULE == "amina.physical_lab_settings"
+    assert settings.ROOT_URLCONF == "core.d1_physical_lab_web"
+    assert not settings.INSTALLED_APPS
+    assert "amina.vercel_settings" not in sys.modules
+    assert "amina.settings" not in sys.modules
+    print("PHYSICAL_WSGI_ISOLATED")
+"""
+    result = subprocess.run([sys.executable, "-c", program], env=env,
+        cwd=Path(__file__).resolve().parents[2], capture_output=True,
+        text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        "PHYSICAL_WSGI_ISOLATED" if variant == "valid" else "PHYSICAL_WSGI_REFUSED")
+
+
+@pytest.mark.parametrize("vercel,existing,expected",[
+    ("1", "amina.settings", "amina.vercel_settings"),
+    (None, None, "amina.settings"),
+    (None, "amina.custom_settings", "amina.custom_settings"),
+])
+def test_non_lab_wsgi_selection_unchanged(monkeypatch,vercel,existing,expected):
+    import os
+    import runpy
+    for name in ("IAMINA_PHYSICAL_E2E", "IAMINA_D1_SAFARI_LAB_ONLY",
+                 "VERCEL_PROJECT_ID", "VERCEL_URL", "VERCEL",
+                 "DJANGO_SETTINGS_MODULE"):
+        monkeypatch.delenv(name, raising=False)
+    if vercel is not None:
+        monkeypatch.setenv("VERCEL", vercel)
+        monkeypatch.setenv("VERCEL_PROJECT_ID", "other")
+        monkeypatch.setenv("VERCEL_URL", "other.vercel.app")
+    if existing is not None:
+        monkeypatch.setenv("DJANGO_SETTINGS_MODULE", existing)
+    calls = []
+    def fake_boot():
+        calls.append(os.environ.get("DJANGO_SETTINGS_MODULE"))
+        return "stub"
+    monkeypatch.setattr("django.core.wsgi.get_wsgi_application", fake_boot)
+    assert runpy.run_module("amina.wsgi", run_name="__wsgi_probe__")["application"] == "stub"
+    assert calls == [expected]
