@@ -181,6 +181,12 @@ for name, config in cases.items():
     result = subprocess.run([sys.executable, "-I", "-B", "-c", program, str(payload)],
                             cwd=payload, env=env, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, (name, result.stderr)
-    assert result.stdout.strip().startswith("ISOLATED " if name == "valid" else "REFUSED"), (name,result.stdout)
+    lines = result.stdout.strip().splitlines()
+    if name == "valid":
+        assert len(lines) == 2 and lines[0] == "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", (name, lines)
+        version = lines[1].removeprefix("ISOLATED ")
+        assert lines[1].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
+    else:
+        assert lines == ["REFUSED"], (name, lines)
     print("PHYSICAL_PACKAGE_CASE_PASS", name, result.stdout.strip())
 print("PHYSICAL_PACKAGE_PASS", len(cases), manifest["source_sha"], manifest["archive_sha256"])
