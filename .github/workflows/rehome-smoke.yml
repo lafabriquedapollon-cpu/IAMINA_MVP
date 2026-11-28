@@ -1673,6 +1673,28 @@ jobs:
             python -m playwright install --with-deps chromium webkit
             python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
           fi
+      - name: Build and qualify standalone physical lab without deployment
+        if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
+        run: |
+          set -euo pipefail
+          python scripts/build_physical_lab_package.py --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/physical-package"
+          python scripts/build_physical_lab_package.py --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/physical-package-repeat"
+          cmp "$RUNNER_TEMP/physical-package/physical-lab.zip" "$RUNNER_TEMP/physical-package-repeat/physical-lab.zip"
+          cmp "$RUNNER_TEMP/physical-package/manifest.json" "$RUNNER_TEMP/physical-package-repeat/manifest.json"
+          python -m venv "$RUNNER_TEMP/physical-package-venv"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip install --only-binary=:all: --no-deps -r "$RUNNER_TEMP/physical-package/payload/requirements.txt"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip check
+          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/physical-package"
+      - name: Upload qualified standalone source and manifest
+        if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: physical-lab-source-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/physical-package/physical-lab.zip
+            ${{ runner.temp }}/physical-package/manifest.json
+          if-no-files-found: error
+          retention-days: 14
 
   # Mandatory full OPFS restoration on a supporting platform; Linux must
   # independently attest supported restoration or exact fail-closed capability.
