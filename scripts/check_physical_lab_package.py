@@ -62,9 +62,14 @@ except ValueError as exc:
     print("REFUSED")
 else:
     from django.conf import settings
-    from django.test import Client
+    from django.test import Client, RequestFactory
     from wsgiref.util import setup_testing_defaults
-    from io import BytesIO
+    from io import BytesIO, StringIO
+    from contextlib import redirect_stderr
+    from unittest.mock import patch
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from core import d1_physical_lab_web as web
     from core.d1_physical_lab_web import MODULES
     import psycopg2
     from psycopg2.extensions import libpq_version, parse_dsn
@@ -121,6 +126,44 @@ else:
     assert client.get("/api/v1/patients", secure=True).status_code == 404
     assert client.get("/admin/", secure=True).status_code == 404
     assert client.get("/assets/../settings.py", secure=True).status_code != 200
+    # Direct RequestFactory calls exercise the asset boundary without the
+    # SecurityMiddleware redirect, with deliberately synthetic hostile values.
+    rf = RequestFactory()
+    host = settings.ALLOWED_HOSTS[0]
+    def req(**overrides):
+        args = {"HTTP_HOST": host, "HTTP_X_FORWARDED_PROTO": "https", "secure": True}
+        args.update(overrides)
+        return rf.get("/", **args)
+    def refused(request, code, name="index.html"):
+        captured = StringIO()
+        with redirect_stderr(captured):
+            result = web.asset(request, name)
+        assert result.status_code == 403 and result.content == b"Refused"
+        assert result["Cache-Control"] == "no-store"
+        assert "frame-ancestors 'none'" in result["Content-Security-Policy"]
+        assert captured.getvalue().strip() == "D1_PHYSICAL_ASSET_REFUSED " + code
+    refused(req(HTTP_X_FORWARDED_PROTO="http"), "BOUNDARY_HTTPS")
+    refused(req(HTTP_HOST="synthetic-host.invalid"), "BOUNDARY_HOST")
+    refused(req(HTTP_HOST=host + ":443"), "BOUNDARY_HOST")
+    refused(req(HTTP_FORWARDED="synthetic-marker"), "BOUNDARY_FORWARDED")
+    refused(req(HTTP_X_FORWARDED_HOST="synthetic-host.invalid"), "BOUNDARY_FORWARDED_HOST")
+    refused(req(HTTP_X_FORWARDED_PROTO="https,http"), "BOUNDARY_FORWARDED_PROTO")
+    refused(rf.post("/", secure=True, HTTP_HOST=host, HTTP_X_FORWARDED_PROTO="https"), "ASSET_METHOD")
+    refused(req(), "ASSET_ALLOWLIST", name="synthetic-marker")
+    with TemporaryDirectory() as empty:
+        with patch.object(web, "STATIC", Path(empty)):
+            refused(req(), "STATIC_MISSING")
+    with patch.object(Path, "read_bytes", side_effect=PermissionError("synthetic-marker")):
+        refused(req(), "STATIC_IO")
+    with patch.object(Path, "read_bytes", side_effect=RuntimeError("synthetic-marker")):
+        refused(req(), "STATIC_READ")
+    with patch("builtins.print", side_effect=OSError("synthetic-marker")):
+        assert web.asset(req(), "synthetic-marker").status_code == 403
+    captured = StringIO()
+    with redirect_stderr(captured):
+        good = web.asset(req())
+    assert good.status_code == 200 and not captured.getvalue()
+    print("PHYSICAL_ASSET_DIAGNOSTICS_PASS 13")
     print("ISOLATED", libpq_version())
 """
 cases = {

@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import secrets
+import sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -48,13 +49,21 @@ def protected(response):
     return response
 
 
-def boundary(request):
-    require(request.is_secure() and request.get_host() == settings.PHYSICAL_LAB_ORIGIN[8:])
+def boundary(request, *, mark=lambda _code: None):
+    # The optional marker is internal to the asset refusal diagnostic. These
+    # checks preserve the original short-circuit conditions and exact matches.
+    mark("BOUNDARY_HTTPS")
+    require(request.is_secure())
+    mark("BOUNDARY_HOST")
+    require(request.get_host() == settings.PHYSICAL_LAB_ORIGIN[8:])
     # Vercel includes x-forwarded-host at its TLS boundary. Never use it
     # to select an origin: accept only an exact redundant match.
-    require("HTTP_FORWARDED" not in request.META
-            and request.META.get("HTTP_X_FORWARDED_HOST",request.get_host())==request.get_host()
-            and request.META.get("HTTP_X_FORWARDED_PROTO","https")=="https")
+    mark("BOUNDARY_FORWARDED")
+    require("HTTP_FORWARDED" not in request.META)
+    mark("BOUNDARY_FORWARDED_HOST")
+    require(request.META.get("HTTP_X_FORWARDED_HOST",request.get_host())==request.get_host())
+    mark("BOUNDARY_FORWARDED_PROTO")
+    require(request.META.get("HTTP_X_FORWARDED_PROTO","https")=="https")
 
 
 def operator(request):
@@ -234,13 +243,34 @@ def api(request,action):
 
 
 def asset(request,name="index.html"):
+    stage = "BOUNDARY_HTTPS"
+    def mark(code):
+        nonlocal stage
+        stage = code
     try:
-        boundary(request)
-        require(request.method=="GET" and (name in MODULES or name in ("index.html","physical.css")))
+        boundary(request, mark=mark)
+        mark("ASSET_METHOD")
+        require(request.method=="GET")
+        mark("ASSET_ALLOWLIST")
+        require(name in MODULES or name in ("index.html","physical.css"))
+        mark("STATIC_READ")
         mime="text/html; charset=utf-8" if name.endswith(".html") else (
             "text/css; charset=utf-8" if name.endswith(".css") else "text/javascript; charset=utf-8")
-        return protected(HttpResponse((STATIC/name).read_bytes(),content_type=mime))
-    except Exception:
+        data = (STATIC/name).read_bytes()
+        mark("ASSET_RESPONSE")
+        return protected(HttpResponse(data,content_type=mime))
+    except Exception as exc:
+        # Emit one fixed stage code only; never log the path, host, headers,
+        # exception message, request body, credentials, or database details.
+        if stage == "STATIC_READ":
+            if isinstance(exc, FileNotFoundError):
+                stage = "STATIC_MISSING"
+            elif isinstance(exc, OSError):
+                stage = "STATIC_IO"
+        try:
+            print("D1_PHYSICAL_ASSET_REFUSED " + stage, file=sys.stderr, flush=True)
+        except Exception:
+            pass  # Logging failure must not alter the refusal.
         return protected(HttpResponse("Refused",status=403))
 
 
