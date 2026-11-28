@@ -62,7 +62,7 @@ except ValueError as exc:
     print("REFUSED")
 else:
     from django.conf import settings
-    from django.test import Client, RequestFactory
+    from django.test import Client, RequestFactory, override_settings
     from wsgiref.util import setup_testing_defaults
     from io import BytesIO, StringIO
     from contextlib import redirect_stderr
@@ -145,7 +145,8 @@ else:
     refused(req(HTTP_X_FORWARDED_PROTO="http"), "BOUNDARY_HTTPS")
     refused(req(HTTP_HOST="synthetic-host.invalid"), "BOUNDARY_HOST")
     refused(req(HTTP_HOST=host + ":443"), "BOUNDARY_HOST")
-    refused(req(HTTP_FORWARDED="synthetic-marker"), "BOUNDARY_FORWARDED")
+    # Forwarded itself is not trusted or parsed and is not a refusal trigger.
+    assert web.asset(req(HTTP_FORWARDED="synthetic-marker")).status_code == 200
     refused(req(HTTP_X_FORWARDED_HOST="synthetic-host.invalid"), "BOUNDARY_FORWARDED_HOST")
     refused(req(HTTP_X_FORWARDED_PROTO="https,http"), "BOUNDARY_FORWARDED_PROTO")
     refused(rf.post("/", secure=True, HTTP_HOST=host, HTTP_X_FORWARDED_PROTO="https"), "ASSET_METHOD")
@@ -164,6 +165,54 @@ else:
         good = web.asset(req())
     assert good.status_code == 200 and not captured.getvalue()
     print("PHYSICAL_ASSET_DIAGNOSTICS_PASS 13")
+    # Test the ignored header against both the asset path and the real POST
+    # boundary. No call below may establish a database connection.
+    forwarded_values = (
+        "",
+        'for=192.0.2.1;host=attacker.invalid;proto=http',
+        'for="malformed;host=attacker.invalid',
+        "for=192.0.2.1;proto=http, for=192.0.2.2;proto=https",
+    )
+    token = "b" * 64
+    token_hash = __import__("hashlib").sha256(token.encode("ascii")).hexdigest()
+    origin = "https://" + host
+    def post(forwarded, **overrides):
+        args = {
+            "secure": True, "HTTP_HOST": host,
+            "HTTP_X_FORWARDED_HOST": host, "HTTP_X_FORWARDED_PROTO": "https",
+            "HTTP_FORWARDED": forwarded, "HTTP_ORIGIN": origin,
+            "HTTP_SEC_FETCH_SITE": "same-origin", "HTTP_X_D1_OPERATOR": token,
+        }
+        args.update(overrides)
+        return rf.post("/physical/enroll-begin", data="{}", content_type="application/json", **args)
+    with override_settings(PHYSICAL_LAB_OPERATOR_HASH=token_hash):
+        for forwarded in forwarded_values:
+            asset_response = web.asset(req(HTTP_FORWARDED=forwarded))
+            assert asset_response.status_code == 200
+            assert asset_response.content == good.content
+            assert asset_response["Content-Security-Policy"] == good["Content-Security-Policy"]
+            assert web.post_body(post(forwarded)) == b"{}"
+        hostile = forwarded_values[1]
+        bad = (
+            {"HTTP_HOST": "attacker.invalid"},
+            {"HTTP_X_FORWARDED_PROTO": "http"},
+            {"HTTP_X_FORWARDED_HOST": "attacker.invalid"},
+            {"HTTP_X_FORWARDED_PROTO": "https,http"},
+            {"HTTP_ORIGIN": "https://attacker.invalid"},
+            {"HTTP_SEC_FETCH_SITE": "cross-site"},
+            {"HTTP_X_D1_OPERATOR": ""},
+            {"HTTP_X_D1_OPERATOR": "c" * 64},
+        )
+        with patch.object(web, "lab", side_effect=AssertionError("lab must not be reached")) as lab_mock:
+            for overrides in bad:
+                denied = web.api(post(hostile, **overrides), "enroll-begin")
+                assert denied.status_code == 403
+                assert denied.content == b'{"error": "D1_PHYSICAL_LAB_REFUSED"}'
+            lab_mock.assert_not_called()
+        refused(req(HTTP_FORWARDED=hostile, HTTP_HOST="attacker.invalid"), "BOUNDARY_HOST")
+        refused(req(HTTP_FORWARDED=hostile, HTTP_X_FORWARDED_HOST="attacker.invalid"), "BOUNDARY_FORWARDED_HOST")
+        refused(req(HTTP_FORWARDED=hostile, HTTP_X_FORWARDED_PROTO="https,http"), "BOUNDARY_FORWARDED_PROTO")
+    print("PHYSICAL_FORWARDED_POLICY_PASS 19")
     print("ISOLATED", libpq_version())
 """
 cases = {
@@ -183,9 +232,11 @@ for name, config in cases.items():
     assert result.returncode == 0, (name, result.stderr)
     lines = result.stdout.strip().splitlines()
     if name == "valid":
-        assert len(lines) == 2 and lines[0] == "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", (name, lines)
-        version = lines[1].removeprefix("ISOLATED ")
-        assert lines[1].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
+        assert len(lines) == 3 and lines[:2] == [
+            "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", "PHYSICAL_FORWARDED_POLICY_PASS 19"
+        ], (name, lines)
+        version = lines[2].removeprefix("ISOLATED ")
+        assert lines[2].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
     else:
         assert lines == ["REFUSED"], (name, lines)
     print("PHYSICAL_PACKAGE_CASE_PASS", name, result.stdout.strip())

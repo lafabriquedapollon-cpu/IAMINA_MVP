@@ -58,8 +58,9 @@ def boundary(request, *, mark=lambda _code: None):
     require(request.get_host() == settings.PHYSICAL_LAB_ORIGIN[8:])
     # Vercel includes x-forwarded-host at its TLS boundary. Never use it
     # to select an origin: accept only an exact redundant match.
-    mark("BOUNDARY_FORWARDED")
-    require("HTTP_FORWARDED" not in request.META)
+    # RFC 7239 Forwarded is deliberately ignored, even when contradictory.
+    # It is not a source of authority; the pinned origin, exact Host and
+    # independent HTTPS / X-Forwarded-* checks below remain mandatory.
     mark("BOUNDARY_FORWARDED_HOST")
     require(request.META.get("HTTP_X_FORWARDED_HOST",request.get_host())==request.get_host())
     mark("BOUNDARY_FORWARDED_PROTO")
