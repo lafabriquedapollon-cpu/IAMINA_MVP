@@ -22,7 +22,17 @@ assert not (payload / "amina/settings.py").exists()
 assert not (payload / "amina/vercel_settings.py").exists()
 assert not (payload / "amina/wsgi.py").exists()
 assert not (payload / "manage.py").exists()
-assert json.loads((payload / "vercel.json").read_text())["git"]["deploymentEnabled"] is False
+# Vercel's Django integration forwards the original path natively. Do not
+# reintroduce the legacy catch-all rewrite (or another routing override).
+config = json.loads((payload / "vercel.json").read_text())
+assert set(config) == {"$schema", "git", "regions", "functions"}, "native routing config drift"
+assert config["git"] == {"deploymentEnabled": False}
+assert config["functions"] == {
+    "api/index.py": {"maxDuration": 60, "includeFiles": "core/physical_lab_static/**"}
+}
+assert config["regions"] == ["cdg1"]
+assert "rewrites" not in config and "routes" not in config and "redirects" not in config
+print("PHYSICAL_NATIVE_ROUTING_CONFIG_PASS")
 base = {
     "VERCEL": "1", "VERCEL_ENV": "preview",
     "VERCEL_PROJECT_ID": "prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP",
@@ -53,6 +63,8 @@ except ValueError as exc:
 else:
     from django.conf import settings
     from django.test import Client
+    from wsgiref.util import setup_testing_defaults
+    from io import BytesIO
     from core.d1_physical_lab_web import MODULES
     import psycopg2
     from psycopg2.extensions import libpq_version, parse_dsn
@@ -67,6 +79,45 @@ else:
         result = client.get(path, secure=True)
         assert result.status_code == 200 and result["Cache-Control"] == "no-store", path
         assert "frame-ancestors 'none'" in result["Content-Security-Policy"]
+    # Exercise the exported WSGI app itself, as opposed to only Django's
+    # internal test client. Its original PATH_INFO must reach the resolver.
+    def request_wsgi(path):
+        environ = {}
+        setup_testing_defaults(environ)
+        environ.update({
+            "REQUEST_METHOD": "GET", "PATH_INFO": path, "SCRIPT_NAME": "",
+            "HTTP_HOST": settings.ALLOWED_HOSTS[0], "SERVER_NAME": settings.ALLOWED_HOSTS[0],
+            "SERVER_PORT": "443", "wsgi.url_scheme": "https",
+            "HTTP_X_FORWARDED_PROTO": "https", "wsgi.input": BytesIO(b""),
+        })
+        observed = {}
+        def start_response(status, headers, exc_info=None):
+            observed["status"] = int(status.split(" ", 1)[0])
+            observed["headers"] = dict(headers)
+        response = app(environ, start_response)
+        try:
+            body = b"".join(response)
+        finally:
+            if hasattr(response, "close"):
+                response.close()
+        return observed, body
+    for path in ["/"] + ["/assets/" + n for n in sorted(MODULES | {"physical.css"})]:
+        result, body = request_wsgi(path)
+        name = "index.html" if path == "/" else path.rsplit("/", 1)[-1]
+        from pathlib import Path
+        expected = (Path(sys.argv[1]) / "core/physical_lab_static" / name).read_bytes()
+        assert result["status"] == 200 and body == expected, path
+        assert result["headers"]["Cache-Control"] == "no-store"
+        assert "frame-ancestors 'none'" in result["headers"]["Content-Security-Policy"]
+    for path in ("/api/index.py", "/unknown-native-route", "/api/v1/patients", "/admin/"):
+        assert request_wsgi(path)[0]["status"] == 404, path
+    # A same-origin synthetic API request without the owner token must not
+    # reach the database or bypass authorization.
+    denied = client.post("/physical/enroll-begin", data="{}", content_type="application/json",
+                         secure=True, HTTP_ORIGIN="https://" + settings.ALLOWED_HOSTS[0],
+                         HTTP_SEC_FETCH_SITE="same-origin")
+    assert denied.status_code == 403
+    assert denied.json() == {"error": "D1_PHYSICAL_LAB_REFUSED"}
     assert client.get("/api/v1/patients", secure=True).status_code == 404
     assert client.get("/admin/", secure=True).status_code == 404
     assert client.get("/assets/../settings.py", secure=True).status_code != 200

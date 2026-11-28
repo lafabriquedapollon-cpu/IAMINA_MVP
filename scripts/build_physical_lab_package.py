@@ -51,7 +51,8 @@ VERCEL = {
     "regions": ["cdg1"],
     "functions": {"api/index.py": {"maxDuration": 60,
                                   "includeFiles": "core/physical_lab_static/**"}},
-    "rewrites": [{"source": "/(.*)", "destination": "/api/index.py"}],
+    # Native Django routing preserves PATH_INFO; a catch-all rewrite to
+    # /api/index.py changes it and causes every laboratory route to return 404.
 }
 GENERATED = {
     "api/__init__.py": b"",
