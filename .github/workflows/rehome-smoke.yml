@@ -1677,6 +1677,13 @@ jobs:
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         run: |
           set -euo pipefail
+          # Earlier Flutter/Django tests may leave generated files in this checkout.
+          # Preserve the builder's strict clean-tree gate using a fresh detached worktree.
+          package_source="$RUNNER_TEMP/physical-package-source"
+          git worktree add --detach "$package_source" "$EXPECTED_SHA"
+          test "$(git -C "$package_source" rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git -C "$package_source" status --porcelain --untracked-files=all)"
+          cd "$package_source"
           python scripts/build_physical_lab_package.py --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/physical-package"
           python scripts/build_physical_lab_package.py --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/physical-package-repeat"
           cmp "$RUNNER_TEMP/physical-package/physical-lab.zip" "$RUNNER_TEMP/physical-package-repeat/physical-lab.zip"
