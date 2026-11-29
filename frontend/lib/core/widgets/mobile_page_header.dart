@@ -7,11 +7,13 @@ import '../theme/app_theme.dart';
 class AminaPageExitButton extends StatelessWidget {
   final String fallbackRoute;
   final bool close;
+  final Future<void> Function()? onExit;
 
   const AminaPageExitButton({
     super.key,
     this.fallbackRoute = '/dashboard',
     this.close = false,
+    this.onExit,
   });
 
   @override
@@ -20,7 +22,12 @@ class AminaPageExitButton extends StatelessWidget {
     return IconButton(
       key: const ValueKey('amina-page-exit'),
       tooltip: close ? material.closeButtonTooltip : material.backButtonTooltip,
-      onPressed: () {
+      onPressed: () async {
+        final guardedExit = onExit;
+        if (guardedExit != null) {
+          await guardedExit();
+          return;
+        }
         final router = GoRouter.of(context);
         if (router.canPop()) {
           router.pop();

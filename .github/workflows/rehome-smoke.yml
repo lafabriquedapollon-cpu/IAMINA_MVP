@@ -3,7 +3,7 @@ name: IAMINA Rehome Smoke
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence]
+    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence, phase3/d4-a-save-once]
     paths:
       - '.github/workflows/rehome-smoke.yml'
       - 'backend/**'
@@ -2057,3 +2057,36 @@ jobs:
           path: ${{ runner.temp }}/d4-browser-proof/
           if-no-files-found: warn
           retention-days: 14
+
+  # Stacked D4-C tests never replace or cancel the D4-A run.
+  phase3-d4-c-navigation:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase3/d4-a-save-once' && github.head_ref == 'phase3/d4-c-navigation' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Attest exact source and pinned Flutter SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Check page route guard and D4 regression
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter test --no-pub --reporter expanded test/features/d4_c_page_exit_test.dart test/features/d4_a_save_once_test.dart test/features/add_log_sheet_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/add_log_decomposition_contract_test.dart
+          echo "D4_C_NAVIGATION_GATE_PASS source=$EXPECTED_SHA"

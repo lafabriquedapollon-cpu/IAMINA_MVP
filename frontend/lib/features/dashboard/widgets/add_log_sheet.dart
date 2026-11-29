@@ -96,10 +96,21 @@ class AddLogSheet extends StatefulWidget {
   });
 
   @override
-  State<AddLogSheet> createState() => _AddLogSheetState();
+  AddLogSheetState createState() => AddLogSheetState();
 }
 
-class _AddLogSheetState extends State<AddLogSheet> {
+class AddLogSheetState extends State<AddLogSheet> {
+  // The full-page header shares this guard; it must not route independently.
+  Future<void> requestExit() async {
+    if (_savedReceipt != null) {
+      _close();
+      return;
+    }
+    if (await _confirmLeave(AppLocalizations.of(context)!) && mounted) {
+      _close();
+    }
+  }
+
   final TextEditingController _glucoseController = TextEditingController();
   // The entry unit changes only this draft; changing it must not mutate the
   // patient's profile preference, legacy target bounds, or recorded readings.
@@ -538,13 +549,11 @@ class _AddLogSheetState extends State<AddLogSheet> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        if (await _confirmLeave(l10n) && mounted) _close();
+        await requestExit();
       },
       child: AddLogSurface(
         isPage: widget.isPage,
-        onBack: () async {
-          if (await _confirmLeave(l10n) && mounted) _close();
-        },
+        onBack: requestExit,
         primaryEvent: freeze(primaryEvent),
         detailsCard: freeze(detailsCard),
         saveBar: AddLogSaveBar(
