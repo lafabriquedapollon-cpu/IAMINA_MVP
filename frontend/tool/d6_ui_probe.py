@@ -1,5 +1,5 @@
 """D6-A synthetic UI only: real taps; independent byte checks, zero downloads."""
-import base64,csv,hashlib,http.server,io,json,os,re,threading,zipfile
+import base64,csv,hashlib,http.server,io,json,os,re,threading,zipfile,tempfile
 from pathlib import Path
 from functools import partial
 from datetime import datetime,timedelta
@@ -68,6 +68,10 @@ def exercise(browser,origin,locale,w,h,adversarial,dense=False):
         p=state()["preview"]
         assert p["owner"]==owner and p["format"]==fmt and p["rows"]==expected(owner,days,dense),p
         assert p["start"]==iso(END-timedelta(days=days)) and p["end"]==iso(END)
+        count=len(p["rows"]);missing=sum(v is None for _,v in p["rows"])
+        label=(f"Lignes : {count} · Mesures absentes : {missing}" if locale=="fr" else
+               f"عدد السطور: {count} · عدد القياسات غير المتوفرة: {missing}")
+        assert label in ui()["texts"],ui()["texts"]
         assert state()["agreed"] is False and not ui()["controls"]["d6-generate"]["enabled"]
         return p
     def check_result(owner,days,fmt):
@@ -103,7 +107,7 @@ def exercise(browser,origin,locale,w,h,adversarial,dense=False):
     try:
         page.goto(origin,wait_until="load")
         page.wait_for_function("typeof d6UiMount==='function'",timeout=60000)
-        page.evaluate("args=>d6UiMount(args[0],args[1])",[locale=="ar",dense])
+        page.evaluate("args=>d6UiMount(args[0],args[1],false)",[locale=="ar",dense])
         wait("u.state!==null && !!u.controls['d6-preview']")
         assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
         shot("initial")
@@ -190,8 +194,125 @@ def exercise(browser,origin,locale,w,h,adversarial,dense=False):
         except Exception:pass
     finally:ctx.close()
     return result
+def access_probe(pw,origin,locale,zoom=False):
+    # Separate evidence: native Chromium tab zoom, not CSS/pinch/text scaling.
+    # WebKit runs the browser accessibility-tree check at normal zoom only.
+    case=f"{ENGINE}-{locale}-{'browser-zoom' if zoom else 'aria'}"
+    folder=PROOF/"access";folder.mkdir(exist_ok=True)
+    result=dict(caseId=case,source=SOURCE,engine=ENGINE,locale=locale,frames=[])
+    blocked,errors,downloads=[],[],[]
+    ctx=None;browser=None
+    with tempfile.TemporaryDirectory(prefix="d6-access-") as tmp:
+        try:
+            if zoom:
+                ext=Path(tmp)/"extension";ext.mkdir()
+                (ext/"manifest.json").write_text(json.dumps({
+                    "manifest_version":3,"name":"D6 local CI zoom oracle","version":"1.0",
+                    "permissions":["tabs"],"background":{"service_worker":"worker.js"}
+                }))
+                (ext/"worker.js").write_text("// Local ephemeral CI oracle; no host access or network.\n")
+                ctx=pw.chromium.launch_persistent_context(str(Path(tmp)/"profile"),
+                    channel="chromium",headless=True,no_viewport=True,
+                    args=["--window-size=1280,900","--disable-background-networking",
+                          f"--disable-extensions-except={ext}",f"--load-extension={ext}"])
+                worker=next((w for w in ctx.service_workers if w.url.startswith("chrome-extension://")),None)
+                if worker is None:worker=ctx.wait_for_event("serviceworker",timeout=15000)
+                assert worker.url.startswith("chrome-extension://")
+            else:
+                browser=pw.chromium.launch() if ENGINE=="chromium" else pw.webkit.launch()
+                ctx=browser.new_context(viewport={"width":390,"height":844},locale=locale,service_workers="block")
+            def guard(route):
+                u=route.request.url
+                if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):route.continue_()
+                else:blocked.append(u);route.abort()
+            ctx.route("**/*",guard)
+            page=ctx.new_page()
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.on("download",lambda d:downloads.append(d.suggested_filename))
+            page.goto(origin,wait_until="load")
+            page.wait_for_function("typeof d6UiMount==='function'",timeout=60000)
+            page.evaluate("ar=>d6UiMount(ar,false,true)",locale=="ar")
+            page.wait_for_function("()=>JSON.parse(d6UiInspect()).controls['d6-preview']")
+            def metrics():return page.evaluate("()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio})")
+            def state():return page.evaluate("JSON.parse(d6UiInspect()).state")
+            def capture(name):
+                path=folder/f"{case}-{name}.png"
+                page.screenshot(path=str(path),animations="disabled",timeout=15000)
+                result["frames"].append(dict(file=path.name,sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+            result["before"]=metrics()
+            if zoom:
+                capture("100")
+                observed=worker.evaluate("""async origin=>{
+                  const tabs=await chrome.tabs.query({});
+                  const matches=tabs.filter(t=>t.url===origin+'/');
+                  if(matches.length!==1)throw Error('fixture tab not unique');
+                  const id=matches[0].id;
+                  const before=await chrome.tabs.getZoom(id);
+                  await chrome.tabs.setZoom(id,2);
+                  return {before,after:await chrome.tabs.getZoom(id)};
+                }""",origin)
+                assert observed=={"before":1,"after":2},observed
+                page.wait_for_function("b=>Math.abs(innerWidth*2-b.width)<=8 && Math.abs(devicePixelRatio/b.dpr-2)<0.05",arg=result["before"],timeout=15000)
+                result["tabZoom"]=observed
+                assert not [w.url for w in ctx.service_workers if not w.url.startswith("chrome-extension://")]
+            result["after"]=metrics()
+            names=({"preview":"Prévisualiser","generate":"Générer le prototype","confirm":"Je confirme toutes les lignes",
+                    "result":"Prototype généré en mémoire"} if locale=="fr" else
+                   {"preview":"معاينة","generate":"إنشاء النموذج","confirm":"أؤكد جميع سطور",
+                    "result":"تم إنشاء النموذج في الذاكرة"})
+            def button(label):return page.get_by_role("button",name=label,exact=True)
+            def tap(key):
+                # Use actual CSS-pixel pointer coordinates from the rendered Flutter surface.
+                for _ in range(40):
+                    u=page.evaluate("JSON.parse(d6UiInspect())")
+                    r=u["controls"].get(key)
+                    if r:
+                        vp=u["controls"]["d6-scroll"];m=metrics()
+                        x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                        top,bottom=max(0,vp["y"]),min(m["height"],vp["y"]+vp["h"])
+                        if 1<x<m["width"]-1 and top+1<y<bottom-1:
+                            page.mouse.click(x,y);page.wait_for_timeout(300);return
+                        page.mouse.move(m["width"]/2,(top+bottom)/2)
+                        page.mouse.wheel(0,max(-300,min(300,y-(top+bottom)/2)))
+                    page.wait_for_timeout(150)
+                raise AssertionError("unreachable "+key)
+            button(names["preview"]).wait_for(state="attached",timeout=15000)
+            tap("d6-format-xlsx");tap("d6-preview")
+            page.wait_for_function("()=>JSON.parse(d6UiInspect()).state.preview!==null")
+            # Browser role/name evidence, separate from the Flutter debug snapshot.
+            confirm=page.get_by_role("checkbox",name=re.compile(re.escape(names["confirm"])))
+            generate=button(names["generate"])
+            confirm.wait_for(state="attached",timeout=15000)
+            generate.wait_for(state="attached",timeout=15000)
+            assert not confirm.is_checked() and generate.is_disabled()
+            result["ariaBefore"]=page.locator("body").aria_snapshot(timeout=15000)
+            capture("preview")
+            tap("d6-confirm")
+            page.wait_for_function("()=>JSON.parse(d6UiInspect()).state.agreed===true")
+            assert confirm.is_checked() and generate.is_enabled()
+            result["ariaConfirmed"]=page.locator("body").aria_snapshot(timeout=15000)
+            tap("d6-generate")
+            page.wait_for_function("()=>JSON.parse(d6UiInspect()).state.result!==null")
+            assert state()["renders"]==1 and state()["preview"] is None and not state()["agreed"]
+            raw=base64.b64decode(state()["result"]["base64"],validate=True)
+            assert hashlib.sha256(raw).hexdigest()==state()["result"]["digest"]
+            wb=load_workbook(io.BytesIO(raw));ws=wb["Synthetic"]
+            assert [[ws.cell(i,1).value,ws.cell(i,2).value] for i in range(6,6+len(expected("alpha",21)))]==expected("alpha",21)
+            wb.close()
+            page.get_by_role("heading",name=names["result"],exact=True).wait_for(state="attached",timeout=15000)
+            result["ariaResult"]=page.locator("body").aria_snapshot(timeout=15000)
+            capture("result")
+            assert not blocked and not errors and not downloads and not page.evaluate("JSON.parse(d6UiInspect()).errors")
+            result["result"]="PASS"
+        except Exception as e:
+            result.update(result="FAIL",error=repr(e),blocked=blocked,pageErrors=errors)
+        finally:
+            if ctx:ctx.close()
+            if browser:browser.close()
+    return result
+
 def main():
-    results=[]
+    results=[];access=[]
     handler=partial(http.server.SimpleHTTPRequestHandler,directory=os.environ["D6_WEB"])
     with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -206,7 +327,14 @@ def main():
                                 r=exercise(browser,origin,locale,w,h,adversarial,dense)
                                 results.append(r);print(r["caseId"],r["result"],r.get("error",""),flush=True)
                 finally:browser.close()
+                for locale in ("fr","ar"):
+                    access.append(access_probe(pw,origin,locale))
+                    if ENGINE=="chromium":access.append(access_probe(pw,origin,locale,zoom=True))
         finally:server.shutdown();thread.join()
+    (PROOF/"access"/"report.json").write_text(json.dumps(access,ensure_ascii=False,indent=2),encoding="utf-8")
+    for a in access:print("D6_ACCESS",a["caseId"],a["result"],a.get("error",""),flush=True)
+    assert len(access)==(4 if ENGINE=="chromium" else 2) and all(a["result"]=="PASS" for a in access),access
+    print(f"D6_ACCESS_PASS source={SOURCE} engine={ENGINE} cases={len(access)}/{len(access)}")
     (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
     assert len(results)==24 and all(r["result"]=="PASS" for r in results)
     seen=set()

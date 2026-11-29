@@ -8,6 +8,7 @@ import 'package:amina/core/theme/app_theme.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'd6_personal_export_fixture.dart';
 
 @JS('d6UiMount')
@@ -17,6 +18,7 @@ external set _inspect(JSFunction f);
 
 final fixtureKey = GlobalKey<_PersonalFixtureScreenState>();
 final errors = <String>[];
+SemanticsHandle? _testSemantics;
 
 class PersonalFixtureScreen extends StatefulWidget {
   const PersonalFixtureScreen({super.key, required this.ar, required this.dense});
@@ -58,6 +60,10 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
   int _renders = 0;
   String t(String fr,String ar) => widget.ar ? ar : fr;
   String _formatLabel(PersonalFormat f) => f.name.toUpperCase();
+  String _summary(int count,int missing) => t(
+    'Lignes : $count · Mesures absentes : $missing',
+    'عدد السطور: $count · عدد القياسات غير المتوفرة: $missing');
+
   void _clear() {
     _session.revoke();
     _showDetails = false; _detailPage = 0;
@@ -186,7 +192,7 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
                   Text(_displayUtc(p.report.periodEndUtc),textDirection:TextDirection.ltr),
                   const SizedBox(height:12),
                   Semantics(liveRegion:true,child:Text(
-                    t('$count lignes · $missing mesures absentes','$count سطراً · $missing قياسات غير متوفرة'),
+                    _summary(count,missing),
                     key:const ValueKey('d6-summary'))),
                   TextButton(key:const ValueKey('d6-detail'),
                     onPressed:()=>setState(()=>_showDetails=!_showDetails),
@@ -278,7 +284,9 @@ Map<String,Object?> inspectUi() {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError=(details){errors.add(details.exceptionAsString());FlutterError.presentError(details);};
-  _mount=((JSBoolean ar, JSBoolean dense){
+  _mount=((JSBoolean ar, JSBoolean dense, JSBoolean semantics){
+    _testSemantics?.dispose();
+    _testSemantics = semantics.toDart ? SemanticsBinding.instance.ensureSemantics() : null;
     final arabic=ar.toDart;
     final denseFixture=dense.toDart;
     final base=AminaVisualLanguage.harmonize(AminaTheme.light);
