@@ -727,6 +727,27 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
                 return chain;
             };
         }""")
+        # CI205 proved that the per-character keyboard.type sequence can
+        # truncate a synthetic email (13/17 chars). Keep the actual browser
+        # focus, Tab and form submission, but insert each complete string as
+        # one real input action. Check the value without exporting it.
+        def enter_text(value, input_type):
+            matches = """expected => {
+                let e = document.activeElement;
+                while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+                return e?.tagName === 'INPUT' && e.type === expected.type
+                    && (expected.value === null || e.value === expected.value);
+            }"""
+            def await_match(expected_value):
+                for _ in range(100):
+                    if page.evaluate(matches, {"type":input_type,"value":expected_value}):
+                        return
+                    page.wait_for_timeout(50)
+                raise AssertionError("Synthetic editing control or complete input not observed")
+            await_match("")
+            page.keyboard.insert_text(value)
+            await_match(value)
+
         def login(owner):
             stage="guest"
             observations=[]
@@ -741,12 +762,12 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
                 stage="email"
                 fields.first.click()
                 observe("email_clicked")
-                page.keyboard.type(owner+"@example.invalid")
+                enter_text(owner+"@example.invalid","text")
                 observe("email_typed")
                 stage="password"
                 page.keyboard.press("Tab")
                 observe("tab")
-                page.keyboard.type("synthetic")
+                enter_text("synthetic","password")
                 observe("password_typed")
                 stage="submit"
                 # Retain the real form submission, not a direct JS login.
