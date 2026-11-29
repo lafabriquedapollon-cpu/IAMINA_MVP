@@ -20,7 +20,7 @@ from django.http import HttpResponse, JsonResponse
 from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
-from core.d1_physical_lab_candidate import DurablePhysicalSessions, SESSION_TABLE, check_lab_database
+from core.d1_physical_lab_candidate import DurablePhysicalSessions, SESSION_TABLE, check_lab_database, prepare_lab_connection
 from core.d1_prf_authority_candidate import ProvisionAuthority, Refused, VerifiedContext, TABLE, canonical, require, hex_id
 from core.d1_prf_https_qualification_candidate import b64, decode
 from core.d1_prf_transport_candidate import exact, no_duplicates
@@ -123,9 +123,11 @@ class LockedAuthority(ProvisionAuthority):
 
 
 class PhysicalLab:
-    def __init__(self, origin, issuer, guard, *, mark=lambda _code: None):
+    def __init__(self, origin, issuer, guard, *, mark=lambda _code: None,
+                 prepare_connection=None):
         self._mark = mark
-        self.sessions = DurablePhysicalSessions(origin,guard,mark=mark)
+        self.sessions = DurablePhysicalSessions(origin,guard,mark=mark,
+                                                prepare_connection=prepare_connection)
         self.issuer = issuer
         self.authority = LockedAuthority(issuer,origin)
 
@@ -251,10 +253,12 @@ def lab(*, mark=None):
         mark("ISSUER_DECODE")
     issuer=serialization.load_der_private_key(decode(settings.PHYSICAL_LAB_ISSUER),password=None)
     if mark is None:
-        return PhysicalLab(settings.PHYSICAL_LAB_ORIGIN,issuer,check_lab_database)
+        return PhysicalLab(settings.PHYSICAL_LAB_ORIGIN,issuer,check_lab_database,
+                           prepare_connection=prepare_lab_connection)
     mark("ISSUER_AND_ORIGIN")
     return PhysicalLab(settings.PHYSICAL_LAB_ORIGIN,issuer,
-                       lambda: check_lab_database(mark=mark),mark=mark)
+                       lambda: check_lab_database(mark=mark),mark=mark,
+                       prepare_connection=lambda: prepare_lab_connection(mark=mark))
 
 
 @csrf_exempt

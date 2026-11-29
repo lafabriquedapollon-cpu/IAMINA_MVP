@@ -276,6 +276,7 @@ else:
                 "OPTIONS":{"sslmode":"verify-full","sslrootcert":"system"}}
             conn.get_autocommit.return_value = True
             conn.in_atomic_block = False
+            conn.connection.info.ssl_in_use = True
             cur = conn.cursor.return_value.__enter__.return_value
             cur.fetchone.side_effect = [(db.LAB_DB,db.LAB_ROLE,160016), ("",None,None),
                                        (1000,), ("unknown","",None,None)]
@@ -307,6 +308,61 @@ else:
             with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",atomic):
                 diagnose(post(""),expected)
             count += 1
+        # Hosted connection diagnostics exercise the real web composition.
+        connection_cases = (
+            ("DB_ATOMIC", None),
+            ("DB_LIBPQ", None),
+            ("DB_OPEN_TLS_CERT", "certificate verify failed"),
+            ("DB_OPEN_AUTH", "password authentication failed"),
+            ("DB_OPEN_DNS", "could not translate host name"),
+            ("DB_OPEN_TIMEOUT", "timeout expired"),
+            ("DB_OPEN_NETWORK", "connection refused"),
+            ("DB_OPEN_UNKNOWN", "unclassified failure"),
+            ("DB_TLS_ACTIVE", None),
+            ("DB_AUTOCOMMIT", None),
+        )
+        for expected, detail in connection_cases:
+            conn,cur = fake_db()
+            atomic = MagicMock()
+            version = 150000 if expected == "DB_LIBPQ" else 160000
+            if expected == "DB_ATOMIC": conn.in_atomic_block = True
+            elif detail is not None: conn.ensure_connection.side_effect = OSError(detail + " " + sentinel)
+            elif expected == "DB_TLS_ACTIVE": conn.connection.info.ssl_in_use = False
+            elif expected == "DB_AUTOCOMMIT": conn.get_autocommit.return_value = False
+            with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",atomic), patch("psycopg2.extensions.libpq_version",return_value=version):
+                diagnose(post(""),expected)
+            atomic.assert_not_called()
+            conn.cursor.assert_not_called()
+            if expected in ("DB_ATOMIC","DB_LIBPQ"): conn.ensure_connection.assert_not_called()
+        # A bad hosted configuration must not attempt connection or SQL.
+        conn,cur = fake_db()
+        conn.settings_dict["OPTIONS"]["sslrootcert"] = "wrong"
+        with patch.object(db,"connection",conn):
+            diagnose(post(""),"DB_CONFIG")
+        conn.ensure_connection.assert_not_called()
+        conn.cursor.assert_not_called()
+        class AuthFailure(Exception):
+            pgcode = "28P01"
+        class DatabaseFailure(Exception):
+            pgcode = "3D000"
+        class CapacityFailure(Exception):
+            pgcode = "53300"
+        class UnavailableFailure(Exception):
+            pgcode = "57P03"
+        for error, expected in (
+            (AuthFailure(sentinel),"DB_OPEN_AUTH"),
+            (DatabaseFailure(sentinel),"DB_OPEN_DATABASE"),
+            (CapacityFailure(sentinel),"DB_OPEN_CAPACITY"),
+            (UnavailableFailure(sentinel),"DB_OPEN_UNAVAILABLE"),
+        ):
+            wrapped = RuntimeError(sentinel)
+            wrapped.__cause__ = error
+            conn,cur = fake_db()
+            conn.ensure_connection.side_effect = wrapped
+            with patch.object(db,"connection",conn):
+                diagnose(post(""),expected)
+            conn.cursor.assert_not_called()
+        print("PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 15")
         conn,cur = fake_db()
         captured = StringIO()
         with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",side_effect=lambda **kw:nullcontext()), redirect_stderr(captured):

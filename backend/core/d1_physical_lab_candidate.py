@@ -27,14 +27,65 @@ LAB_DB = "iamina_physical_lab"
 LAB_ROLE = "d1_physical_runtime"
 
 
-def check_lab_database(*, mark=lambda _code: None):
-    """Guard before any session-table SQL; no fallback to product inventory."""
+def check_lab_config(*, mark=lambda _code: None):
+    """Validate the exact hosted destination before opening a connection."""
     mark("DB_CONFIG")
     cfg = connection.settings_dict
     require(connection.vendor == "postgresql" and cfg["HOST"] == LAB_HOST
             and cfg["NAME"] == LAB_DB and cfg["USER"] == LAB_ROLE
             and cfg.get("OPTIONS", {}).get("sslmode") == "verify-full"
             and cfg.get("OPTIONS", {}).get("sslrootcert") == "system")
+
+
+
+def connection_failure_code(exc):
+    """Return only fixed hints; never emit exception text, DSN or attributes."""
+    # psycopg2 may expose no SQLSTATE for a failed initial connection.
+    cause = exc.__cause__ or exc
+    state = getattr(cause, "pgcode", None)
+    states = {"28P01":"DB_OPEN_AUTH", "28000":"DB_OPEN_AUTH",
+              "3D000":"DB_OPEN_DATABASE", "53300":"DB_OPEN_CAPACITY",
+              "57P03":"DB_OPEN_UNAVAILABLE"}
+    if type(state) is str and state in states:
+        return states[state]
+    # Match known libpq phrases internally, not arbitrary output. These are
+    # hints, not proof of a root cause; unknown text has one generic code.
+    detail = str(cause).lower()
+    for phrases, code in (
+        (("certificate verify failed", "certificate verification failed",
+          "does not match host name", "root certificate file",
+          "could not load root certificate"), "DB_OPEN_TLS_CERT"),
+        (("password authentication failed", "no password supplied"), "DB_OPEN_AUTH"),
+        (("could not translate host name", "name or service not known",
+          "temporary failure in name resolution"), "DB_OPEN_DNS"),
+        (("timeout expired", "connection timed out"), "DB_OPEN_TIMEOUT"),
+        (("connection refused", "network is unreachable",
+          "no route to host"), "DB_OPEN_NETWORK"),
+    ):
+        if any(phrase in detail for phrase in phrases):
+            return code
+    return "DB_OPEN_UNKNOWN"
+
+
+def prepare_lab_connection(*, mark=lambda _code: None):
+    check_lab_config(mark=mark)
+    mark("DB_LIBPQ")
+    from psycopg2.extensions import libpq_version
+    # The special system trust-store selector requires libpq >= 16.
+    require(libpq_version() >= 160000)
+    mark("DB_OPEN")
+    try:
+        connection.ensure_connection()
+    except Exception as exc:
+        mark(connection_failure_code(exc))
+        raise
+    mark("DB_TLS_ACTIVE")
+    require(connection.connection.info.ssl_in_use is True)
+
+
+def check_lab_database(*, mark=lambda _code: None):
+    """Guard before any session-table SQL; no fallback to product inventory."""
+    check_lab_config(mark=mark)
     mark("DB_CONNECT")
     with connection.cursor() as cur:
         mark("DB_IDENTITY_QUERY")
@@ -50,8 +101,10 @@ class DurablePhysicalSessions:
     One row per synthetic owner, one outstanding challenge, one current session.
     Challenge and replay state survive process replacement. No runtime INSERT.
     """
-    def __init__(self, origin, check_database, *, mark=lambda _code: None):
+    def __init__(self, origin, check_database, *, mark=lambda _code: None,
+                 prepare_connection=None):
         self._mark = mark
+        self.prepare_connection = prepare_connection
         u = urlsplit(origin)
         require(u.scheme == "https" and u.hostname and not u.username
                 and origin == "https://" + u.hostname)
@@ -60,9 +113,18 @@ class DurablePhysicalSessions:
     def _locked(self, owner, work):
         self._mark("DB_OWNER")
         require(type(owner) is int and owner in (900001,900002))
-        # get_autocommit may itself establish the first TLS connection.
-        self._mark("DB_AUTOCOMMIT")
-        require(connection.get_autocommit() and not connection.in_atomic_block)
+        if self.prepare_connection is not None:
+            self._mark("DB_ATOMIC")
+            require(not connection.in_atomic_block)
+            self.prepare_connection()
+            self._mark("DB_AUTOCOMMIT")
+            require(connection.get_autocommit())
+            self._mark("DB_ATOMIC")
+            require(not connection.in_atomic_block)
+        else:
+            # Preserve the loopback adapter contract.
+            self._mark("DB_AUTOCOMMIT")
+            require(connection.get_autocommit() and not connection.in_atomic_block)
         self.check_database()
         self._mark("DB_TRANSACTION_ENTER")
         with transaction.atomic(durable=True):
