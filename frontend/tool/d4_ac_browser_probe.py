@@ -9,6 +9,7 @@ import traceback
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import threading
 from contextlib import contextmanager
@@ -174,6 +175,7 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
                   end:typeof e.selectionEnd==="number"?e.selectionEnd:null,connected:e.isConnected};
               };
               const active=()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return describe(a);};
+              window.__d4InputActive=active;
               for(const type of ["focusin","focusout","keydown","keypress","beforeinput","input","keyup","compositionstart","compositionend","selectionchange"]){
                 document.addEventListener(type,e=>{
                   if(events.length>=400)return;
@@ -185,6 +187,11 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
                 },true);
               }
             }""")
+        if observation and semantics:
+            name='قياس الغلوكوز، إدخال رقمي' if locale=='ar' else 'Glycémie, saisie numérique'
+            field=page.get_by_role('textbox',name=re.compile(re.escape(name)))
+            assert field.count()==1, page.locator('body').aria_snapshot()
+            result['entryAriaBefore']=page.locator('body').aria_snapshot()
         tap("glucose-input")
         if observation:
             result.setdefault("entryTrace",[]).append(dict(step="tap",ui=ui()))
@@ -207,8 +214,16 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
             page.wait_for_timeout(200)
             result["entryTrace"].append(dict(step="typed",ui=ui()))
             result["inputEvents"]=page.evaluate("window.__d4InputEvents")
+            result['inputEnd']=page.evaluate('window.__d4InputActive()')
         until("v => JSON.parse(d4Ui())['glucose-input']?.text === v", str(value))
         control("save-log-button", True)
+        if observation and semantics:
+            assert field.count()==1, page.locator('body').aria_snapshot()
+            result['entryAriaAfter']=page.locator('body').aria_snapshot()
+            events=[e for e in result['inputEvents'] if e['event']=='input' and e['trusted'] and e['target'] and e['target']['tag']=='INPUT']
+            ids={e['target']['id'] for e in events}
+            assert len(ids)==1 and result['inputEnd']['id'] in ids, ('semantic editor replaced',events,result['inputEnd'])
+            assert events[-1]['target']['value']==str(value) and result['inputEnd']['value']==str(value), ('DOM/controller mismatch',events,result['inputEnd'])
     try:
         page.goto(origin, wait_until="load")
         until("typeof d4Mount === 'function'")
@@ -462,6 +477,8 @@ def main():
     assert len(candidate) == 24 and all(r["result"] == "PASS" for r in candidate)
     assert len(baseline) == 8 and all(r["result"] == "OBSERVED" for r in baseline)
     print(f"D4_AC_BROWSER_PASS source={SOURCE} engine={ENGINE} candidate=24/24 baseline=8/8")
+    assert all(item['result']=='PASS' for item in observations+diagnostics), [(item['case'],item.get('stage'),item.get('error')) for item in observations+diagnostics if item['result']!='PASS']
+    print(f"D4_ACCESS_GATE_PASS source={SOURCE} engine={ENGINE} cases={len(observations)+len(diagnostics)}/{len(observations)+len(diagnostics)}")
 
 if __name__ == "__main__":
     main()
