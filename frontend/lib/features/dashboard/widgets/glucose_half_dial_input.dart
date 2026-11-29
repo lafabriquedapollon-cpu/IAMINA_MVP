@@ -240,6 +240,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                         onPointerMove: (event) =>
                             _selectArc(event.localPosition, size),
                         child: Semantics(
+                        container: true,
                         label: _copy(context,
                           'Sélecteur de glycémie par demi-cercle',
                           'Semicircle glucose input',
@@ -287,7 +288,11 @@ class GlucoseHalfDialInput extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          TextField(
+                          Semantics(
+                            container: true,
+                            label: _copy(context, 'Glycémie, saisie numérique',
+                              'Glucose, numeric input', 'قياس الغلوكوز، إدخال رقمي'),
+                            child: TextField(
                             key: const Key('glucose-input'),
                             controller: controller,
                             textAlign: TextAlign.center,
@@ -312,6 +317,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                               hintStyle: TextStyle(color: colors.onSurfaceVariant),
                             ),
                             onChanged: onTextChanged,
+                            ),
                           ),
                           const SizedBox(height: 5),
                           Row(
