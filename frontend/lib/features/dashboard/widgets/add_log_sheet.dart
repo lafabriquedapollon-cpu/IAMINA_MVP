@@ -122,6 +122,11 @@ class _AddLogSheetState extends State<AddLogSheet> {
   DateTime _selectedTime = DateTime.now();
   bool _mealExpanded = false;
   bool _saving = false;
+  bool _saveFailed = false;
+  String _draftUuid = const Uuid().v4();
+  LogEntriesCompanion? _pendingSave;
+  PostSaveReceiptData? _pendingReceipt;
+  AppDatabase? _pendingDb;
   bool _isSick = false;
   bool _isStressed = false;
   bool _isActive = false;
@@ -509,6 +514,26 @@ class _AddLogSheetState extends State<AddLogSheet> {
       onBadSleepChanged: (value) => setState(() => _badSleep = value),
     );
 
+    final frozen = _saving || _pendingSave != null;
+    final sessionChanged = _pendingDb != null && !identical(_pendingDb, db);
+    final retrying = _pendingSave != null;
+    final saveNotice = sessionChanged
+        ? _voiceCopy(
+            'Session modifiée. Enregistrement refusé.',
+            'Session changed. Save refused.',
+            'تغيرت الجلسة. تم رفض الحفظ.',
+          )
+        : _saveFailed
+            ? _voiceCopy(
+                'Enregistrement non confirmé. Réessaie sans modifier la mesure.',
+                'Save not confirmed. Retry without changing the reading.',
+                'لم يتم تأكيد الحفظ. أعد المحاولة دون تغيير القياس.',
+              )
+            : null;
+    Widget freeze(Widget child) => ExcludeFocus(
+      excluding: frozen,
+      child: AbsorbPointer(absorbing: frozen, child: child),
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -520,11 +545,16 @@ class _AddLogSheetState extends State<AddLogSheet> {
         onBack: () async {
           if (await _confirmLeave(l10n) && mounted) _close();
         },
-        primaryEvent: primaryEvent,
-        detailsCard: detailsCard,
+        primaryEvent: freeze(primaryEvent),
+        detailsCard: freeze(detailsCard),
         saveBar: AddLogSaveBar(
           saving: _saving,
-          enabled: _mgdlGlucose(unit) != null && !_mealVoiceBusy,
+          enabled: !sessionChanged &&
+              (retrying || (_mgdlGlucose(unit) != null && !_mealVoiceBusy)),
+          notice: saveNotice,
+          retryLabel: retrying
+              ? _voiceCopy('Réessayer', 'Retry', 'إعادة المحاولة')
+              : null,
           onSave: () => _saveLog(db, unit, l10n),
         ),
       ),
@@ -599,6 +629,12 @@ class _AddLogSheetState extends State<AddLogSheet> {
     String unit,
     AppLocalizations l10n,
   ) async {
+    if (_saving || _savedReceipt != null) return;
+    if (_pendingDb != null && !identical(_pendingDb, db)) {
+      // The current session cannot reconcile a different database's draft.
+      // The inline notice is rendered from the session mismatch.
+      return;
+    }
     if (_mealVoiceBusy) {
       _message(
         _voiceCopy(
@@ -610,77 +646,97 @@ class _AddLogSheetState extends State<AddLogSheet> {
       return;
     }
 
-    final glucose = _displayGlucose();
-    final mgdl = _mgdlGlucose(unit);
-    if (glucose == null ||
-        !glucose.isFinite ||
-        mgdl == null ||
-        !mgdl.isFinite ||
-        mgdl <= 0) {
-      _message(l10n.journalInvalidGlucose);
-      return;
-    }
-
-    if (!await _confirmLowGlucose(mgdl, l10n) || !mounted) return;
-
-    setState(() => _saving = true);
+    // Acquire the lock synchronously before any confirmation or database await.
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _saving = true;
+      _saveFailed = false;
+    });
     try {
-      final note = _mealNoteController.text.trim();
-      await db
-          .into(db.logEntries)
-          .insert(
-            LogEntriesCompanion.insert(
-              createdAt: DateTime.now(),
-              bloodSugar: mgdl,
-              insulinUnits: const drift.Value(null),
-              glycemicContext: drift.Value(_glycemicContext),
-              mealType: drift.Value(_mealType),
-              mealDescription: drift.Value(note.isEmpty ? null : note),
-              mealItemsJson: drift.Value(
-                encodeMealItemIds(_selectedMealItemIds),
-              ),
-              mealPortionsJson: drift.Value(
-                encodeMealPortionSelections(_mealPortionSelections.values),
-              ),
-              clientUuid: const Uuid().v4(),
-              loggedAt: drift.Value(_selectedTime),
-              isSick: drift.Value(_isSick),
-              isStressed: drift.Value(_isStressed),
-              isTired: const drift.Value(false),
-              isActive: drift.Value(_isActive),
-              sleepQuality: drift.Value(_badSleep ? 'bad' : null),
-              fatigueLevel: const drift.Value(null),
-            ),
-          );
+      if (_pendingSave == null) {
+        final glucose = _displayGlucose();
+        final mgdl = _mgdlGlucose(unit);
+        if (glucose == null ||
+            !glucose.isFinite ||
+            mgdl == null ||
+            !mgdl.isFinite ||
+            mgdl <= 0) {
+          _message(l10n.journalInvalidGlucose);
+          return;
+        }
+        final note = _mealNoteController.text.trim();
+        final snapshot = LogEntriesCompanion.insert(
+          createdAt: DateTime.now(),
+          bloodSugar: mgdl,
+          insulinUnits: const drift.Value(null),
+          glycemicContext: drift.Value(_glycemicContext),
+          mealType: drift.Value(_mealType),
+          mealDescription: drift.Value(note.isEmpty ? null : note),
+          mealItemsJson: drift.Value(
+            encodeMealItemIds(_selectedMealItemIds),
+          ),
+          mealPortionsJson: drift.Value(
+            encodeMealPortionSelections(_mealPortionSelections.values),
+          ),
+          clientUuid: _draftUuid,
+          loggedAt: drift.Value(_selectedTime),
+          isSick: drift.Value(_isSick),
+          isStressed: drift.Value(_isStressed),
+          isTired: const drift.Value(false),
+          isActive: drift.Value(_isActive),
+          sleepQuality: drift.Value(_badSleep ? 'bad' : null),
+          fatigueLevel: const drift.Value(null),
+        );
+        final receipt = PostSaveReceiptData(
+          glucose: glucose,
+          unit: unit,
+          timeLabel: addLogTimeLabel(l10n, _selectedTime),
+          measurementContextLabel: _glycemicContext == null
+              ? null
+              : addLogContextLabel(l10n, _glycemicContext!),
+          mealTypeLabel: _mealType == null
+              ? null
+              : addLogMealLabel(l10n, _mealType!),
+          additionalContextLabels: <String>[
+            if (_isSick) l10n.journalSick,
+            if (_isStressed) l10n.journalUnusualStress,
+            if (_isActive) l10n.journalPhysicalActivity,
+            if (_badSleep) l10n.journalPoorSleep,
+          ],
+        );
+ 
+        if (!await _confirmLowGlucose(mgdl, l10n) || !mounted) return;
+        if (!identical(context.read<AppDatabase>(), db)) return;
+        _pendingSave = snapshot;
+        _pendingReceipt = receipt;
+        _pendingDb = db;
+      }
 
-      final receipt = PostSaveReceiptData(
-        glucose: glucose,
-        unit: unit,
-        timeLabel: addLogTimeLabel(l10n, _selectedTime),
-        measurementContextLabel: _glycemicContext == null
-            ? null
-            : addLogContextLabel(l10n, _glycemicContext!),
-        mealTypeLabel: _mealType == null
-            ? null
-            : addLogMealLabel(l10n, _mealType!),
-        additionalContextLabels: <String>[
-          if (_isSick) l10n.journalSick,
-          if (_isStressed) l10n.journalUnusualStress,
-          if (_isActive) l10n.journalPhysicalActivity,
-          if (_badSleep) l10n.journalPoorSleep,
-        ],
-      );
-
-      if (!mounted) return;
-      HapticFeedback.mediumImpact();
+      // A lost acknowledgement retains exactly the same immutable snapshot.
+      // A retry may not select another database or create a new UUID.
+      if (!mounted || !identical(context.read<AppDatabase>(), db) ||
+          !identical(_pendingDb, db)) return;
+      await db.saveManualLogOnce(_pendingSave!);
+      if (!mounted || !identical(context.read<AppDatabase>(), db)) return;
+      final receipt = _pendingReceipt!;
       _clearDraftForNextEntry();
       setState(() => _savedReceipt = receipt);
+      unawaited(HapticFeedback.mediumImpact());
+    } catch (_) {
+      if (mounted && identical(context.read<AppDatabase>(), db)) {
+        setState(() => _saveFailed = true);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   void _clearDraftForNextEntry() {
+    _saveFailed = false;
+    _pendingSave = null;
+    _pendingReceipt = null;
+    _pendingDb = null;
+    _draftUuid = const Uuid().v4();
     _glucoseController.clear();
     _canonicalUnitSwitchMgdl = null;
     _canonicalUnitSwitchText = null;
@@ -712,6 +768,7 @@ class _AddLogSheetState extends State<AddLogSheet> {
   }
 
   Future<bool> _confirmLeave(AppLocalizations l10n) async {
+    if (_saving) return false;
     if (_mealVoiceBusy) {
       _message(
         _voiceCopy(
@@ -722,12 +779,16 @@ class _AddLogSheetState extends State<AddLogSheet> {
       );
       return false;
     }
-    if (!_hasUnsavedData) return true;
+    if (!_hasUnsavedData && _pendingSave == null) return true;
     final leave = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.journalDiscardTitle),
-        content: Text(l10n.journalDiscardBody),
+        content: Text(_pendingSave == null ? l10n.journalDiscardBody : _voiceCopy(
+          'La sauvegarde a peut-être abouti. Vérifie le journal avant de saisir à nouveau cette mesure.',
+          'The save may have completed. Check the journal before entering this reading again.',
+          'ربما اكتمل الحفظ. تحقق من السجل قبل إدخال هذا القياس مجددًا.',
+        )),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -740,10 +801,11 @@ class _AddLogSheetState extends State<AddLogSheet> {
         ],
       ),
     );
-    return leave == true;
+    return leave == true && !_saving;
   }
 
   void _close() {
+    if (_saving) return;
     if (widget.isPage) {
       GoRouter.of(context).go('/dashboard');
     } else {

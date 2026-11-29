@@ -3,7 +3,7 @@ name: IAMINA Rehome Smoke
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main, migration/iamina-snapshot-20261123]
+    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence]
     paths:
       - '.github/workflows/rehome-smoke.yml'
       - 'backend/**'
@@ -1959,3 +1959,101 @@ jobs:
             test "${!key}" = success
           done
           echo "D1_D5_CONVERGENCE_PASS 8/8 source=$EXPECTED_SHA"
+
+  # D4-A is isolated from the physical lab and from deployment.
+  phase3-d4-a:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase2/d1-d5-convergence' && github.head_ref == 'phase3/d4-a-save-once' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Attest exact source and pinned Flutter SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Verify D4 exact-once behavior and existing form contracts
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter test --no-pub --reporter expanded test/features/d4_a_save_once_test.dart test/features/add_log_sheet_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/add_log_decomposition_contract_test.dart
+          echo "D4_A_SYNTHETIC_GATE_PASS source=$EXPECTED_SHA"
+
+  # Isolated browser probe; the product entrypoint is never built or deployed here.
+  phase3-d4-a-browser:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase2/d1-d5-convergence' && github.head_ref == 'phase3/d4-a-save-once' }}
+    needs: phase3-d4-a
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Attest source and pinned SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Build isolated candidate and exact before UI
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_a_browser_probe.dart --output="$RUNNER_TEMP/d4-after"
+          before=96ddf854d4a7ff334fe44269a3af61fc995df3df
+          test "$(git rev-parse "$before^{commit}")" = "$before"
+          git merge-base --is-ancestor "$before" "$EXPECTED_SHA"
+          paths=(lib/features/dashboard/widgets/add_log_sheet.dart lib/features/dashboard/widgets/add_log_view.dart)
+          restore() { git restore --source="$EXPECTED_SHA" -- "${paths[@]}"; }
+          trap restore EXIT
+          for path in "${paths[@]}"; do git show "$before:frontend/$path" > "$path"; done
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_a_browser_probe.dart --output="$RUNNER_TEMP/d4-before"
+          restore
+          trap - EXIT
+          git diff --exit-code -- "${paths[@]}" pubspec.lock
+      - name: Install pinned browser harness
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d4-venv"
+          "$RUNNER_TEMP/d4-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d4-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Run real browser probe
+        env:
+          D4_BEFORE_WEB: ${{ runner.temp }}/d4-before
+          D4_AFTER_WEB: ${{ runner.temp }}/d4-after
+        run: |
+          "$RUNNER_TEMP/d4-venv/bin/python" frontend/tool/d4_a_browser_probe.py
+      - name: Preserve browser evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d4-a-browser-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/d4-browser-proof/
+          if-no-files-found: warn
+          retention-days: 14

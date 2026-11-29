@@ -357,6 +357,66 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// D4-A: reconcile an exact in-memory manual save attempt against its UUID.
+  /// No upsert, no mutation of an existing row, no durable draft storage.
+  Future<void> saveManualLogOnce(LogEntriesCompanion draft) async {
+    if (!draft.clientUuid.present ||
+        !draft.createdAt.present ||
+        !draft.bloodSugar.present ||
+        !draft.bloodSugar.value.isFinite ||
+        draft.bloodSugar.value <= 0 ||
+        !RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+            .hasMatch(draft.clientUuid.value) ||
+        draft.id.present ||
+        draft.source.present ||
+        draft.syncStatus.present ||
+        draft.syncAttempts.present ||
+        draft.errorSync.present ||
+        (draft.insulinUnits.present && draft.insulinUnits.value != null)) {
+      throw StateError('D4 manual save refused');
+    }
+    T valueOr<T>(Value<T> value, T fallback) =>
+        value.present ? value.value : fallback;
+    // Drift's existing SQLite schema stores timestamps at second precision.
+    int? seconds(DateTime? date) =>
+        date == null ? null : date.millisecondsSinceEpoch ~/ 1000;
+    bool matches(LogEntryData row) =>
+        row.clientUuid == draft.clientUuid.value &&
+        seconds(row.createdAt) == seconds(draft.createdAt.value) &&
+        row.bloodSugar == draft.bloodSugar.value &&
+        row.insulinUnits == null &&
+        row.source == 'manual' &&
+        row.glycemicContext == valueOr(draft.glycemicContext, null) &&
+        row.mealType == valueOr(draft.mealType, null) &&
+        row.mealDescription == valueOr(draft.mealDescription, null) &&
+        row.mealItemsJson == valueOr(draft.mealItemsJson, null) &&
+        row.mealPortionsJson == valueOr(draft.mealPortionsJson, null) &&
+        seconds(row.loggedAt) == seconds(valueOr(draft.loggedAt, null)) &&
+        row.fatigueLevel == valueOr(draft.fatigueLevel, null) &&
+        row.isSick == valueOr(draft.isSick, false) &&
+        row.isStressed == valueOr(draft.isStressed, false) &&
+        row.isTired == valueOr(draft.isTired, false) &&
+        row.isActive == valueOr(draft.isActive, false) &&
+        row.ramadanMode == valueOr(draft.ramadanMode, false) &&
+        row.sleepQuality == valueOr(draft.sleepQuality, null);
+    await transaction(() async {
+      Future<LogEntryData?> existing() =>
+          (select(logEntries)
+                ..where((row) => row.clientUuid.equals(draft.clientUuid.value)))
+              .getSingleOrNull();
+      var row = await existing();
+      if (row == null) {
+        // UNIQUE is the final authority. If another writer wins, reconcile;
+        // any ignored non-UUID failure still fails the exact read-back below.
+        await into(logEntries).insert(draft, mode: InsertMode.insertOrIgnore);
+        row = await existing();
+      }
+      if (row == null || !matches(row)) {
+        throw StateError('D4 manual save refused');
+      }
+    });
+  }
+
   Future<int> countLogs() {
     return logEntries.count().getSingle();
   }
