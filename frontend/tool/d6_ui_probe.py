@@ -252,10 +252,67 @@ def access_probe(pw,origin,locale,zoom=False):
             page.wait_for_function("()=>JSON.parse(d6UiInspect()).controls['d6-preview']")
             def metrics():return page.evaluate("()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio})")
             def state():return page.evaluate("JSON.parse(d6UiInspect()).state")
-            def capture(name):
+            cdp=ctx.new_cdp_session(page) if zoom else None
+            def record_frame(path,method,**extra):
+                with Image.open(path) as im:
+                    im.verify()
+                with Image.open(path) as im:
+                    size=list(im.size)
+                result["frames"].append(dict(file=path.name,method=method,size=size,
+                    sha256=hashlib.sha256(path.read_bytes()).hexdigest(),**extra))
+                return size
+            def geometry():
+                dom=page.evaluate("""()=>({
+                    width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
+                    documentWidth:document.documentElement.scrollWidth,
+                    visualWidth:visualViewport.width,visualHeight:visualViewport.height,
+                    visualScale:visualViewport.scale,
+                    views:[...document.querySelectorAll('flutter-view')].map(e=>{
+                        const r=e.getBoundingClientRect();
+                        return {x:r.x,y:r.y,w:r.width,h:r.height};
+                    })
+                })""")
+                u=page.evaluate("JSON.parse(d6UiInspect())")
+                controls=u["controls"]
+                assert dom["documentWidth"]<=dom["width"]+2,dom
+                assert dom["views"],dom
+                for view in dom["views"]:
+                    assert view["x"]>=-2 and view["x"]+view["w"]<=dom["width"]+2,view
+                    assert abs(view["w"]-dom["width"])<=2,view
+                for key,b in controls.items():
+                    assert b["x"]>=-2 and b["x"]+b["w"]<=dom["width"]+2,(key,b,dom)
+                return dict(dom=dom,controls=controls,cdp=cdp.send("Page.getLayoutMetrics"))
+            def capture(name,target=None):
+                if zoom:
+                    if target:visible(target)
+                    page.wait_for_timeout(250)
+                    g=geometry()
+                    result.setdefault("geometry",{})[name]=g
+                    if target:
+                        b=g["controls"][target];vp=g["controls"]["d6-scroll"];d=g["dom"]
+                        assert b["y"]>=max(0,vp["y"])-2 and b["y"]+b["h"]<=min(d["height"],vp["y"]+vp["h"])+2,(target,b,vp,d)
+                    native=folder/f"{case}-{name}-native.png"
+                    native.write_bytes(base64.b64decode(cdp.send("Page.captureScreenshot",{
+                        "format":"png","fromSurface":True,"captureBeyondViewport":False
+                    })["data"],validate=True))
+                    size=record_frame(native,"cdp-surface")
+                    d=g["dom"]
+                    expected_size=[round(d["width"]*d["dpr"]),round(d["height"]*d["dpr"])]
+                    assert all(abs(a-b)<=2 for a,b in zip(size,expected_size)),(size,expected_size,g)
                 path=folder/f"{case}-{name}.png"
                 page.screenshot(path=str(path),animations="disabled",timeout=15000)
-                result["frames"].append(dict(file=path.name,sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+                record_frame(path,"playwright")
+                if zoom:
+                    # Preserve both raw captures; dimensions and pixels are evidence,
+                    # not a resized or stitched substitute for the native surface.
+                    from PIL import ImageChops
+                    with Image.open(native) as ni, Image.open(path) as pi:
+                        n=ni.convert("RGB");p=pi.convert("RGB")
+                        result.setdefault("captureComparison",{})[name]=dict(
+                            native=list(n.size),playwright=list(p.size),
+                            exactTopLeft=(p.width<=n.width and p.height<=n.height and
+                                ImageChops.difference(n.crop((0,0,p.width,p.height)),p).getbbox() is None))
+                    assert metrics()=={k:g["dom"][k] for k in ("width","height","dpr")}
             result["before"]=metrics()
             if zoom:
                 capture("100")
@@ -276,6 +333,7 @@ def access_probe(pw,origin,locale,zoom=False):
                 assert not result["siteWorkers"],result["siteWorkers"]
                 assert page.evaluate("async()=> (await navigator.serviceWorker.getRegistrations()).length")==0
             result["after"]=metrics()
+            if zoom:capture("200-initial")
             names=({"preview":"Prévisualiser","generate":"Générer le prototype","confirm":"Je confirme toutes les lignes",
                     "result":"Prototype généré en mémoire"} if locale=="fr" else
                    {"preview":"معاينة","generate":"إنشاء النموذج","confirm":"أؤكد جميع سطور",
@@ -291,7 +349,8 @@ def access_probe(pw,origin,locale,zoom=False):
                         x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
                         top,bottom=max(0,vp["y"]),min(m["height"],vp["y"]+vp["h"])
                         if 1<x<m["width"]-1 and top+1<y<bottom-1:
-                            return x,y
+                            if not zoom or (r["y"]>=top-2 and r["y"]+r["h"]<=bottom+2):
+                                return x,y
                         page.mouse.move(m["width"]/2,(top+bottom)/2)
                         page.mouse.wheel(0,max(-300,min(300,y-(top+bottom)/2)))
                     page.wait_for_timeout(150)
@@ -309,7 +368,8 @@ def access_probe(pw,origin,locale,zoom=False):
             generate.wait_for(state="attached",timeout=15000)
             assert not confirm.is_checked() and generate.is_disabled()
             result["ariaBefore"]=page.locator("body").aria_snapshot(timeout=15000)
-            capture("preview")
+            capture("preview","d6-summary")
+            if zoom:capture("confirmation","d6-confirm")
             tap("d6-confirm")
             page.wait_for_function("()=>JSON.parse(d6UiInspect()).state.agreed===true")
             assert confirm.is_checked() and generate.is_enabled()
@@ -323,7 +383,7 @@ def access_probe(pw,origin,locale,zoom=False):
             assert [[ws.cell(i,1).value,ws.cell(i,2).value] for i in range(6,6+len(expected("alpha",21)))]==expected("alpha",21)
             wb.close()
             visible("d6-result")
-            capture("result")
+            capture("result","d6-result")
             result["ariaResult"]=page.locator("body").aria_snapshot(timeout=15000)
             page.get_by_role("heading",name=names["result"],exact=True).wait_for(state="attached",timeout=15000)
             assert not page.get_by_role("checkbox",name=re.compile(re.escape(names["confirm"]))).count()
@@ -362,6 +422,11 @@ def main():
     for a in access:print("D6_ACCESS",a["caseId"],a["result"],a.get("error",""),flush=True)
     assert len(access)==(4 if ENGINE=="chromium" else 2) and all(a["result"]=="PASS" for a in access),access
     print(f"D6_ACCESS_PASS source={SOURCE} engine={ENGINE} cases={len(access)}/{len(access)}")
+    if ENGINE=="chromium":
+        zooms=[a for a in access if a["caseId"].endswith("browser-zoom")]
+        assert len(zooms)==2 and all(len(a["geometry"])==5 and len(a["captureComparison"])==5
+            and len(a["frames"])==10 for a in zooms)
+        print(f"D6_NATIVE_ZOOM_EVIDENCE_PASS source={SOURCE} cases=2/2 native=10/10 paired=10/10")
     assert len(results)==24 and all(r["result"]=="PASS" for r in results)
     seen=set()
     for r in results:
