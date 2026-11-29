@@ -1,11 +1,12 @@
 """Real IndexedDB counter CAS on isolated loopback; synthetic credentials only."""
 import http.server
+import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 import threading
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from urllib.parse import urlsplit
 from h4_egress_guard import NoServiceWorkerScripts, static_request_allowed, attach_direct_transport_guard, service_worker_script_request
 from h4_websocket_guard import attach_websocket_guard
@@ -665,6 +666,93 @@ def flutter_runtime_checks(ctx,origin,fixture):
     assert len(checks)==24 and all(checks.values()),checks
     return checks
 
+def admitted_ui_checks(ctx,origin,fixture,arabic):
+    # New document; no direct JS admission or read after mounting.
+    page=ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)[:200]))
+    try:
+        page.set_viewport_size({"width":390,"height":844})
+        assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
+        page.wait_for_function("typeof d1MountAdmittedUi==='function'",timeout=60000)
+        page.evaluate(INIT)
+        assert page.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
+        assert page.evaluate("(c)=>d1PrfRuntimeRun('init',JSON.stringify(c))",fixture["credential"])=="PASS"
+        page.evaluate("(ar)=>d1MountAdmittedUi(ar)",arabic)
+        page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+        placeholder=page.locator("flt-semantics-placeholder")
+        if placeholder.count():
+            placeholder.evaluate("(element)=>element.click()")
+        add,open_v,ready,lock,logout,signin=(
+            ("إضافة قياس","فتح المخزن","المخزن مصرح به","قفل","تسجيل الخروج","تسجيل الدخول")
+            if arabic else ("Ajouter une mesure","Ouvrir le coffre","Coffre autorisé","Verrouiller","Se déconnecter","Se connecter"))
+        proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"/"d1-admitted"
+        proof.mkdir(parents=True,exist_ok=True)
+        prefix=os.environ["D1_PRF_ENGINE"]+("-ar" if arabic else "-fr")+"-390x844"
+        frames=[]
+        def shot(stage):
+            path=proof/(prefix+"-"+stage+".png")
+            page.screenshot(path=str(path),animations="disabled",timeout=15000)
+            frames.append({"file":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()})
+        def label(s): return page.get_by_text(s,exact=True).first
+        def click(s):
+            expect(label(s)).to_be_visible(timeout=15000)
+            label(s).click(timeout=15000)
+        def login(owner):
+            click(add)
+            fields=page.get_by_role("textbox")
+            expect(fields.first).to_be_visible(timeout=15000)
+            fields.first.click()
+            page.keyboard.type(owner+"@example.invalid")
+            page.keyboard.press("Tab")
+            page.keyboard.type("synthetic")
+            # Arabic title and submit may share text; select the actionable role.
+            page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
+            expect(label(open_v)).to_be_visible(timeout=15000)
+        def read(expected,unit):
+            click(open_v)
+            expect(label(ready)).to_be_visible(timeout=15000)
+            click(unit)
+            expect(label(expected)).to_be_visible(timeout=15000)
+        checks={}
+        expect(label(add)).to_be_visible(timeout=15000)
+        shot("guest")
+        login("a")
+        read("141 mg/dL","mg/dL")
+        shot("A-mg")
+        click("mmol/L")
+        expect(label("7.8 mmol/L")).to_be_visible(timeout=15000)
+        checks["A_explicit_units"]=True
+        click(lock)
+        expect(label("7.8 mmol/L")).to_have_count(0)
+        expect(label(open_v)).to_be_visible()
+        shot("locked")
+        checks["lock_clears_display"]=True
+        click(logout)
+        login("b")
+        read("142 mg/dL","mg/dL")
+        expect(label("141 mg/dL")).to_have_count(0)
+        shot("B-mg")
+        checks["B_isolated"]=True
+        click(logout)
+        login("a")
+        read("7.8 mmol/L","mmol/L")
+        shot("A-return")
+        checks["A_returns"]=True
+        click(logout)
+        expect(label("7.8 mmol/L")).to_have_count(0)
+        expect(label(add)).to_be_visible()
+        shot("guest-return")
+        checks["logout_guest"]=True
+        assert not errors,errors
+        (proof/(prefix+".json")).write_text(json.dumps({
+            "source":os.environ["EXPECTED_SHA"],"engine":os.environ["D1_PRF_ENGINE"],
+            "locale":"ar" if arabic else "fr","viewport":[390,844],
+            "checks":checks,"frames":frames},indent=2))
+        return checks
+    finally:
+        page.close()
+
 def setup(ctx,origin):
     page=ctx.new_page()
     assert page.goto(origin+"/prf-synthetic.html").status==200
@@ -793,6 +881,10 @@ def run():
                 if INTEROP:
                     runtime=flutter_runtime_checks(ctx,origin,restart_fixture)
                     print("D1_PRF_FLUTTER_RUNTIME_PASS "+json.dumps(dict(source=sha,engine=name,checks=list(runtime),count=len(runtime))),flush=True)
+                    for arabic in (False,True):
+                        ui=admitted_ui_checks(ctx,origin,restart_fixture,arabic)
+                        assert len(ui)==5 and all(ui.values()),ui
+                        print("D1_ADMITTED_UI_PASS "+json.dumps(dict(source=sha,engine=name,locale="ar" if arabic else "fr",checks=list(ui),count=len(ui))),flush=True)
             finally: ctx.close()
             with tempfile.TemporaryDirectory(prefix="d1-prf-signed-provision-") as profile:
                 ctx=launch(profile)

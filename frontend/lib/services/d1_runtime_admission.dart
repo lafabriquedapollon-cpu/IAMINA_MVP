@@ -149,6 +149,17 @@ final class D1RuntimeSession {
     }
   }
 
+  /// Check currency of an already admitted presentation without reading data.
+  /// A refusal retires this lease; callers must clear any rendered evidence.
+  Future<void> confirmDisplayAuthority() async {
+    try {
+      await _verify();
+    } catch (_) {
+      await retire();
+      throw const D1RuntimeAdmissionException();
+    }
+  }
+
   Future<void> retire() {
     _retired = true;
     _acquisition._cancel();

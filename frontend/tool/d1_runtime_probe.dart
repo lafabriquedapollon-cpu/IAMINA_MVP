@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 import 'd1_evidence_ui_candidate.dart';
+import 'd1_admitted_web_candidate.dart';
 import 'package:amina/features/dashboard/widgets/dashboard_trend_view.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/core/theme/amina_visual_language.dart';
@@ -200,6 +201,8 @@ class _ProbeAuthenticator implements AppLockAuthenticator {
 // mock HTTP only, real PRF bridge and IndexedDB backend. No host composition.
 @JS('d1PrfRuntimeRun')
 external set _prfRuntimeFn(JSFunction value);
+@JS('d1MountAdmittedUi')
+external set _mountAdmittedUiFn(JSFunction value);
 AuthService? _prfAuth;
 AppLockService? _prfLock;
 D1RuntimeAdmission? _prfAdmission;
@@ -1097,6 +1100,23 @@ class _H1TrendFixtureState extends State<_H1TrendFixture> {
 }
 
 void main() {
+  _mountAdmittedUiFn = ((JSBoolean arabic) {
+    final auth = _prfAuth!, lock = _prfLock!, admission = _prfAdmission!;
+    if (auth.boundNativeAccountId != null) throw StateError('fresh synthetic identity required');
+    final base = AminaVisualLanguage.harmonize(AminaTheme.light);
+    final family = arabic.toDart ? 'NotoSansArabic' : 'Inter';
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: base.copyWith(
+        textTheme: base.textTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
+        primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
+      ),
+      locale: Locale(arabic.toDart ? 'ar' : 'fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: D1AdmittedWebCandidate(auth: auth, lock: lock, admission: admission),
+    ));
+  }).toJS;
   _prfRuntimeFn = ((JSString action, JSString arg) =>
     _prfRuntime(action.toDart,arg.toDart).then((v)=>v.toJS).toJS).toJS;
   // Synthetic-only diagnostic; no clinical data, no write authority.
