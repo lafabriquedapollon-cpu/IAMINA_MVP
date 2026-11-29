@@ -565,6 +565,9 @@ class _BottomNav extends StatelessWidget {
         .where((entry) => entry.route != '/importer')
         .toList(growable: false);
     final currentPath = GoRouterState.of(context).uri.path;
+    if (MediaQuery.textScalerOf(context).scale(16) > 20) {
+      return _ReadableBottomNav(entries: mobileEntries, currentPath: currentPath);
+    }
     final safeIndex = _selectedIndexFor(
       currentPath,
       mobileEntries,
@@ -723,6 +726,111 @@ class _BottomNav extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// Large-text alternative: no fixed-height label, scaling cap or ellipsis.
+class _ReadableBottomNav extends StatelessWidget {
+  final List<_NavEntry> entries;
+  final String currentPath;
+  const _ReadableBottomNav({required this.entries, required this.currentPath});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final selected = _selectedIndexFor(currentPath, entries);
+    final dark = AminaTheme.isDark(context);
+    final active = dark ? AminaTheme.teal400 : AminaTheme.teal700;
+    Widget destination({
+      required String route, required String label, required IconData icon,
+      required bool isSelected,
+    }) {
+      return Semantics(
+        button: true,
+        selected: isSelected,
+        label: label,
+        child: Material(
+          color: isSelected
+              ? active.withValues(alpha: 0.13)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            key: ValueKey('mobile-nav-$route'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              GoRouter.of(context).go(route);
+            },
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(icon, size: 22, color: active),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      key: ValueKey('d7-readable-label-$route'),
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                        color: dark ? AminaTheme.dark200 : AminaTheme.ink700,
+                        fontFamilyFallback: kOfflineFontFallbacks,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Material(
+        color: AminaTheme.surface(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = (constraints.maxWidth - 8) / 2;
+              return Column(
+                key: const ValueKey('d7-readable-bottom-nav'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (var index = 0; index < entries.length; index++)
+                        SizedBox(
+                          width: width,
+                          child: destination(
+                            route: entries[index].route,
+                            label: entries[index].label(l10n),
+                            icon: index == selected
+                                ? entries[index].selectedIcon : entries[index].icon,
+                            isSelected: index == selected,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  destination(
+                    route: '/ajouter', label: l10n.addEntry,
+                    icon: Icons.add_circle_outline, isSelected: false,
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );

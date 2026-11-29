@@ -18,6 +18,7 @@ import 'package:amina/services/app_lock_service.dart';
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/wasm.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 import 'package:sqlite3/wasm.dart';
 
@@ -110,7 +111,8 @@ Future<void> mount(bool arabic, bool large) async {
 Map<String, Object?> inspectUi() {
   final output = <String, Object?>{'errors': List<String>.of(errors),
     'uri': router.routeInformationProvider.value.uri.toString(),
-    'navSettings': 0, 'navProfile': 0, 'settingsSelected': false};
+    'navSettings': 0, 'navProfile': 0, 'settingsSelected': false,
+    'readableLabels': <String, Object?>{}, 'subtitles': <String, Object?>{}};
   final keys = {
     'profile-first-use', 'profile-medical-section', 'profile-iamina-section',
     'profile-data-section', 'profile-account-section',
@@ -150,6 +152,26 @@ Map<String, Object?> inspectUi() {
       if (bounds != null) output['scrollViewport'] = bounds;
     }
     final key = widget.key;
+    if (key is ValueKey<String> && key.value == 'd7-readable-bottom-nav') {
+      output['readableNav'] = rect(element);
+    }
+    if (key is ValueKey<String> && key.value.startsWith('mobile-nav-')) {
+      final bounds = rect(element);
+      if (bounds != null) output[key.value] = bounds;
+    }
+    if (widget is Text && key is ValueKey<String>) {
+      final paragraph = element.findRenderObject();
+      if (paragraph is RenderParagraph && paragraph.attached && paragraph.hasSize) {
+        final info = {'text': widget.data, 'exceeded': paragraph.didExceedMaxLines,
+          'maxLines': widget.maxLines, 'bounds': rect(element)};
+        if (key.value.startsWith('d7-readable-label-')) {
+          (output['readableLabels'] as Map<String, Object?>)[key.value.substring(18)] = info;
+        }
+        if (key.value == 'd7-section-subtitle' && section != null) {
+          (output['subtitles'] as Map<String, Object?>)[section] = info;
+        }
+      }
+    }
     if (key is ValueKey<String> && keys.contains(key.value)) {
       section = key.value;
       final bounds = rect(element);

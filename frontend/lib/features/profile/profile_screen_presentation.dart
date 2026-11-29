@@ -872,6 +872,7 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
     required bool initiallyExpanded,
     required List<Widget> children,
   }) {
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 20;
     return Container(
       key: key,
       decoration: BoxDecoration(
@@ -909,8 +910,9 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
             padding: const EdgeInsets.only(top: 3),
             child: Text(
               subtitle,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+              key: const ValueKey('d7-section-subtitle'),
+              maxLines: largeText ? null : 2,
+              overflow: largeText ? TextOverflow.visible : TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 height: 1.35,

@@ -104,6 +104,28 @@ def exercise(browser, origin, locale, w, h, large):
         before=page.evaluate("d7Read().then(JSON.parse)")
         assert len(before["rows"])==1 and before["logs"]==0
         result["initial"]=initial
+        # Layout oracle, not just a successful tap. Check actual rendered paragraphs.
+        if large:
+            assert set(initial["subtitles"]) == set(SECTIONS), initial
+            for key, subtitle in initial["subtitles"].items():
+                assert subtitle["maxLines"] is None and not subtitle["exceeded"], (key,subtitle)
+        if large and w<700:
+            labels=initial["readableLabels"]
+            assert set(labels)=={"/dashboard","/journal","/summary","/settings","/ajouter"}, labels
+            targets=[]
+            for route,label in labels.items():
+                assert label["text"] and label["maxLines"] is None and not label["exceeded"], (route,label)
+                r=initial["mobile-nav-"+route]
+                b=label["bounds"]
+                assert r["w"]>=48 and r["h"]>=48, (route,r)
+                assert 0<=r["x"] and 0<=r["y"] and r["x"]+r["w"]<=w+1 and r["y"]+r["h"]<=h+1, (route,r)
+                assert b["x"]>=r["x"]-1 and b["y"]>=r["y"]-1 and b["x"]+b["w"]<=r["x"]+r["w"]+1 and b["y"]+b["h"]<=r["y"]+r["h"]+1, (route,b,r)
+                targets.append(r)
+            for i,a in enumerate(targets):
+                for b in targets[i+1:]:
+                    assert min(a["x"]+a["w"],b["x"]+b["w"])-max(a["x"],b["x"])<=0.5 or min(a["y"]+a["h"],b["y"]+b["h"])-max(a["y"],b["y"])<=0.5, (a,b)
+        elif not large:
+            assert "readableNav" not in initial, initial
         shot("initial")
         for section in SECTIONS:
             stage=section
