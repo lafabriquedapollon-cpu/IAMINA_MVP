@@ -118,12 +118,23 @@ void main() {
         expect(await db.countLogs(), 1);
         expect(find.byKey(const Key('post-save-receipt')), findsNothing);
         expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+        final notice = find.byKey(const Key('save-log-notice'));
+        expect(notice, findsOneWidget);
+        expect(find.text(locale.languageCode == 'fr'
+            ? 'Enregistrement non confirmé. Réessaie sans modifier la mesure.'
+            : 'لم يتم تأكيد الحفظ. أعد المحاولة دون تغيير القياس.'), findsOneWidget);
+        expect(find.text(locale.languageCode == 'fr'
+            ? 'Réessayer' : 'إعادة المحاولة'), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(save.hitTestable(), findsOneWidget);
+        expect(tester.getRect(notice).bottom, lessThan(tester.getRect(save).top));
         await tester.tap(save);
         await tester.pumpAndSettle();
         expect(db.calls, 2);
         expect(identical(db.attempts[0], db.attempts[1]), isTrue);
         expect(await db.countLogs(), 1);
         expect(find.byKey(const Key('post-save-receipt')), findsOneWidget);
+        expect(notice, findsNothing);
         expect(tester.takeException(), isNull);
       });
     }

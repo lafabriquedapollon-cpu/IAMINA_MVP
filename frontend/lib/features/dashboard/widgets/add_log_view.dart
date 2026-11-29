@@ -121,45 +121,42 @@ class AddLogSurface extends StatelessWidget {
               ),
       ),
       child: SafeArea(
-        child: Stack(
+        child: Column(
           children: <Widget>[
-            SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 112),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1080),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      if (!isPage) ...<Widget>[
-                        _AddLogHeader(onBack: onBack),
-                        const SizedBox(height: 22),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 34),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1080),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        if (!isPage) ...<Widget>[
+                          _AddLogHeader(onBack: onBack),
+                          const SizedBox(height: 22),
+                        ],
+                        if (isDesktop)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Expanded(flex: 6, child: primaryEvent),
+                              const SizedBox(width: 28),
+                              Expanded(flex: 4, child: detailsCard),
+                            ],
+                          )
+                        else ...<Widget>[
+                          primaryEvent,
+                          const SizedBox(height: 18),
+                          detailsCard,
+                        ],
                       ],
-                      if (isDesktop)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Expanded(flex: 6, child: primaryEvent),
-                            const SizedBox(width: 28),
-                            Expanded(flex: 4, child: detailsCard),
-                          ],
-                        )
-                      else ...<Widget>[
-                        primaryEvent,
-                        const SizedBox(height: 18),
-                        detailsCard,
-                      ],
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
-            PositionedDirectional(
-              start: 0,
-              end: 0,
-              bottom: 0,
-              child: saveBar,
-            ),
+            saveBar,
           ],
         ),
       ),
@@ -789,12 +786,16 @@ class AddLogSaveBar extends StatelessWidget {
   final bool saving;
   final bool enabled;
   final Future<void> Function() onSave;
+  final String? notice;
+  final String? retryLabel;
 
   const AddLogSaveBar({
     super.key,
     required this.saving,
     required this.enabled,
     required this.onSave,
+    this.notice,
+    this.retryLabel,
   });
 
   @override
@@ -834,39 +835,60 @@ class AddLogSaveBar extends StatelessWidget {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1080),
-              child: Align(
-                alignment: desktop
-                    ? AlignmentDirectional.centerEnd
-                    : AlignmentDirectional.center,
-                child: SizedBox(
-                  width: desktop ? 280 : double.infinity,
-                  child: FilledButton.icon(
-                    key: const Key('save-log-button'),
-                    onPressed: saving || !enabled ? null : onSave,
-                    icon: saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.check_rounded),
-                    label: Text(saving ? l10n.journalSaving : l10n.journalSave),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(54),
-                      backgroundColor: AminaTheme.teal600,
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: isDark
-                          ? AminaTheme.dark600
-                          : AminaTheme.ink200,
-                      disabledForegroundColor: isDark
-                          ? AminaTheme.dark300
-                          : AminaTheme.ink500,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (notice != null) ...<Widget>[
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        notice!,
+                        key: const Key('save-log-notice'),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Align(
+                    alignment: desktop
+                        ? AlignmentDirectional.centerEnd
+                        : AlignmentDirectional.center,
+                    child: SizedBox(
+                      width: desktop ? 280 : double.infinity,
+                      child: FilledButton.icon(
+                        key: const Key('save-log-button'),
+                        onPressed: saving || !enabled ? null : onSave,
+                        icon: saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.check_rounded),
+                        label: Text(
+                          saving ? l10n.journalSaving : retryLabel ?? l10n.journalSave,
+                        ),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(54),
+                          backgroundColor: AminaTheme.teal600,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: isDark
+                              ? AminaTheme.dark600
+                              : AminaTheme.ink200,
+                          disabledForegroundColor: isDark
+                              ? AminaTheme.dark300
+                              : AminaTheme.ink500,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),

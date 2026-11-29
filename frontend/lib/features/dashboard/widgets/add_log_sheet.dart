@@ -122,6 +122,7 @@ class _AddLogSheetState extends State<AddLogSheet> {
   DateTime _selectedTime = DateTime.now();
   bool _mealExpanded = false;
   bool _saving = false;
+  bool _saveFailed = false;
   String _draftUuid = const Uuid().v4();
   LogEntriesCompanion? _pendingSave;
   PostSaveReceiptData? _pendingReceipt;
@@ -514,6 +515,21 @@ class _AddLogSheetState extends State<AddLogSheet> {
     );
 
     final frozen = _saving || _pendingSave != null;
+    final sessionChanged = _pendingDb != null && !identical(_pendingDb, db);
+    final retrying = _pendingSave != null;
+    final saveNotice = sessionChanged
+        ? _voiceCopy(
+            'Session modifiée. Enregistrement refusé.',
+            'Session changed. Save refused.',
+            'تغيرت الجلسة. تم رفض الحفظ.',
+          )
+        : _saveFailed
+            ? _voiceCopy(
+                'Enregistrement non confirmé. Réessaie sans modifier la mesure.',
+                'Save not confirmed. Retry without changing the reading.',
+                'لم يتم تأكيد الحفظ. أعد المحاولة دون تغيير القياس.',
+              )
+            : null;
     Widget freeze(Widget child) => ExcludeFocus(
       excluding: frozen,
       child: AbsorbPointer(absorbing: frozen, child: child),
@@ -533,8 +549,12 @@ class _AddLogSheetState extends State<AddLogSheet> {
         detailsCard: freeze(detailsCard),
         saveBar: AddLogSaveBar(
           saving: _saving,
-          enabled: _pendingSave != null ||
-              (_mgdlGlucose(unit) != null && !_mealVoiceBusy),
+          enabled: !sessionChanged &&
+              (retrying || (_mgdlGlucose(unit) != null && !_mealVoiceBusy)),
+          notice: saveNotice,
+          retryLabel: retrying
+              ? _voiceCopy('Réessayer', 'Retry', 'إعادة المحاولة')
+              : null,
           onSave: () => _saveLog(db, unit, l10n),
         ),
       ),
@@ -611,8 +631,8 @@ class _AddLogSheetState extends State<AddLogSheet> {
   ) async {
     if (_saving || _savedReceipt != null) return;
     if (_pendingDb != null && !identical(_pendingDb, db)) {
-      _message(_voiceCopy('Session modifiée. Enregistrement refusé.',
-          'Session changed. Save refused.', 'تغيرت الجلسة. تم رفض الحفظ.'));
+      // The current session cannot reconcile a different database's draft.
+      // The inline notice is rendered from the session mismatch.
       return;
     }
     if (_mealVoiceBusy) {
@@ -628,7 +648,10 @@ class _AddLogSheetState extends State<AddLogSheet> {
 
     // Acquire the lock synchronously before any confirmation or database await.
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _saveFailed = false;
+    });
     try {
       if (_pendingSave == null) {
         final glucose = _displayGlucose();
@@ -701,11 +724,7 @@ class _AddLogSheetState extends State<AddLogSheet> {
       unawaited(HapticFeedback.mediumImpact());
     } catch (_) {
       if (mounted && identical(context.read<AppDatabase>(), db)) {
-        _message(_voiceCopy(
-          'Enregistrement non confirmé. Réessaie sans modifier la mesure.',
-          'Save not confirmed. Retry without changing the reading.',
-          'لم يتم تأكيد الحفظ. أعد المحاولة دون تغيير القياس.',
-        ));
+        setState(() => _saveFailed = true);
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -713,6 +732,7 @@ class _AddLogSheetState extends State<AddLogSheet> {
   }
 
   void _clearDraftForNextEntry() {
+    _saveFailed = false;
     _pendingSave = null;
     _pendingReceipt = null;
     _pendingDb = null;
