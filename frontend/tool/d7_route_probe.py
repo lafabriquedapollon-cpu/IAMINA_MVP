@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import threading
 from functools import partial
@@ -22,7 +23,8 @@ SECTIONS = ["profile-medical-section", "profile-iamina-section",
 def exercise(browser, origin, locale, w, h, large):
     result = dict(engine=ENGINE, source=SOURCE, productBaseline=BASELINE,
                   locale=locale, viewport=[w,h], textScale=2 if large else 1, frames=[])
-    label = f"{ENGINE}-{locale}-{w}x{h}-scale{2 if large else 1}"
+    case_id = f"{ENGINE}-{locale}-{w}x{h}-scale{2 if large else 1}"
+    result["caseId"] = case_id
     ctx = browser.new_context(viewport={"width":w,"height":h},
                               device_scale_factor=1, has_touch=w<700,
                               locale=locale, service_workers="block")
@@ -43,7 +45,9 @@ def exercise(browser, origin, locale, w, h, large):
     def ui():
         return page.evaluate("JSON.parse(d7Ui())")
     def shot(name):
-        p = PROOF / f"{label}-{name}.png"
+        p = PROOF / f"{case_id}-{name}.png"
+        assert re.fullmatch(r"[a-z0-9-]+\.png", p.name), p.name
+        assert not p.exists(), f"Duplicate screenshot: {p.name}"
         page.screenshot(path=str(p), animations="disabled", timeout=15000)
         with Image.open(p) as image:
             assert image.size == (w,h)
@@ -113,10 +117,10 @@ def exercise(browser, origin, locale, w, h, large):
             labels=initial["readableLabels"]
             assert set(labels)=={"/dashboard","/journal","/summary","/settings","/ajouter"}, labels
             targets=[]
-            for route,label in labels.items():
-                assert label["text"] and label["maxLines"] is None and not label["exceeded"], (route,label)
+            for route,paragraph in labels.items():
+                assert paragraph["text"] and paragraph["maxLines"] is None and not paragraph["exceeded"], (route,paragraph)
                 r=initial["mobile-nav-"+route]
-                b=label["bounds"]
+                b=paragraph["bounds"]
                 assert r["w"]>=48 and r["h"]>=48, (route,r)
                 assert 0<=r["x"] and 0<=r["y"] and r["x"]+r["w"]<=w+1 and r["y"]+r["h"]<=h+1, (route,r)
                 assert b["x"]>=r["x"]-1 and b["y"]>=r["y"]-1 and b["x"]+b["w"]<=r["x"]+r["w"]+1 and b["y"]+b["h"]<=r["y"]+r["h"]+1, (route,b,r)
@@ -162,7 +166,7 @@ def exercise(browser, origin, locale, w, h, large):
     except Exception as err:
         result.update(result="FAIL", stage=stage, error=repr(err), blocked=blocked,pageErrors=errors)
         try:
-            page.screenshot(path=str(PROOF/f"{label}-failure.png"),timeout=5000)
+            page.screenshot(path=str(PROOF/f"{case_id}-failure.png"),timeout=5000)
             result["ui"]=ui()
         except Exception:
             pass
@@ -194,7 +198,22 @@ def main():
             thread.join()
     (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
     assert len(results)==16 and all(r["result"]=="PASS" for r in results)
-    print(f"D7_ROUTE_PASS source={SOURCE} engine={ENGINE} cases=16/16")
+    # Every scenario must have its own complete, portable evidence set.
+    assert len({r["caseId"] for r in results}) == 16
+    expected_stages = {"initial", "keyboard-expanded"} | {s+"-expanded" for s in SECTIONS}
+    seen = set()
+    for r in results:
+        expected = {f'{r["caseId"]}-{stage}.png' for stage in expected_stages}
+        names = {f["file"] for f in r["frames"]}
+        assert len(r["frames"]) == 8 and names == expected, (r["caseId"], names)
+        assert not seen.intersection(names), "Duplicate evidence across cases"
+        seen.update(names)
+        for frame in r["frames"]:
+            p = PROOF / frame["file"]
+            assert re.fullmatch(r"[a-z0-9-]+\.png", p.name), p.name
+            assert hashlib.sha256(p.read_bytes()).hexdigest() == frame["sha256"], p.name
+    assert len(seen) == 128 and seen == {p.name for p in PROOF.glob("*.png")}
+    print(f"D7_ROUTE_PASS source={SOURCE} engine={ENGINE} cases=16/16 frames=128/128")
 
 if __name__=="__main__":
     main()
