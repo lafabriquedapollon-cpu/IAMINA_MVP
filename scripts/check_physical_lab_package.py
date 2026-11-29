@@ -519,7 +519,7 @@ with TemporaryDirectory() as tmp:
                                         startup += part
                                     assert startup[:4] == struct.pack("!I",196608)
                                     seen.append(True)
-                                    payload = b"SFATAL\\x00C28000\\x00MSYNTHETIC_TLS_VERIFIED\\x00\\x00"
+                                    payload = bytes([0]).join((b"SFATAL", b"VFATAL", b"C28000", b"MSYNTHETIC_TLS_VERIFIED", b"", b""))
                                     tls.sendall(b"E"+struct.pack("!I",len(payload)+4)+payload)
                         except (ssl.SSLError, ConnectionResetError):
                             if accepted:
