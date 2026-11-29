@@ -12,6 +12,8 @@ import 'package:go_router/go_router.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:drift/wasm.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/semantics.dart';
 import 'package:provider/provider.dart';
 import 'package:sqlite3/wasm.dart';
 
@@ -63,13 +65,18 @@ late ProbeDb first;
 late ProbeDb second;
 late ValueNotifier<bool> switched;
 final errors = <String>[];
+SemanticsHandle? _probeSemantics;
 
 Map<String, Object?> uiState() {
   final output = <String, Object?>{'errors': List<String>.of(errors)};
+  final paragraphs = <Map<String, Object?>>[];
+  final liveRegions = <String>[];
+  output['paragraphs'] = paragraphs;
+  output['liveRegions'] = liveRegions;
   final keys = {
     'glucose-input', 'save-log-button', 'save-log-notice',
     'post-save-receipt', 'post-save-add-another', 'amina-page-exit',
-    'd4-dashboard',
+    'd4-dashboard', 'save-log-glass-bar',
   };
   void visit(Element element) {
     final widget = element.widget;
@@ -78,6 +85,36 @@ Map<String, Object?> uiState() {
     if (key is ValueKey<String> && keys.contains(key.value)) name = key.value;
     if (widget is AddLogScreen) {
       output['direction'] = Directionality.of(element).name;
+      output['textScale'] = MediaQuery.textScalerOf(element).scale(16) / 16;
+    }
+    if (widget is SingleChildScrollView && !output.containsKey('scrollViewport')) {
+      name = 'scrollViewport';
+    }
+    if (widget is Semantics && widget.properties.liveRegion == true) {
+      liveRegions.add(widget.properties.label ?? '');
+    }
+    if (widget is EditableText) {
+      var glucose = false;
+      element.visitAncestorElements((parent) {
+        if (parent.widget.key == const Key('glucose-input')) glucose = true;
+        return !glucose;
+      });
+      if (glucose) {
+        output['glucoseFocus'] = widget.focusNode.hasFocus;
+        output['glucoseSelection'] = [widget.controller.selection.baseOffset,
+          widget.controller.selection.extentOffset];
+      }
+    }
+    if (widget is Text) {
+      final paragraph = element.findRenderObject();
+      if (paragraph is RenderParagraph && paragraph.attached && paragraph.hasSize) {
+        final pos = paragraph.localToGlobal(Offset.zero);
+        if (pos.dx.isFinite && pos.dy.isFinite) {
+          paragraphs.add({'text': widget.data ?? '', 'exceeded': paragraph.didExceedMaxLines,
+            'maxLines': widget.maxLines, 'x': pos.dx, 'y': pos.dy,
+            'w': paragraph.size.width, 'h': paragraph.size.height});
+        }
+      }
     }
     if (widget is TextButton && widget.child is Text) {
       final label = (widget.child as Text).data;
@@ -114,7 +151,9 @@ Map<String, Object?> uiState() {
   return output;
 }
 
-Future<void> mount(bool arabic, bool ack) async {
+Future<void> mount(bool arabic, bool ack, bool large, bool semantics) async {
+  _probeSemantics?.dispose();
+  _probeSemantics = semantics ? SemanticsBinding.instance.ensureSemantics() : null;
   final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
   sqlite.registerVirtualFileSystem(InMemoryFileSystem(), makeDefault: true);
   first = ProbeDb(WasmDatabase(sqlite3: sqlite, path: '/synthetic-a.sqlite'));
@@ -145,6 +184,10 @@ Future<void> mount(bool arabic, bool ack) async {
   );
   runApp(MaterialApp.router(
     routerConfig: router,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
+      child: child!,
+    ),
     debugShowCheckedModeBanner: false,
     theme: base.copyWith(
       textTheme: base.textTheme.apply(fontFamily: family,
@@ -170,8 +213,8 @@ void main() {
     errors.add(details.exceptionAsString());
     FlutterError.presentError(details);
   };
-  _mount = ((JSBoolean ar, JSBoolean ack) =>
-      mount(ar.toDart, ack.toDart).then((_) => true.toJS).toJS).toJS;
+  _mount = ((JSBoolean ar, JSBoolean ack, JSBoolean large, JSBoolean semantics) =>
+      mount(ar.toDart, ack.toDart, large.toDart, semantics.toDart).then((_) => true.toJS).toJS).toJS;
   _read = (() => readDatabases().toJS).toJS;
   _release = (() {
     first.hold?.complete();

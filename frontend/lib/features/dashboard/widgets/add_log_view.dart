@@ -286,6 +286,7 @@ class AddLogGlucoseCard extends StatelessWidget {
 
     return Semantics(
       container: true,
+      explicitChildNodes: true,
       label: l10n.journalGlucose,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 130),
