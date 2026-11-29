@@ -50,15 +50,19 @@ def serve(root):
             server.shutdown()
             thread.join()
 
-def exercise(browser, origin, locale, width, height, mode, baseline=False, observation=False, zoom_context=None):
+def exercise(browser, origin, locale, width, height, mode, baseline=False, observation=False, zoom_context=None, diagnostic=None):
     zoom = zoom_context is not None
     variant = ("native-zoom" if zoom else "text200") if observation else ("before" if baseline else "after")
+    if diagnostic: variant=diagnostic
+    large=observation and not zoom and diagnostic!="semantics100"
+    semantics=observation and diagnostic!="text200-no-semantics"
     label = f"{ENGINE}-{variant}-{locale}-{width}x{height}-{mode}"
     folder = PROOF / "access-observation" if observation else PROOF
     folder.mkdir(exist_ok=True)
     result = dict(case=label, source=BEFORE if baseline else SOURCE,
                   viewport=[width, height], locale=locale, engine=ENGINE, frames=[], checks=[],
-                  observation=observation, textScale=2 if observation and not zoom else 1)
+                  observation=observation, textScale=2 if large else 1,
+                  semantics=semantics, diagnostic=diagnostic)
     ctx = zoom_context if zoom else browser.new_context(viewport=dict(width=width, height=height),
                               device_scale_factor=1, has_touch=width < 1000,
                               locale=locale, service_workers="block")
@@ -156,14 +160,23 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
         return state
     def enter(value):
         tap("glucose-input")
+        if observation:
+            result.setdefault("entryTrace",[]).append(dict(step="tap",ui=ui()))
+            until("JSON.parse(d4Ui()).glucoseFocus === true")
+            page.wait_for_timeout(200)
+            result["entryTrace"].append(dict(step="focus-ready",ui=ui(),
+                active=page.evaluate("()=>({tag:document.activeElement?.tagName,role:document.activeElement?.getAttribute('role')})")))
         page.keyboard.type(str(value))
+        if observation:
+            page.wait_for_timeout(200)
+            result["entryTrace"].append(dict(step="typed",ui=ui()))
         until("v => JSON.parse(d4Ui())['glucose-input']?.text === v", str(value))
         control("save-log-button", True)
     try:
         page.goto(origin, wait_until="load")
         until("typeof d4Mount === 'function'")
         page.evaluate("([ar,ack,large,semantics]) => d4Mount(ar,ack,large,semantics)",
-                      [locale=="ar",mode!="nominal",observation and not zoom,observation])
+                      [locale=="ar",mode!="nominal",large,semantics])
         control("save-log-button", False)
         control("amina-page-exit")
         assert ui()["direction"] == ("rtl" if locale == "ar" else "ltr")
@@ -195,7 +208,16 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
             page.wait_for_timeout(450)
             assert ui()["textScale"]==result["textScale"]
             shot("initial")
-            assert result["states"]["initial"]["aria"].strip(), "empty accessibility tree"
+            if semantics:
+                assert result["states"]["initial"]["aria"].strip(), "empty accessibility tree"
+            title,subtitle = (("قراءة جديدة","سجّل ببساطة ما حدث للتو.") if locale=="ar" else
+                ("Nouvelle mesure","Notez simplement ce qui vient de se passer."))
+            texts=ui()["paragraphs"]
+            header=[x for x in texts if x["text"] in (title,subtitle)]
+            result["header"]=header
+            assert {x["text"] for x in header}=={title,subtitle},header
+            result["headerReadable"]=all(not x["exceeded"] and x["x"]>=-2 and x["x"]+x["w"]<=width+2 for x in header)
+            if large: assert result["headerReadable"],header
             stage="entry"
         enter(126)
         shot("entry")
@@ -341,6 +363,7 @@ def native_observation(pw,origin,locale):
 def main():
     results = []
     observations=[]
+    diagnostics=[]
     with sync_playwright() as pw:
         browser = (pw.chromium.launch(args=["--disable-dev-shm-usage"])
                    if ENGINE == "chromium" else pw.webkit.launch())
@@ -357,6 +380,9 @@ def main():
                 for w,h in VIEWPORTS[:2]:
                     for locale in ("fr","ar"):
                         observations.append(exercise(browser,origin,locale,w,h,"session",observation=True))
+                for locale in ("fr","ar"):
+                    for diagnostic in ("text200-no-semantics","semantics100"):
+                        diagnostics.append(exercise(browser,origin,locale,390,844,"session",observation=True,diagnostic=diagnostic))
         finally:
             browser.close()
         if ENGINE=="chromium":
@@ -367,23 +393,27 @@ def main():
     for result in results:
         print(result["case"], result["result"], result.get("stage",""), result.get("error",""), flush=True)
     folder=PROOF/"access-observation"
-    (folder/"report.json").write_text(json.dumps(observations,ensure_ascii=False,indent=2),encoding="utf-8")
+    (folder/"report.json").write_text(json.dumps(observations+diagnostics,ensure_ascii=False,indent=2),encoding="utf-8")
+    assert len(diagnostics)==4
+    for item in diagnostics:
+        print("D4_ENTRY_DIAGNOSTIC",item["case"],item["result"],item.get("stage",""),item.get("error",""),flush=True)
     for item in observations:
         print("D4_ACCESS_OBSERVATION",item["case"],item["result"],item.get("stage",""),item.get("error",""),flush=True)
     assert len(observations)==(6 if ENGINE=="chromium" else 4)
     seen=set()
-    for item in observations:
+    for item in observations+diagnostics:
         # Observation is not qualification. Require genuine initial evidence even
         # when a later step is blocked; preserve the failure and independent DB.
         assert "initial" in item.get("states",{}),item.get("trace",item)
         if "native-zoom" in item["case"]: assert item.get("tabZoom")=={"before":1,"after":2}
+        assert item.get("headerReadable") is True, (item["case"],item.get("header"))
         for frame in item["frames"]:
             assert frame["file"] not in seen
             seen.add(frame["file"])
             assert hashlib.sha256((folder/frame["file"]).read_bytes()).hexdigest()==frame["sha256"]
         assert not item.get("blocked"),item
         assert not item.get("pageErrors"),item
-    print(f"D4_ACCESS_OBSERVATIONS_COLLECTED source={SOURCE} engine={ENGINE} cases={len(observations)} completed={sum(x['result']=='PASS' for x in observations)} frames={len(seen)}")
+    print(f"D4_ACCESS_OBSERVATIONS_COLLECTED source={SOURCE} engine={ENGINE} cases={len(observations)} completed={sum(x['result']=='PASS' for x in observations)} frames={len(seen)} diagnostics={len(diagnostics)}")
     candidate = [r for r in results if r["case"].startswith(ENGINE + "-after-")]
     baseline = [r for r in results if r["case"].startswith(ENGINE + "-before-")]
     assert len(candidate) == 24 and all(r["result"] == "PASS" for r in candidate)

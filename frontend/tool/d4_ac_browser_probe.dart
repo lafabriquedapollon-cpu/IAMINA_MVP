@@ -93,6 +93,18 @@ Map<String, Object?> uiState() {
     if (widget is Semantics && widget.properties.liveRegion == true) {
       liveRegions.add(widget.properties.label ?? '');
     }
+    if (widget is EditableText) {
+      var glucose = false;
+      element.visitAncestorElements((parent) {
+        if (parent.widget.key == const Key('glucose-input')) glucose = true;
+        return !glucose;
+      });
+      if (glucose) {
+        output['glucoseFocus'] = widget.focusNode.hasFocus;
+        output['glucoseSelection'] = [widget.controller.selection.baseOffset,
+          widget.controller.selection.extentOffset];
+      }
+    }
     if (widget is Text) {
       final paragraph = element.findRenderObject();
       if (paragraph is RenderParagraph && paragraph.attached && paragraph.hasSize) {
