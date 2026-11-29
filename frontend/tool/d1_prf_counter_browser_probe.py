@@ -752,8 +752,12 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
             stage="guest"
             observations=[]
             def observe(step):
-                observations.append({"step":step,
-                    "focus":page.evaluate("d1LoginFocus()")})
+                snapshot={"step":step,
+                    "focus":page.evaluate("d1LoginFocus()"),
+                    "flutter":json.loads(page.evaluate(
+                        "(owner)=>d1InspectAdmittedForm(owner)",owner))}
+                observations.append(snapshot)
+                return snapshot["flutter"]
             page.evaluate("window.d1LoginEvents = []")
             try:
                 click(add)
@@ -769,6 +773,10 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
                 observe("tab")
                 enter_text("synthetic","password")
                 observe("password_typed")
+                stage="controller_before_submit"
+                form=observe("before_submit")
+                assert form["emailPresent"] and form["passwordPresent"], "D2 form not found"
+                assert form["emailMatches"] and form["passwordMatches"], "Flutter controllers do not contain complete synthetic input"
                 stage="submit"
                 # Retain the real form submission, not a direct JS login.
                 page.get_by_role("button",name=signin,exact=True).click(timeout=15000)

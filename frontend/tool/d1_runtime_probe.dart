@@ -203,6 +203,8 @@ class _ProbeAuthenticator implements AppLockAuthenticator {
 external set _prfRuntimeFn(JSFunction value);
 @JS('d1MountAdmittedUi')
 external set _mountAdmittedUiFn(JSFunction value);
+@JS('d1InspectAdmittedForm')
+external set _inspectAdmittedFormFn(JSFunction value);
 AuthService? _prfAuth;
 AppLockService? _prfLock;
 D1RuntimeAdmission? _prfAdmission;
@@ -1100,6 +1102,36 @@ class _H1TrendFixtureState extends State<_H1TrendFixture> {
 }
 
 void main() {
+  // Isolated probe only: observe the actual D2 form controllers, never
+  // populate them or expose their text. This code is not a product entrypoint.
+  final admittedRoot = GlobalKey();
+  _inspectAdmittedFormFn = ((JSString fixture) {
+    final owner = fixture.toDart;
+    if (owner != 'a' && owner != 'b') throw ArgumentError('synthetic fixture required');
+    final result = <String, Object?>{
+      'emailPresent': false, 'emailLength': null, 'emailMatches': false,
+      'passwordPresent': false, 'passwordLength': null, 'passwordMatches': false,
+    };
+    void inspect(Element element) {
+      final widget = element.widget;
+      if (widget is TextField) {
+        final key = widget.key;
+        final value = widget.controller?.text;
+        if (key == const Key('d2-email')) {
+          result['emailPresent'] = true;
+          result['emailLength'] = value?.length;
+          result['emailMatches'] = value == '$owner@example.invalid';
+        } else if (key == const Key('d2-password')) {
+          result['passwordPresent'] = true;
+          result['passwordLength'] = value?.length;
+          result['passwordMatches'] = value == 'synthetic';
+        }
+      }
+      element.visitChildren(inspect);
+    }
+    admittedRoot.currentContext?.visitChildElements(inspect);
+    return jsonEncode(result).toJS;
+  }).toJS;
   _mountAdmittedUiFn = ((JSBoolean arabic) {
     final auth = _prfAuth!, lock = _prfLock!, admission = _prfAdmission!;
     if (auth.boundNativeAccountId != null) throw StateError('fresh synthetic identity required');
@@ -1114,7 +1146,8 @@ void main() {
       locale: Locale(arabic.toDart ? 'ar' : 'fr'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: D1AdmittedWebCandidate(auth: auth, lock: lock, admission: admission),
+      home: D1AdmittedWebCandidate(key: admittedRoot,
+          auth: auth, lock: lock, admission: admission),
     ));
   }).toJS;
   _prfRuntimeFn = ((JSString action, JSString arg) =>
