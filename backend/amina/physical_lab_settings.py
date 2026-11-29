@@ -4,6 +4,9 @@ import re
 import sys
 from urllib.parse import parse_qs, urlsplit, unquote
 import dj_database_url
+import certifi
+import ssl
+from pathlib import Path
 
 def require(ok):
     if not ok:
@@ -45,7 +48,21 @@ require(parsed.scheme in ("postgres","postgresql") and
         and params.get("sslmode")==["verify-full"]
         and set(params)<=set(("sslmode","sslrootcert","channel_binding"))
         and params.get("sslrootcert")==["system"])
+# Keep the existing secret URI contract, but never delegate trust to the
+# runtime's OpenSSL default paths. Scope the explicit CA file to this DB.
+boot_require(certifi.__version__ == "2026.11.20", "CA_VERSION")
+PHYSICAL_LAB_CA_FILE = certifi.where()
+try:
+    ca = Path(PHYSICAL_LAB_CA_FILE)
+    require(ca.is_absolute() and ca.is_file())
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=PHYSICAL_LAB_CA_FILE)
+    require(context.cert_store_stats()["x509_ca"] > 0)
+except Exception:
+    boot_require(False, "CA_BUNDLE")
 DATABASES={"default":dj_database_url.parse(url,conn_max_age=0)}
+DATABASES["default"]["OPTIONS"]["sslrootcert"] = PHYSICAL_LAB_CA_FILE
+DATABASES["default"]["OPTIONS"]["gssencmode"] = "disable"
 DEBUG=False
 ALLOWED_HOSTS=[host]
 ROOT_URLCONF="core.d1_physical_lab_web"
