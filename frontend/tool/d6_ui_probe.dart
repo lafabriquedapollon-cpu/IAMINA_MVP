@@ -238,8 +238,10 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
                     child:Text(t('Annuler','إلغاء'))),
                 ]),
                 if(_resultDigest!=null) card([
-                  Semantics(key:const ValueKey('d6-result'),liveRegion:true,
-                    child:heading(t('Prototype généré en mémoire','تم إنشاء النموذج في الذاكرة'))),
+                  Semantics(key:const ValueKey('d6-result'),container:true,header:true,liveRegion:true,
+                    child:Padding(padding:const EdgeInsets.only(bottom:10),
+                      child:Text(t('Prototype généré en mémoire','تم إنشاء النموذج في الذاكرة'),
+                        style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)))),
                   Text(_resultFormat=='pdf'?t('HTML imprimable, pas un PDF téléchargé','HTML قابل للطباعة، وليس ملف PDF منزلاً')
                     :t('${_resultFormat!.toUpperCase()} synthétique','${_resultFormat!.toUpperCase()} تجريبي')),
                   Text(t('Aucun fichier enregistré ni transmis.','لم يتم حفظ أو إرسال أي ملف.')),

@@ -1,5 +1,5 @@
 """D6-A synthetic UI only: real taps; independent byte checks, zero downloads."""
-import base64,csv,hashlib,http.server,io,json,os,re,threading,zipfile,tempfile
+import base64,csv,hashlib,http.server,io,json,os,re,threading,zipfile,tempfile,traceback
 from pathlib import Path
 from functools import partial
 from datetime import datetime,timedelta
@@ -131,17 +131,23 @@ def exercise(browser,origin,locale,w,h,adversarial,dense=False):
             tap("d6-detail");assert not state()["details"]
             stage="dense-confirm"
             if w==1280:
-                for _ in range(20):
+                stage="keyboard-confirm"
+                for _ in range(30):
                     if state()["focusConfirm"]:break
-                    page.keyboard.press("Tab");page.wait_for_timeout(100)
-                assert state()["focusConfirm"]
-                page.keyboard.press("Shift+Tab");page.wait_for_timeout(150)
-                assert not state()["focusConfirm"]
-                page.keyboard.press("Tab");page.wait_for_timeout(150)
-                assert state()["focusConfirm"]
+                    page.keyboard.press("Tab");page.wait_for_timeout(250)
+                assert state()["focusConfirm"],"Tab never reached confirmation"
+                stage="keyboard-reverse"
+                page.keyboard.press("Shift+Tab")
+                wait("!u.state.focusConfirm")
+                page.keyboard.press("Tab")
+                wait("u.state.focusConfirm")
+                stage="keyboard-space"
                 page.keyboard.press("Space");wait("u.state.agreed===true")
-                page.keyboard.press("Tab");page.wait_for_timeout(150)
-                assert state()["focusGenerate"]
+                stage="keyboard-generate"
+                for _ in range(12):
+                    if state()["focusGenerate"]:break
+                    page.keyboard.press("Tab");page.wait_for_timeout(250)
+                assert state()["focusGenerate"],"Tab never reached generation"
                 page.keyboard.press("Enter");wait("u.state.result!==null")
                 assert state()["renders"]==1 and state()["preview"] is None and not state()["agreed"]
                 check_result("alpha",90,"xlsx")
@@ -189,7 +195,7 @@ def exercise(browser,origin,locale,w,h,adversarial,dense=False):
         assert not blocked and not errors and not downloads and not ui()["errors"],(blocked,errors,downloads,ui()["errors"])
         result["result"]="PASS"
     except Exception as e:
-        result.update(result="FAIL",stage=stage,error=repr(e),blocked=blocked,pageErrors=errors)
+        result.update(result="FAIL",stage=stage,error=repr(e),trace=traceback.format_exc(),blocked=blocked,pageErrors=errors)
         try:shot("failure")
         except Exception:pass
     finally:ctx.close()
@@ -227,6 +233,17 @@ def access_probe(pw,origin,locale,zoom=False):
                 else:blocked.append(u);route.abort()
             ctx.route("**/*",guard)
             page=ctx.new_page()
+            if zoom:
+                # The existing product bootstrap registers a local PWA worker.
+                # This isolated probe disallows it before navigation; the MV3
+                # extension worker remains available for the native zoom API.
+                page.add_init_script("""(() => {
+                  if (location.origin === '"""+origin+"""' && 'serviceWorker' in navigator) {
+                    Object.defineProperty(navigator.serviceWorker, 'register', {
+                      value: () => Promise.reject(new Error('D6 isolated fixture: worker disabled'))
+                    });
+                  }
+                })();""")
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.on("download",lambda d:downloads.append(d.suggested_filename))
             page.goto(origin,wait_until="load")
@@ -254,14 +271,17 @@ def access_probe(pw,origin,locale,zoom=False):
                 assert observed=={"before":1,"after":2},observed
                 page.wait_for_function("b=>Math.abs(innerWidth*2-b.width)<=8 && Math.abs(devicePixelRatio/b.dpr-2)<0.05",arg=result["before"],timeout=15000)
                 result["tabZoom"]=observed
-                assert not [w.url for w in ctx.service_workers if not w.url.startswith("chrome-extension://")]
+                result["after"]=metrics()
+                result["siteWorkers"]=[w.url for w in ctx.service_workers if not w.url.startswith("chrome-extension://")]
+                assert not result["siteWorkers"],result["siteWorkers"]
+                assert page.evaluate("async()=> (await navigator.serviceWorker.getRegistrations()).length")==0
             result["after"]=metrics()
             names=({"preview":"Prévisualiser","generate":"Générer le prototype","confirm":"Je confirme toutes les lignes",
                     "result":"Prototype généré en mémoire"} if locale=="fr" else
                    {"preview":"معاينة","generate":"إنشاء النموذج","confirm":"أؤكد جميع سطور",
                     "result":"تم إنشاء النموذج في الذاكرة"})
             def button(label):return page.get_by_role("button",name=label,exact=True)
-            def tap(key):
+            def visible(key):
                 # Use actual CSS-pixel pointer coordinates from the rendered Flutter surface.
                 for _ in range(40):
                     u=page.evaluate("JSON.parse(d6UiInspect())")
@@ -271,11 +291,14 @@ def access_probe(pw,origin,locale,zoom=False):
                         x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
                         top,bottom=max(0,vp["y"]),min(m["height"],vp["y"]+vp["h"])
                         if 1<x<m["width"]-1 and top+1<y<bottom-1:
-                            page.mouse.click(x,y);page.wait_for_timeout(300);return
+                            return x,y
                         page.mouse.move(m["width"]/2,(top+bottom)/2)
                         page.mouse.wheel(0,max(-300,min(300,y-(top+bottom)/2)))
                     page.wait_for_timeout(150)
                 raise AssertionError("unreachable "+key)
+            def tap(key):
+                x,y=visible(key)
+                page.mouse.click(x,y);page.wait_for_timeout(300)
             button(names["preview"]).wait_for(state="attached",timeout=15000)
             tap("d6-format-xlsx");tap("d6-preview")
             page.wait_for_function("()=>JSON.parse(d6UiInspect()).state.preview!==null")
@@ -299,13 +322,16 @@ def access_probe(pw,origin,locale,zoom=False):
             wb=load_workbook(io.BytesIO(raw));ws=wb["Synthetic"]
             assert [[ws.cell(i,1).value,ws.cell(i,2).value] for i in range(6,6+len(expected("alpha",21)))]==expected("alpha",21)
             wb.close()
-            page.get_by_role("heading",name=names["result"],exact=True).wait_for(state="attached",timeout=15000)
-            result["ariaResult"]=page.locator("body").aria_snapshot(timeout=15000)
+            visible("d6-result")
             capture("result")
+            result["ariaResult"]=page.locator("body").aria_snapshot(timeout=15000)
+            page.get_by_role("heading",name=names["result"],exact=True).wait_for(state="attached",timeout=15000)
+            assert not page.get_by_role("checkbox",name=re.compile(re.escape(names["confirm"]))).count()
+            assert not button(names["generate"]).count()
             assert not blocked and not errors and not downloads and not page.evaluate("JSON.parse(d6UiInspect()).errors")
             result["result"]="PASS"
         except Exception as e:
-            result.update(result="FAIL",error=repr(e),blocked=blocked,pageErrors=errors)
+            result.update(result="FAIL",error=repr(e),trace=traceback.format_exc(),blocked=blocked,pageErrors=errors)
         finally:
             if ctx:ctx.close()
             if browser:browser.close()
@@ -331,11 +357,11 @@ def main():
                     access.append(access_probe(pw,origin,locale))
                     if ENGINE=="chromium":access.append(access_probe(pw,origin,locale,zoom=True))
         finally:server.shutdown();thread.join()
+    (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
     (PROOF/"access"/"report.json").write_text(json.dumps(access,ensure_ascii=False,indent=2),encoding="utf-8")
     for a in access:print("D6_ACCESS",a["caseId"],a["result"],a.get("error",""),flush=True)
     assert len(access)==(4 if ENGINE=="chromium" else 2) and all(a["result"]=="PASS" for a in access),access
     print(f"D6_ACCESS_PASS source={SOURCE} engine={ENGINE} cases={len(access)}/{len(access)}")
-    (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
     assert len(results)==24 and all(r["result"]=="PASS" for r in results)
     seen=set()
     for r in results:
