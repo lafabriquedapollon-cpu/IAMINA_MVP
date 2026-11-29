@@ -1,0 +1,164 @@
+// D4-A synthetic Web-only executable. Never included in the product entrypoint.
+// No real auth, patient records, persistent storage, or API calls.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
+
+import 'package:amina/core/theme/amina_visual_language.dart';
+import 'package:amina/core/theme/app_theme.dart';
+import 'package:amina/data/drift/database.dart';
+import 'package:amina/features/dashboard/widgets/add_log_sheet.dart';
+import 'package:amina/l10n/app_localizations.dart';
+import 'package:drift/wasm.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:sqlite3/wasm.dart';
+
+@JS('d4Mount')
+external set _mount(JSFunction f);
+@JS('d4Read')
+external set _read(JSFunction f);
+@JS('d4Release')
+external set _release(JSFunction f);
+@JS('d4Switch')
+external set _switch(JSFunction f);
+@JS('d4Ui')
+external set _ui(JSFunction f);
+
+class ProbeDb extends AppDatabase {
+  ProbeDb(super.e);
+  final attempts = <LogEntriesCompanion>[];
+  Completer<void>? hold;
+  bool loseAck = false;
+
+  @override
+  Future<void> saveManualLogOnce(LogEntriesCompanion entry) async {
+    attempts.add(entry);
+    final pending = hold;
+    if (pending != null) await pending.future;
+    await super.saveManualLogOnce(entry);
+    if (loseAck) {
+      loseAck = false;
+      throw StateError('Synthetic lost acknowledgement after commit');
+    }
+  }
+
+  Future<Map<String, Object?>> inspect() async {
+    final rows = await select(logEntries).get();
+    return {
+      'calls': attempts.length,
+      'sameSnapshot': attempts.isNotEmpty &&
+          attempts.every((entry) => identical(entry, attempts.first)),
+      'uuids': attempts.map((entry) => entry.clientUuid.value).toList(),
+      'rows': rows.map((row) => {
+        'uuid': row.clientUuid,
+        'value': row.bloodSugar,
+      }).toList(),
+    };
+  }
+}
+
+late ProbeDb first;
+late ProbeDb second;
+late ValueNotifier<bool> switched;
+final errors = <String>[];
+
+Map<String, Object?> uiState() {
+  final output = <String, Object?>{'errors': List<String>.of(errors)};
+  final keys = {
+    'glucose-input', 'save-log-button', 'save-log-notice',
+    'post-save-receipt', 'post-save-add-another',
+  };
+  void visit(Element element) {
+    final widget = element.widget;
+    final key = widget.key;
+    String? name;
+    if (key is ValueKey<String> && keys.contains(key.value)) name = key.value;
+    if (widget is IconButton &&
+        (widget.tooltip == 'Retour' || widget.tooltip == 'رجوع')) name = 'back';
+    if (widget is SnackBar) name = 'snackbar';
+    if (widget is AlertDialog) name = 'dialog';
+    if (name != null) {
+      final box = element.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize) {
+        final pos = box.localToGlobal(Offset.zero);
+        if (pos.dx.isFinite && pos.dy.isFinite) {
+          output[name] = {
+            'x': pos.dx, 'y': pos.dy, 'w': box.size.width, 'h': box.size.height,
+            if (widget is FilledButton) 'enabled': widget.onPressed != null,
+            if (widget is TextField) 'text': widget.controller?.text,
+            if (widget is Text) 'text': widget.data,
+          };
+        }
+      }
+    }
+    element.visitChildren(visit);
+  }
+  final root = WidgetsBinding.instance.rootElement;
+  if (root != null) visit(root);
+  var focusInSave = false;
+  FocusManager.instance.primaryFocus?.context?.visitAncestorElements((element) {
+    if (element.widget.key == const Key('save-log-button')) focusInSave = true;
+    return !focusInSave;
+  });
+  output['focusInSave'] = focusInSave;
+  return output;
+}
+
+Future<void> mount(bool arabic, bool ack) async {
+  final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
+  sqlite.registerVirtualFileSystem(InMemoryFileSystem(), makeDefault: true);
+  first = ProbeDb(WasmDatabase(sqlite3: sqlite, path: '/synthetic-a.sqlite'));
+  second = ProbeDb(WasmDatabase(sqlite3: sqlite, path: '/synthetic-b.sqlite'));
+  // Hold the first attempt until the browser observes the pending UI.
+  first.hold = Completer<void>();
+  first.loseAck = ack;
+  switched = ValueNotifier(false);
+  final base = AminaVisualLanguage.harmonize(AminaTheme.light);
+  final family = arabic ? 'NotoSansArabic' : 'Inter';
+  runApp(MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: base.copyWith(
+      textTheme: base.textTheme.apply(fontFamily: family,
+          fontFamilyFallback: kOfflineFontFallbacks),
+      primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family,
+          fontFamilyFallback: kOfflineFontFallbacks),
+    ),
+    locale: Locale(arabic ? 'ar' : 'fr'),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: ValueListenableBuilder<bool>(
+      valueListenable: switched,
+      builder: (context, value, child) => MultiProvider(
+        providers: [
+          Provider<AppDatabase>.value(value: value ? second : first),
+          Provider<PatientProfileData?>.value(value: null),
+        ],
+        child: Scaffold(body: AddLogSheet(key: const Key('d4-form'))),
+      ),
+    ),
+  ));
+}
+
+Future<JSString> readDatabases() async {
+  final a = await first.inspect();
+  final b = await second.inspect();
+  return jsonEncode({'a': a, 'b': b}).toJS;
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (details) {
+    errors.add(details.exceptionAsString());
+    FlutterError.presentError(details);
+  };
+  _mount = ((JSBoolean ar, JSBoolean ack) =>
+      mount(ar.toDart, ack.toDart).then((_) => true.toJS).toJS).toJS;
+  _read = (() => readDatabases().toJS).toJS;
+  _release = (() {
+    first.hold?.complete();
+    first.hold = null;
+  }).toJS;
+  _switch = ((JSBoolean value) { switched.value = value.toDart; }).toJS;
+  _ui = (() => jsonEncode(uiState()).toJS).toJS;
+}
