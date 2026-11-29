@@ -47,6 +47,7 @@ base = {
     "DJANGO_SETTINGS_MODULE": "amina.vercel_settings",
 }
 program = """
+import json
 import sys
 sys.path.insert(0, sys.argv[1])
 from django.db.backends.base.base import BaseDatabaseWrapper
@@ -231,7 +232,7 @@ else:
         with redirect_stderr(captured):
             result = web.api(request, action)
         assert result.status_code == 403
-        assert result.json() == {"error": "D1_PHYSICAL_LAB_REFUSED"}
+        assert json.loads(result.content) == {"error": "D1_PHYSICAL_LAB_REFUSED"}
         assert result["Cache-Control"] == "no-store"
         assert "frame-ancestors 'none'" in result["Content-Security-Policy"]
         assert captured.getvalue().strip() == ("D1_PHYSICAL_ENROLL_REFUSED " + expected if expected else "")
@@ -310,7 +311,7 @@ else:
         captured = StringIO()
         with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",side_effect=lambda **kw:nullcontext()), redirect_stderr(captured):
             result = web.api(post(""),"enroll-begin")
-        assert result.status_code == 200 and set(result.json()) == {"create","prove"}
+        assert result.status_code == 200 and set(json.loads(result.content)) == {"create","prove"}
         assert not captured.getvalue()
         assert sum(call.args[0].startswith("UPDATE ") for call in cur.execute.call_args_list) == 1
         count += 1
