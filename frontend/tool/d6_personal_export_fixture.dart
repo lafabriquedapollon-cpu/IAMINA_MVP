@@ -29,7 +29,8 @@ final class PersonalConfirmation {
 
 /// In-memory, single-use capability. Fixture identities only. No real gate.
 final class PersonalFixtureSession {
-  PersonalFixtureSession(this._owner);
+  PersonalFixtureSession(this._owner, {this.dense = false});
+  final bool dense; // Test-only; retain report cap.
   static const realPatientExportEnabled = false;
   FixtureOwner _owner;
   int _fence = 0;
@@ -73,9 +74,15 @@ final class PersonalFixtureSession {
     final report = SyntheticDoctorReport(
       generatedAtUtc: end, periodStartUtc: start, periodEndUtc: end,
       observations: [
-        for (final row in values)
-          if (row.$1 <= days) SyntheticGlucoseObservation(
-            recordedAtUtc: end.subtract(Duration(days:row.$1)), mgDl:row.$2),
+        if (dense && days == 90)
+          for (final day in [90,82,74,66,58,50,42,34,26,18,10])
+            SyntheticGlucoseObservation(
+              recordedAtUtc: end.subtract(Duration(days:day)),
+              mgDl: day == 42 ? null : 100 + day + (_owner == FixtureOwner.beta ? 30 : 0))
+        else
+          for (final row in values)
+            if (row.$1 <= days) SyntheticGlucoseObservation(
+              recordedAtUtc: end.subtract(Duration(days:row.$1)), mgDl:row.$2),
         SyntheticGlucoseObservation(
           recordedAtUtc:end.subtract(const Duration(hours:1)), mgDl:null),
       ],

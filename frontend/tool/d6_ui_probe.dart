@@ -19,14 +19,32 @@ final fixtureKey = GlobalKey<_PersonalFixtureScreenState>();
 final errors = <String>[];
 
 class PersonalFixtureScreen extends StatefulWidget {
-  const PersonalFixtureScreen({super.key, required this.ar});
+  const PersonalFixtureScreen({super.key, required this.ar, required this.dense});
   final bool ar;
+  final bool dense;
   @override
   State<PersonalFixtureScreen> createState() => _PersonalFixtureScreenState();
 }
 
 class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
-  final _session = PersonalFixtureSession(FixtureOwner.alpha);
+  late final _session = PersonalFixtureSession(FixtureOwner.alpha, dense:widget.dense);
+  final _confirmFocus = FocusNode(debugLabel:'d6-confirm');
+  final _generateFocus = FocusNode(debugLabel:'d6-generate');
+  bool _labControls = false;
+  bool _showDetails = false;
+  int _detailPage = 0;
+  static const _pageSize = 4;
+  @override
+  void dispose() {
+    _confirmFocus.dispose();
+    _generateFocus.dispose();
+    _session.revoke();
+    super.dispose();
+  }
+  String _displayUtc(DateTime at) {
+    final l = MaterialLocalizations.of(context);
+    return '${l.formatCompactDate(at)} · ${l.formatTimeOfDay(TimeOfDay.fromDateTime(at), alwaysUse24HourFormat:true)} UTC';
+  }
   FixtureOwner _owner = FixtureOwner.alpha;
   PersonalFormat _format = PersonalFormat.pdf;
   int _days = 21;
@@ -42,6 +60,7 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
   String _formatLabel(PersonalFormat f) => f.name.toUpperCase();
   void _clear() {
     _session.revoke();
+    _showDetails = false; _detailPage = 0;
     _preview = null; _agreed = false; _resultDigest = null;
     _resultFormat = null; _resultBase64 = null; _failure = null;
   }
@@ -77,6 +96,8 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
   Map<String,Object?> snapshot() => {
     'owner':_owner.name,'locked':_locked,'days':_days,'format':_format.name,
     'agreed':_agreed,'renders':_renders,
+    'details':_showDetails,'detailPage':_detailPage,'dense':widget.dense,
+    'focusConfirm':_confirmFocus.hasFocus,'focusGenerate':_generateFocus.hasFocus,
     'preview':_preview == null ? null : {
       'digest':_preview!.digest,'owner':_preview!.owner.name,
       'format':_preview!.format.name,'start':_preview!.report.periodStartUtc.toIso8601String(),
@@ -94,10 +115,13 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
     child: Padding(padding:const EdgeInsets.all(16),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children)));
   Widget heading(String s) => Padding(padding:const EdgeInsets.only(bottom:10),
-    child:Text(s,style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)));
+    child:Semantics(header:true,child:Text(s,style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700))));
   @override
   Widget build(BuildContext context) {
     final p = _preview;
+    final count = p?.report.observations.length ?? 0;
+    final missing = p?.report.observations.where((r)=>r.mgDl==null).length ?? 0;
+    final pages = (count + _pageSize - 1) ~/ _pageSize;
     return Scaffold(
       appBar:AppBar(title:Text(t('Export personnel','تصدير شخصي'))),
       body:SafeArea(
@@ -112,7 +136,11 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
                 const SizedBox(height:8),
                 Text(t('Aucun dossier patient, téléchargement ou partage.','لا يوجد ملف مريض أو تنزيل أو مشاركة.')),
                 const SizedBox(height:12),
-                Wrap(spacing:8,runSpacing:8,children:[
+                TextButton(key:const ValueKey('d6-lab-controls'),
+                  onPressed:()=>setState(()=>_labControls=!_labControls),
+                  child:Text(_labControls?t('Masquer les commandes de test','إخفاء أدوات الاختبار'):
+                    t('Commandes de test (laboratoire)','أدوات الاختبار (المختبر)'))),
+                if(_labControls) Wrap(spacing:8,runSpacing:8,children:[
                   for(final owner in FixtureOwner.values)
                     ChoiceChip(key:ValueKey('d6-owner-${owner.name}'),label:Text(
                       t('Session fictive ${owner.name.toUpperCase()}','جلسة افتراضية ${owner.name.toUpperCase()}')),
@@ -152,30 +180,53 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
                 if(p!=null) card([
                   heading(t('2. Vérifier les mesures fictives','٢. مراجعة القياسات الافتراضية')),
                   Text(t('Période UTC · ${_formatLabel(p.format)}','الفترة UTC · ${_formatLabel(p.format)}')),
-                  Text(p.report.periodStartUtc.toIso8601String(),textDirection:TextDirection.ltr),
-                  Text(p.report.periodEndUtc.toIso8601String(),textDirection:TextDirection.ltr),
-                  const Divider(),
-                  for(final row in p.report.observations)
-                    Padding(padding:const EdgeInsets.symmetric(vertical:6),
-                      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                        Text(row.recordedAtUtc.toIso8601String(),textDirection:TextDirection.ltr,
-                          style:Theme.of(context).textTheme.bodySmall),
-                        Text(row.mgDl==null?t('Mesure absente','قياس غير متوفر'):'${row.mgDl} mg/dL',
-                          key:ValueKey('d6-value-${row.recordedAtUtc.millisecondsSinceEpoch}'),
-                          style:Theme.of(context).textTheme.titleMedium),
-                      ])),
+                  Text(t('Du','من')),
+                  Text(_displayUtc(p.report.periodStartUtc),textDirection:TextDirection.ltr),
+                  Text(t('Au','إلى')),
+                  Text(_displayUtc(p.report.periodEndUtc),textDirection:TextDirection.ltr),
+                  const SizedBox(height:12),
+                  Semantics(liveRegion:true,child:Text(
+                    t('$count lignes · $missing mesures absentes','$count سطراً · $missing قياسات غير متوفرة'),
+                    key:const ValueKey('d6-summary'))),
+                  TextButton(key:const ValueKey('d6-detail'),
+                    onPressed:()=>setState(()=>_showDetails=!_showDetails),
+                    child:Text(_showDetails?t('Masquer les lignes','إخفاء السطور'):
+                      t('Voir toutes les lignes ($count)','عرض جميع السطور ($count)'))),
+                  if(_showDetails) ...[
+                    for(final row in p.report.observations.skip(_detailPage*_pageSize).take(_pageSize))
+                      Padding(padding:const EdgeInsets.symmetric(vertical:6),
+                        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                          Text(_displayUtc(row.recordedAtUtc),textDirection:TextDirection.ltr,
+                            style:Theme.of(context).textTheme.bodySmall),
+                          Text(row.mgDl==null?t('Mesure absente','قياس غير متوفر'):'${row.mgDl} mg/dL',
+                            textDirection:row.mgDl==null?null:TextDirection.ltr,
+                            key:ValueKey('d6-value-${row.recordedAtUtc.millisecondsSinceEpoch}'),
+                            style:Theme.of(context).textTheme.titleMedium),
+                        ])),
+                    if(pages>1) ...[
+                      Semantics(liveRegion:true,child:Text(t('Page ${_detailPage+1} sur $pages','صفحة ${_detailPage+1} من $pages'))),
+                      Wrap(spacing:8,runSpacing:8,children:[
+                        OutlinedButton(key:const ValueKey('d6-page-prev'),
+                          onPressed:_detailPage==0?null:()=>setState(()=>_detailPage--),
+                          child:Text(t('Précédente','السابقة'))),
+                        OutlinedButton(key:const ValueKey('d6-page-next'),
+                          onPressed:_detailPage+1>=pages?null:()=>setState(()=>_detailPage++),
+                          child:Text(t('Suivante','التالية'))),
+                      ]),
+                    ],
+                  ],
                   const Divider(),
                   heading(t('3. Confirmation spécifique','٣. تأكيد خاص')),
                   CheckboxListTile(key:const ValueKey('d6-confirm'),
-                    value:_agreed,contentPadding:EdgeInsets.zero,
+                    value:_agreed,focusNode:_confirmFocus,contentPadding:EdgeInsets.zero,
                     controlAffinity:ListTileControlAffinity.leading,
-                    title:Text(t('Je confirme cet aperçu fictif, cette période et ce format.',
-                      'أؤكد هذه المعاينة الافتراضية وهذه الفترة وهذه الصيغة.')),
+                    title:Text(t('Je confirme toutes les lignes de cet aperçu fictif, cette période et ce format.',
+                      'أؤكد جميع سطور هذه المعاينة الافتراضية وهذه الفترة وهذه الصيغة.')),
                     subtitle:Text(t('Indépendant du consentement IA. Aucun envoi.',
                       'مستقل عن موافقة الذكاء الاصطناعي. لا إرسال.')),
                     onChanged:(v)=>setState(()=>_agreed=v==true)),
                   const SizedBox(height:8),
-                  FilledButton(key:const ValueKey('d6-generate'),
+                  FilledButton(key:const ValueKey('d6-generate'),focusNode:_generateFocus,
                     onPressed:_agreed?_generate:null,child:Text(t('Générer le prototype','إنشاء النموذج'))),
                   TextButton(key:const ValueKey('d6-cancel'),onPressed:()=>setState(_clear),
                     child:Text(t('Annuler','إلغاء'))),
@@ -187,7 +238,7 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
                     :t('${_resultFormat!.toUpperCase()} synthétique','${_resultFormat!.toUpperCase()} تجريبي')),
                   Text(t('Aucun fichier enregistré ni transmis.','لم يتم حفظ أو إرسال أي ملف.')),
                 ]),
-                if(_failure!=null) Text(_failure!,style:TextStyle(color:AminaTheme.dangerFg)),
+                if(_failure!=null) Semantics(liveRegion:true,child:Text(_failure!,style:TextStyle(color:AminaTheme.dangerFg))),
               ],
             ]),
           )),
@@ -227,8 +278,9 @@ Map<String,Object?> inspectUi() {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError=(details){errors.add(details.exceptionAsString());FlutterError.presentError(details);};
-  _mount=((JSBoolean ar){
+  _mount=((JSBoolean ar, JSBoolean dense){
     final arabic=ar.toDart;
+    final denseFixture=dense.toDart;
     final base=AminaVisualLanguage.harmonize(AminaTheme.light);
     final family=arabic?'NotoSansArabic':'Inter';
     runApp(MaterialApp(debugShowCheckedModeBanner:false,
@@ -237,7 +289,10 @@ void main() {
       locale:Locale(arabic?'ar':'fr'),
       localizationsDelegates:AppLocalizations.localizationsDelegates,
       supportedLocales:AppLocalizations.supportedLocales,
-      home:PersonalFixtureScreen(key:fixtureKey,ar:arabic)));
+      builder:(context,child)=>denseFixture
+         ? MediaQuery(data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(2)),child:child!)
+         : child!,
+       home:PersonalFixtureScreen(key:fixtureKey,ar:arabic,dense:denseFixture)));
     return true.toJS;
   }).toJS;
   _inspect=(()=>jsonEncode(inspectUi()).toJS).toJS;

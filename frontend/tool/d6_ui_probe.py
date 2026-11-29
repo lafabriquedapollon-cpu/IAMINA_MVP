@@ -13,11 +13,15 @@ PROOF.mkdir(parents=True,exist_ok=True)
 VIEWPORTS=[(390,844),(430,932),(768,1024),(1280,900)]
 END=datetime.fromisoformat("2026-11-29T12:00:00+00:00")
 def iso(dt):return dt.isoformat(timespec="milliseconds").replace("+00:00","Z")
-def expected(owner,days):
+def expected(owner,days,dense=False):
+    if dense and days==90:
+        assert owner=='alpha'
+        values=[(90,190),(82,182),(74,174),(66,166),(58,158),(50,150),(42,None),(34,134),(26,126),(18,118),(10,110)]
+        return [[iso(END-timedelta(days=d)),v] for d,v in values]+[[iso(END-timedelta(hours=1)),None]]
     values=[(40,180),(10,140),(1,100)] if owner=="alpha" else [(40,210),(10,170),(1,130)]
     return [[iso(END-timedelta(days=d)),v] for d,v in values if d<=days]+[[iso(END-timedelta(hours=1)),None]]
-def exercise(browser,origin,locale,w,h,adversarial):
-    case=f"{ENGINE}-{locale}-{w}x{h}-{'adversarial' if adversarial else 'nominal'}"
+def exercise(browser,origin,locale,w,h,adversarial,dense=False):
+    case=f"{ENGINE}-{locale}-{w}x{h}-{'dense' if dense else ('adversarial' if adversarial else 'nominal')}"
     result=dict(caseId=case,engine=ENGINE,source=SOURCE,locale=locale,viewport=[w,h],frames=[],verified=[])
     ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,
         has_touch=w<700,locale=locale,service_workers="block")
@@ -62,7 +66,7 @@ def exercise(browser,origin,locale,w,h,adversarial):
         tap("d6-preview")
         wait("u.state.preview!==null")
         p=state()["preview"]
-        assert p["owner"]==owner and p["format"]==fmt and p["rows"]==expected(owner,days),p
+        assert p["owner"]==owner and p["format"]==fmt and p["rows"]==expected(owner,days,dense),p
         assert p["start"]==iso(END-timedelta(days=days)) and p["end"]==iso(END)
         assert state()["agreed"] is False and not ui()["controls"]["d6-generate"]["enabled"]
         return p
@@ -70,7 +74,7 @@ def exercise(browser,origin,locale,w,h,adversarial):
         r=state()["result"];assert r and r["format"]==fmt
         raw=base64.b64decode(r["base64"],validate=True)
         assert hashlib.sha256(raw).hexdigest()==r["digest"]
-        rows=expected(owner,days)
+        rows=expected(owner,days,dense)
         if fmt=="csv":
             records=list(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
             assert records[0]["value"]==iso(END-timedelta(days=days)) and records[1]["value"]==iso(END)
@@ -99,11 +103,48 @@ def exercise(browser,origin,locale,w,h,adversarial):
     try:
         page.goto(origin,wait_until="load")
         page.wait_for_function("typeof d6UiMount==='function'",timeout=60000)
-        page.evaluate("ar=>d6UiMount(ar)",locale=="ar")
+        page.evaluate("args=>d6UiMount(args[0],args[1])",[locale=="ar",dense])
         wait("u.state!==null && !!u.controls['d6-preview']")
         assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
         shot("initial")
-        if not adversarial:
+        if dense:
+            stage="dense-summary"
+            tap("d6-days-90");tap("d6-format-xlsx")
+            p=preview("alpha",90,"xlsx")
+            assert len(p["rows"])==12 and sum(v is None for _,v in p["rows"])==2
+            assert state()["dense"] and not state()["details"]
+            assert not any(k.startswith("d6-value-") for k in ui()["controls"])
+            shot("summary","d6-confirm")
+            tap("d6-detail")
+            stage="dense-pages"
+            keys=["d6-value-"+str(int(datetime.fromisoformat(at.replace("Z","+00:00")).timestamp()*1000)) for at,_ in p["rows"]]
+            for i in range(3):
+                assert state()["detailPage"]==i
+                assert set(k for k in ui()["controls"] if k.startswith("d6-value-"))==set(keys[i*4:(i+1)*4])
+                shot("detail-"+str(i+1),keys[i*4])
+                if i<2:tap("d6-page-next")
+            tap("d6-page-prev");assert state()["detailPage"]==1
+            tap("d6-detail");assert not state()["details"]
+            stage="dense-confirm"
+            if w==1280:
+                for _ in range(20):
+                    if state()["focusConfirm"]:break
+                    page.keyboard.press("Tab");page.wait_for_timeout(100)
+                assert state()["focusConfirm"]
+                page.keyboard.press("Shift+Tab");page.wait_for_timeout(150)
+                assert not state()["focusConfirm"]
+                page.keyboard.press("Tab");page.wait_for_timeout(150)
+                assert state()["focusConfirm"]
+                page.keyboard.press("Space");wait("u.state.agreed===true")
+                page.keyboard.press("Tab");page.wait_for_timeout(150)
+                assert state()["focusGenerate"]
+                page.keyboard.press("Enter");wait("u.state.result!==null")
+                assert state()["renders"]==1 and state()["preview"] is None and not state()["agreed"]
+                check_result("alpha",90,"xlsx")
+            else:
+                generate("alpha",90,"xlsx")
+            shot("result","d6-result")
+        elif not adversarial:
             for fmt,days in [("pdf",7),("csv",21),("xlsx",90)]:
                 stage=fmt
                 tap("d6-days-"+str(days));tap("d6-format-"+fmt)
@@ -120,6 +161,7 @@ def exercise(browser,origin,locale,w,h,adversarial):
             assert state()["preview"] is None and not state()["agreed"] and state()["renders"]==0
             stage="invalidate-owner"
             preview("alpha",7,"pdf");tap("d6-confirm")
+            tap("d6-lab-controls")
             tap("d6-owner-beta")
             assert state()["preview"] is None and not state()["agreed"] and state()["result"] is None
             tap("d6-format-xlsx");preview("beta",7,"xlsx")
@@ -160,22 +202,22 @@ def main():
                 try:
                     for w,h in VIEWPORTS:
                         for locale in ("fr","ar"):
-                            for adversarial in (False,True):
-                                r=exercise(browser,origin,locale,w,h,adversarial)
+                            for adversarial,dense in ((False,False),(True,False),(False,True)):
+                                r=exercise(browser,origin,locale,w,h,adversarial,dense)
                                 results.append(r);print(r["caseId"],r["result"],r.get("error",""),flush=True)
                 finally:browser.close()
         finally:server.shutdown();thread.join()
     (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-    assert len(results)==16 and all(r["result"]=="PASS" for r in results)
+    assert len(results)==24 and all(r["result"]=="PASS" for r in results)
     seen=set()
     for r in results:
-        n=4 if r["caseId"].endswith("adversarial") else 7
+        n=6 if r["caseId"].endswith("dense") else (4 if r["caseId"].endswith("adversarial") else 7)
         assert len(r["frames"])==n
         for f in r["frames"]:
             assert f["file"] not in seen
             seen.add(f["file"])
             assert hashlib.sha256((PROOF/f["file"]).read_bytes()).hexdigest()==f["sha256"]
-    assert len(seen)==88 and seen=={p.name for p in PROOF.glob("*.png")}
-    assert sum(len(r["verified"]) for r in results)==40
-    print(f"D6_UI_FIXTURE_PASS source={SOURCE} engine={ENGINE} cases=16/16 frames=88/88 outputs=40/40")
+    assert len(seen)==136 and seen=={p.name for p in PROOF.glob("*.png")}
+    assert sum(len(r["verified"]) for r in results)==48
+    print(f"D6_UI_FIXTURE_PASS source={SOURCE} engine={ENGINE} cases=24/24 frames=136/136 outputs=48/48")
 if __name__=="__main__":main()
