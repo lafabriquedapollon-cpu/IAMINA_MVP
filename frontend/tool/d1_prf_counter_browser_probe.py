@@ -555,6 +555,11 @@ def flutter_runtime_checks(ctx,origin,fixture):
           return createAdmissionStore('iamina-d1-admission-prf-vault-candidate-v1').readFence();
         }""")
     checks["flutterA"]=record(a,900001) and read(a)=={"value":7.83,"unit":"mmol/L","provenance":"userEntered"}
+    checks["d5DisplayA"]=(
+        json.loads(call(a,"display","mg/dL"))=={"text":"141","unit":"mg/dL"}
+        and json.loads(call(a,"display","mmol/L"))=={"text":"7.8","unit":"mmol/L"}
+        and call(a,"display","unknown")=="REFUSED"
+        and read(a)=={"value":7.83,"unit":"mmol/L","provenance":"userEntered"})
     old_fence=fence(a)
     # Hold an actual decrypt promise open in tab A; tab B replaces its fence.
     a.evaluate("""()=>{
@@ -566,10 +571,14 @@ def flutter_runtime_checks(ctx,origin,fixture):
         return value;
       }});
       window.prfReadSettled=false;
-      window.prfRead=d1PrfRuntimeRun('read','').then(v=>{window.prfReadSettled=true;return v;});
+      window.prfRead=d1PrfRuntimeRun('display','mg/dL').then(v=>{window.prfReadSettled=true;return v;});
     }""")
     a.wait_for_function("window.prfDecryptEntered===true")
     checks["flutterB"]=record(b,900002) and read(b)=={"value":142,"unit":"mg/dL","provenance":"userEntered"}
+    checks["d5DisplayB"]=(
+        json.loads(call(b,"display","mg/dL"))=={"text":"142","unit":"mg/dL"}
+        and json.loads(call(b,"display","mmol/L"))=={"text":"7.9","unit":"mmol/L"}
+        and read(b)=={"value":142,"unit":"mg/dL","provenance":"userEntered"})
     new_fence=fence(b)
     checks["crossTabFenceReplaced"]=old_fence["acquisitionId"]!=new_fence["acquisitionId"] and new_fence["owner"]==900002 and new_fence["active"]
     still_pending=a.evaluate("()=>!window.prfReadSettled")
@@ -577,6 +586,7 @@ def flutter_runtime_checks(ctx,origin,fixture):
     checks["crossTabLateRead"]=still_pending and a.evaluate("()=>window.prfRead")=="REFUSED"
     checks["staleRetirePreservesB"]=call(a,"retire")=="PASS" and read(b)["value"]==142
     checks["lockRevokesB"]=call(b,"lock")=="PASS" and call(b,"read")=="REFUSED" and call(b,"retire")=="PASS"
+    checks["d5DisplayLocked"]=call(b,"display","mg/dL")=="REFUSED"
     checks["lockDurableFence"]=fence(b)["acquisitionId"]==new_fence["acquisitionId"] and not fence(b)["active"]
     checks["flutterReopenA"]=record(a,900001) and read(a)["value"]==7.83
     # Hang WebCrypto after decrypt, without ever returning its result before
@@ -652,7 +662,7 @@ def flutter_runtime_checks(ctx,origin,fixture):
         winner.evaluate("()=>iaminaD1PrfBridge.retireLease(window.raceLease)")
     else: checks["raceLoserRetireSafe"]=False
     for p in pages: p.close()
-    assert len(checks)==21 and all(checks.values()),checks
+    assert len(checks)==24 and all(checks.values()),checks
     return checks
 
 def setup(ctx,origin):

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../core/domain/glucose_quantity_evidence.dart';
+import '../core/domain/glucose_display_projection.dart';
 import 'app_lock_service.dart';
 import 'auth_service.dart';
 import 'd1_prf_possession.dart';
@@ -122,6 +123,26 @@ final class D1RuntimeSession {
         throw const D1RuntimeAdmissionException();
       }
       return result;
+    } catch (_) {
+      await retire();
+      throw const D1RuntimeAdmissionException();
+    }
+  }
+
+  /// D1/D5 read-only seam. Derive a display from admitted evidence, never
+  /// from an unguarded database, cached value, inferred unit or mutation port.
+  Future<GlucoseDisplayProjection?> readDisplay(
+      String uuid, GlucoseSourceUnit displayUnit) async {
+    final evidence = await readEvidence(uuid);
+    try {
+      _requireActive();
+      final display = evidence == null
+          ? null
+          : GlucoseDisplayProjection.fromEvidence(evidence, displayUnit);
+      // Recheck the durable fence after projection and before delivery.
+      await _verify();
+      _requireActive();
+      return display;
     } catch (_) {
       await retire();
       throw const D1RuntimeAdmissionException();

@@ -529,6 +529,67 @@ void main() {
     expect(backend.last!.retireCalls, 1);
   });
 
+  test('CONV-03C admitted D5 display keeps original evidence and refuses after lock', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    final session = await D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit();
+    final mg = await session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl);
+    final mmol = await session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mmolL);
+    expect(mg!.numericText, '141');
+    expect(mg.unit, GlucoseSourceUnit.mgDl);
+    expect(mmol!.numericText, '7.8');
+    expect(mmol.unit, GlucoseSourceUnit.mmolL);
+    final evidence = await session.readEvidence(_runtimeUuid);
+    expect(evidence!.originalRawValue, 7.83);
+    expect(evidence.originalUnit, GlucoseSourceUnit.mmolL);
+    f.lock.lock();
+    await expectLater(session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl),
+        throwsA(isA<D1RuntimeAdmissionException>()));
+    expect(backend.last!.reads, 3);
+    expect(backend.last!.retireCalls, 1);
+  });
+
+  test('CONV-03C late projection never escapes A-B-A or retires successor', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    final admission = D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend);
+    final a = await admission.admit();
+    final old = backend.last!;
+    old.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final projection = a.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl);
+    final refused = expectLater(projection, throwsA(isA<D1RuntimeAdmissionException>()));
+    await old.readEntered.future.timeout(const Duration(seconds: 5));
+    await f.auth.signInWithEmail('b@example.invalid', 'fixture');
+    final b = await admission.admit();
+    await f.auth.signInWithEmail('a@example.invalid', 'fixture');
+    final next = await admission.admit();
+    old.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await refused;
+    expect(b.isActive, isFalse);
+    expect(next.isActive, isTrue);
+    expect(backend.last!.retireCalls, 0);
+    expect(old.retireCalls, 1);
+    await next.retire();
+  });
+
+  test('CONV-03C absent evidence is not a fabricated display', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    final session = await D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit();
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final work = session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl);
+    await lease.readEntered.future.timeout(const Duration(seconds: 5));
+    lease.delayedRead!.complete(null);
+    expect(await work, isNull);
+    expect(session.isActive, isTrue);
+    await session.retire();
+  });
+
   test('CONV-03B1 late acquisition after lock is retired, never published', () async {
     final f = _Fixture();
     await f.start();

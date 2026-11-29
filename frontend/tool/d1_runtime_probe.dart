@@ -250,6 +250,13 @@ Future<String> _prfRuntime(String action, String arg) async {
       return jsonEncode(value==null?null:{'value':value.originalRawValue,
         'unit':value.originalUnit!.ucumCode,'provenance':value.provenance.name});
     }
+    if (action == 'display') {
+      final unit = GlucoseSourceUnit.fromExplicitUcumCode(arg);
+      if (unit == null) throw StateError('explicit display unit required');
+      final display = await _prfSession!.readDisplay(_prfUuid, unit);
+      return jsonEncode(display == null ? null : {
+        'text': display.numericText, 'unit': display.unit.ucumCode});
+    }
     if (action == 'lock') {
       lock.lock();
       return _prfSession?.isActive==false?'PASS':'ERROR';
