@@ -12,7 +12,8 @@ from playwright.sync_api import sync_playwright
 
 ENGINE=os.environ["D6_ENGINE"]
 SOURCE=os.environ["EXPECTED_SHA"]
-BASELINE="2d2c1a69cdcbac3ca2190c5095a80b26b9f7c9da"
+BASELINE=os.environ["D6_PRODUCT_BASELINE"]
+assert re.fullmatch(r"[0-9a-f]{40}",BASELINE),BASELINE
 PROOF=Path(os.environ["RUNNER_TEMP"])/"d6-before-proof"
 PROOF.mkdir(parents=True,exist_ok=True)
 VIEWPORTS=[(390,844),(430,932),(768,1024),(1280,900)]

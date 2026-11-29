@@ -2343,6 +2343,7 @@ jobs:
           before=c7001526a2b449c10323d03d7a0e7ceda109c594
           git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web
           echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
+          echo "D6_PRODUCT_BASELINE=$before" >> "$GITHUB_ENV"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
