@@ -698,17 +698,57 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
         def click(s):
             expect(label(s)).to_be_visible(timeout=15000)
             label(s).click(timeout=15000)
+        # Flutter Web can move the DOM editing input asynchronously on Tab.
+        # Observe the focused editing control and exact fixture value before
+        # submission, without recording any entered values or credentials.
+        active_matches = """(expected) => {
+            let e = document.activeElement;
+            while (e && e.shadowRoot && e.shadowRoot.activeElement) {
+                e = e.shadowRoot.activeElement;
+            }
+            return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA')
+                && (e.type === 'password') === expected.password
+                && (expected.value === null || e.value === expected.value);
+        }"""
+        def enter_focused(value, password):
+            page.wait_for_function(active_matches,
+                arg={"password":password,"value":None},timeout=5000)
+            page.keyboard.press("ControlOrMeta+A")
+            page.keyboard.type(value)
+            page.wait_for_function(active_matches,
+                arg={"password":password,"value":value},timeout=5000)
+
         def login(owner):
-            click(add)
-            fields=page.get_by_role("textbox")
-            expect(fields.first).to_be_visible(timeout=15000)
-            fields.first.click()
-            page.keyboard.type(owner+"@example.invalid")
-            page.keyboard.press("Tab")
-            page.keyboard.type("synthetic")
-            # Arabic title and submit may share text; select the actionable role.
-            page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
-            expect(label(open_v)).to_be_visible(timeout=15000)
+            stage="guest"
+            try:
+                click(add)
+                fields=page.get_by_role("textbox")
+                expect(fields.first).to_be_visible(timeout=15000)
+                stage="email"
+                fields.first.click()
+                enter_focused(owner+"@example.invalid",False)
+                stage="password"
+                page.keyboard.press("Tab")
+                enter_focused("synthetic",True)
+                stage="submit"
+                # Arabic title and submit may share text; select the actionable role.
+                page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
+                stage="authenticated_surface"
+                expect(label(open_v)).to_be_visible(timeout=15000)
+            except Exception:
+                # Synthetic fixture only. Capture failure state, not input values.
+                diagnostic={"stage":stage,"fixture":owner,
+                    "guest":label(add).is_visible(),
+                    "open":label(open_v).is_visible(),
+                    "auth_failed":label("لم يتم تأكيد الهوية. حاول مجددًا." if arabic else
+                        "Identification non confirmée. Réessayez.").is_visible(),
+                    "verified_blocked":label("تم التحقق من الهوية. فتح المخزن غير متاح قبل التحقق من الأمان المحلي." if arabic else
+                        "Identité vérifiée. Ouverture du coffre indisponible tant que la sécurité locale n’est pas validée.").is_visible(),
+                    "source":os.environ["EXPECTED_SHA"],"engine":os.environ["D1_PRF_ENGINE"]}
+                (proof/(prefix+"-login-failure.json")).write_text(json.dumps(diagnostic,indent=2))
+                print("D1_ADMITTED_LOGIN_FAILURE "+json.dumps(diagnostic),flush=True)
+                shot("login-failure")
+                raise
         def read(expected,unit):
             click(open_v)
             expect(label(ready)).to_be_visible(timeout=15000)
