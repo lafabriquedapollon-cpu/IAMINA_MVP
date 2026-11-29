@@ -37,6 +37,7 @@ cffi==2.1.1
 pycparser==3.12
 typing-extensions==4.16.0
 tzdata==2026.6
+certifi==2026.11.20
 """
 ENTRYPOINT = """import os
 from django.core.wsgi import get_wsgi_application

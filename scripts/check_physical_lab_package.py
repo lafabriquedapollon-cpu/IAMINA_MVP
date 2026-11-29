@@ -79,7 +79,16 @@ else:
     assert "amina.settings" not in sys.modules and "amina.vercel_settings" not in sys.modules
     assert libpq_version() >= 160000
     assert parse_dsn("sslmode=verify-full sslrootcert=system")["sslrootcert"] == "system"
-    assert settings.DATABASES["default"]["OPTIONS"]["sslrootcert"] == "system"
+    import certifi
+    import ssl
+    assert certifi.__version__ == "2026.11.20"
+    options = settings.DATABASES["default"]["OPTIONS"]
+    assert options["sslmode"] == "verify-full"
+    assert options["sslrootcert"] == settings.PHYSICAL_LAB_CA_FILE == certifi.where()
+    assert options["gssencmode"] == "disable"
+    ca_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ca_context.load_verify_locations(cafile=certifi.where())
+    assert ca_context.cert_store_stats()["x509_ca"] > 0
     client = Client(HTTP_HOST=settings.ALLOWED_HOSTS[0], HTTP_X_FORWARDED_PROTO="https")
     for path in ["/"] + ["/assets/" + n for n in sorted(MODULES | {"physical.css"})]:
         result = client.get(path, secure=True)
@@ -273,7 +282,7 @@ else:
             conn = MagicMock()
             conn.vendor = "postgresql"
             conn.settings_dict = {"HOST":db.LAB_HOST,"NAME":db.LAB_DB,"USER":db.LAB_ROLE,
-                "OPTIONS":{"sslmode":"verify-full","sslrootcert":"system"}}
+                "OPTIONS":{"sslmode":"verify-full","sslrootcert":settings.PHYSICAL_LAB_CA_FILE,"gssencmode":"disable"}}
             conn.get_autocommit.return_value = True
             conn.in_atomic_block = False
             conn.connection.info.ssl_in_use = True
@@ -362,7 +371,14 @@ else:
             with patch.object(db,"connection",conn):
                 diagnose(post(""),expected)
             conn.cursor.assert_not_called()
-        print("PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 15")
+        for field, value in (("sslrootcert", "system"), ("gssencmode", "prefer")):
+            conn,cur = fake_db()
+            conn.settings_dict["OPTIONS"][field] = value
+            with patch.object(db,"connection",conn):
+                diagnose(post(""),"DB_CONFIG")
+            conn.ensure_connection.assert_not_called()
+            conn.cursor.assert_not_called()
+        print("PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 17")
         conn,cur = fake_db()
         captured = StringIO()
         with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",side_effect=lambda **kw:nullcontext()), redirect_stderr(captured):
@@ -384,6 +400,15 @@ cases = {
     "wrong_db": {**base, "DATABASE_URL": "postgresql://owner:unused@wrong.test/other"},
     "missing_issuer": {k:v for k,v in base.items() if k != "IAMINA_PHYSICAL_ISSUER_PKCS8"},
 }
+# Refuse weakened or caller-selected trust, even before the pinned override.
+for name, query in (
+    ("tls_mode_downgrade", "sslmode=require&sslrootcert=system"),
+    ("tls_root_missing", "sslmode=verify-full"),
+    ("tls_root_override", "sslmode=verify-full&sslrootcert=%2Ftmp%2Fhostile.pem"),
+    ("tls_root_duplicate", "sslmode=verify-full&sslrootcert=system&sslrootcert=system"),
+    ("tls_gss_override", "sslmode=verify-full&sslrootcert=system&gssencmode=prefer"),
+):
+    cases[name] = {**base, "DATABASE_URL": base["DATABASE_URL"].split("?")[0]+"?"+query}
 # Exercise each boot gate independently for both missing and invalid values.
 boot_fields = (
     ("VERCEL", "VERCEL"), ("VERCEL_ENV", "VERCEL_ENV"),
@@ -408,7 +433,7 @@ for name, config in cases.items():
     if name == "valid":
         assert len(lines) == 5 and lines[:4] == [
             "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", "PHYSICAL_FORWARDED_POLICY_PASS 19",
-            "PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 15", "PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28"
+            "PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 17", "PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28"
         ], (name, lines)
         version = lines[4].removeprefix("ISOLATED ")
         assert lines[4].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
@@ -418,6 +443,111 @@ for name, config in cases.items():
         assert result.stderr.strip() == expected, (name, "unexpected boot diagnostic")
         assert "SYNTHETIC_VALUE_MUST_NOT_APPEAR" not in result.stdout + result.stderr
     print("PHYSICAL_PACKAGE_CASE_PASS", name, result.stdout.strip())
+# Real libpq TLS verification, on loopback only, without real DB credentials
+# or SQL. A tiny PostgreSQL SSLRequest peer accepts no application traffic
+# except a startup packet after verified TLS, then deliberately returns FATAL.
+import socket
+import ssl
+import struct
+import threading
+from tempfile import TemporaryDirectory
+from datetime import datetime, timedelta, timezone
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+import psycopg2
+
+def make_cert(name, issuer=None, ca_key=None, *, is_ca=False):
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.now(timezone.utc)
+    builder = (x509.CertificateBuilder().subject_name(subject)
+        .issuer_name(issuer.subject if issuer else subject)
+        .public_key(key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now-timedelta(days=1)).not_valid_after(now+timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=is_ca,path_length=None),critical=True))
+    if not is_ca:
+        builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]),critical=False)
+    return key, builder.sign(ca_key or key,hashes.SHA256())
+
+with TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    ca_key, ca = make_cert("Synthetic test CA",is_ca=True)
+    _, wrong_ca = make_cert("Untrusted test CA",is_ca=True)
+    key, leaf = make_cert("lab.example.invalid",ca,ca_key)
+    for name, cert in (("ca.pem",ca),("wrong.pem",wrong_ca),("leaf.pem",leaf)):
+        (tmp/name).write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (tmp/"key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(str(tmp/"leaf.pem"),str(tmp/"key.pem"))
+    def trial(host, roots, accepted):
+        seen = []
+        failures = []
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen(1)
+            listener.settimeout(5)
+            port = listener.getsockname()[1]
+            def peer():
+                try:
+                    with listener.accept()[0] as raw:
+                        raw.settimeout(5)
+                        initial = b""
+                        while len(initial) < 8:
+                            chunk = raw.recv(8-len(initial))
+                            if not chunk:
+                                raise AssertionError("incomplete SSLRequest")
+                            initial += chunk
+                        assert initial == struct.pack("!II",8,80877103)
+                        raw.sendall(b"S")
+                        try:
+                            with server_context.wrap_socket(raw,server_side=True) as tls:
+                                header = tls.recv(4)
+                                if header:
+                                    while len(header) < 4:
+                                        part = tls.recv(4-len(header))
+                                        assert part
+                                        header += part
+                                    length = struct.unpack("!I",header)[0]
+                                    assert 8 <= length <= 4096
+                                    startup = b""
+                                    while len(startup) < length-4:
+                                        part = tls.recv(length-4-len(startup))
+                                        assert part
+                                        startup += part
+                                    assert startup[:4] == struct.pack("!I",196608)
+                                    seen.append(True)
+                                    payload = b"SFATAL\\x00C28000\\x00MSYNTHETIC_TLS_VERIFIED\\x00\\x00"
+                                    tls.sendall(b"E"+struct.pack("!I",len(payload)+4)+payload)
+                        except (ssl.SSLError, ConnectionResetError):
+                            if accepted:
+                                raise
+                except Exception as exc:
+                    failures.append(type(exc).__name__)
+            worker = threading.Thread(target=peer,daemon=True)
+            worker.start()
+            try:
+                psycopg2.connect(host=host,hostaddr="127.0.0.1",port=port,
+                    dbname="synthetic",user="synthetic",sslmode="verify-full",
+                    sslrootcert=str(tmp/roots),gssencmode="disable",connect_timeout=3)
+                raise AssertionError("unexpected DB session")
+            except psycopg2.OperationalError as exc:
+                detail = str(exc).lower()
+                if accepted:
+                    assert "synthetic_tls_verified" in detail
+                else:
+                    assert "synthetic_tls_verified" not in detail
+                    assert "certificate" in detail or "host name" in detail
+            finally:
+                worker.join(7)
+            assert not worker.is_alive() and not failures, failures
+            assert bool(seen) is accepted
+    trial("lab.example.invalid","ca.pem",True)
+    trial("lab.example.invalid","wrong.pem",False)
+    trial("wrong.example.invalid","ca.pem",False)
+print("PHYSICAL_TLS_LIBPQ_PASS 3")
 assert len(boot_fields) == 6
 print("PHYSICAL_BOOT_DIAGNOSTICS_PASS", 2 * len(boot_fields))
 print("PHYSICAL_PACKAGE_PASS", len(cases), manifest["source_sha"], manifest["archive_sha256"])

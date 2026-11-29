@@ -33,8 +33,15 @@ def check_lab_config(*, mark=lambda _code: None):
     cfg = connection.settings_dict
     require(connection.vendor == "postgresql" and cfg["HOST"] == LAB_HOST
             and cfg["NAME"] == LAB_DB and cfg["USER"] == LAB_ROLE
-            and cfg.get("OPTIONS", {}).get("sslmode") == "verify-full"
-            and cfg.get("OPTIONS", {}).get("sslrootcert") == "system")
+            and cfg.get("OPTIONS", {}).get("sslmode") == "verify-full")
+    # Refuse a non-hosted database before importing the lab-only dependency.
+    from django.conf import settings
+    import certifi
+    ca_file = getattr(settings, "PHYSICAL_LAB_CA_FILE", None)
+    require(certifi.__version__ == "2026.11.20"
+            and ca_file == certifi.where()
+            and cfg.get("OPTIONS", {}).get("sslrootcert") == ca_file
+            and cfg.get("OPTIONS", {}).get("gssencmode") == "disable")
 
 
 
@@ -71,7 +78,7 @@ def prepare_lab_connection(*, mark=lambda _code: None):
     check_lab_config(mark=mark)
     mark("DB_LIBPQ")
     from psycopg2.extensions import libpq_version
-    # The special system trust-store selector requires libpq >= 16.
+    # Retain the qualified libpq minimum; never fall back to system trust.
     require(libpq_version() >= 160000)
     mark("DB_OPEN")
     try:
