@@ -162,8 +162,19 @@ Map<String, Object?> inspectUi() {
     if (widget is Text && key is ValueKey<String>) {
       final paragraph = element.findRenderObject();
       if (paragraph is RenderParagraph && paragraph.attached && paragraph.hasSize) {
+        final text = widget.data ?? '';
+        final wordLines = <int>[];
+        for (final word in RegExp(r'\S+').allMatches(text)) {
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: word.start, extentOffset: word.end));
+          final tops = <double>[];
+          for (final box in boxes) {
+            if (!tops.any((top) => (top-box.top).abs() < 2)) tops.add(box.top);
+          }
+          wordLines.add(tops.length);
+        }
         final info = {'text': widget.data, 'exceeded': paragraph.didExceedMaxLines,
-          'maxLines': widget.maxLines, 'bounds': rect(element)};
+          'maxLines': widget.maxLines, 'bounds': rect(element), 'wordLines': wordLines};
         if (key.value.startsWith('d7-readable-label-')) {
           (output['readableLabels'] as Map<String, Object?>)[key.value.substring(18)] = info;
         }

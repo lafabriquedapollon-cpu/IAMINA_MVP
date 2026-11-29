@@ -2340,7 +2340,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          before=2d2c1a69cdcbac3ca2190c5095a80b26b9f7c9da
+          before=c7001526a2b449c10323d03d7a0e7ceda109c594
           git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web
           echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -2401,7 +2401,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          before=2d2c1a69cdcbac3ca2190c5095a80b26b9f7c9da
+          before=c7001526a2b449c10323d03d7a0e7ceda109c594
           git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web
           echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -2468,7 +2468,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          before=2d2c1a69cdcbac3ca2190c5095a80b26b9f7c9da
+          before=c7001526a2b449c10323d03d7a0e7ceda109c594
           git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web
           echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
