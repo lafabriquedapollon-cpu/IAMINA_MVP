@@ -766,26 +766,45 @@ class _ReadableBottomNav extends StatelessWidget {
             },
             child: Container(
               constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: Row(
-                children: [
-                  Icon(icon, size: 22, color: active),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      label,
-                      key: ValueKey('d7-readable-label-$route'),
-                      softWrap: true,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                        color: dark ? AminaTheme.dark200 : AminaTheme.ink700,
-                        fontFamilyFallback: kOfflineFontFallbacks,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: LayoutBuilder(builder: (context, constraints) {
+                final style = TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: dark ? AminaTheme.dark200 : AminaTheme.ink700,
+                  fontFamilyFallback: kOfflineFontFallbacks,
+                );
+                // Prefer compact icon + label. If a complete word cannot fit,
+                // move the decorative icon above instead of breaking that word.
+                final painter = TextPainter(
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: 1,
+                );
+                var longest = 0.0;
+                for (final word in label.split(RegExp(r'\s+'))) {
+                  painter.text = TextSpan(text: word,
+                    style: DefaultTextStyle.of(context).style.merge(style));
+                  painter.layout();
+                  if (painter.width > longest) longest = painter.width;
+                }
+                painter.dispose();
+                final stacked = longest + 24 > constraints.maxWidth;
+                final text = Text(
+                  label,
+                  key: ValueKey('d7-readable-label-$route'),
+                  softWrap: true,
+                  textAlign: stacked ? TextAlign.center : TextAlign.start,
+                  style: style,
+                );
+                final glyph = Icon(icon, size: 20, color: active);
+                if (stacked) {
+                  return Column(mainAxisSize: MainAxisSize.min,
+                    children: [glyph, const SizedBox(height: 4), text]);
+                }
+                return Row(children: [glyph, const SizedBox(width: 4),
+                  Expanded(child: text)]);
+              }),
             ),
           ),
         ),
