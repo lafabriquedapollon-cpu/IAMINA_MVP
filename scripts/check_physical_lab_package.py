@@ -406,12 +406,12 @@ for name, config in cases.items():
     assert result.returncode == 0, (name, result.stderr)
     lines = result.stdout.strip().splitlines()
     if name == "valid":
-        assert len(lines) == 4 and lines[:3] == [
+        assert len(lines) == 5 and lines[:4] == [
             "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", "PHYSICAL_FORWARDED_POLICY_PASS 19",
-            "PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28"
+            "PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 15", "PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28"
         ], (name, lines)
-        version = lines[3].removeprefix("ISOLATED ")
-        assert lines[3].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
+        version = lines[4].removeprefix("ISOLATED ")
+        assert lines[4].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
     else:
         assert lines == ["REFUSED"], (name, lines)
         expected = "D1_PHYSICAL_BOOT_REFUSED " + boot_expected[name] if name in boot_expected else ""
