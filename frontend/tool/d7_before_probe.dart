@@ -96,6 +96,11 @@ Map<String, Object?> inspectUi() {
   void visit(Element element, String? section) {
     final widget = element.widget;
     if (widget is ProfileScreen) output['direction'] = Directionality.of(element).name;
+    // The actual profile scroll viewport, not a guessed header height.
+    if (widget is SingleChildScrollView && !output.containsKey('scrollViewport')) {
+      final bounds = rect(element);
+      if (bounds != null) output['scrollViewport'] = bounds;
+    }
     final key = widget.key;
     if (key is ValueKey<String> && keys.contains(key.value)) {
       section = key.value;

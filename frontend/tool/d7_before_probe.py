@@ -52,12 +52,20 @@ def exercise(browser, origin, locale, w, h):
         key = section + "-header"
         page.wait_for_function("key => Boolean(JSON.parse(d7Ui())[key])",arg=key,timeout=15000)
         for _ in range(30):
-            r=ui()[key]
-            y=r["y"]+r["h"]/2
-            if 120 <= y <= h-60:
+            state=ui()
+            r=state[key]
+            viewport=state["scrollViewport"]
+            left=max(0,viewport["x"])
+            top=max(0,viewport["y"])
+            right=min(w,viewport["x"]+viewport["w"])
+            bottom=min(h,viewport["y"]+viewport["h"])
+            assert right>left and bottom>top, viewport
+            x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+            if left+1 <= x <= right-1 and top+1 <= y <= bottom-1:
                 return r
-            page.mouse.move(w/2,h/2)
-            page.mouse.wheel(0, max(-400,min(400,y-h/2)))
+            cx,cy=(left+right)/2,(top+bottom)/2
+            page.mouse.move(cx,cy)
+            page.mouse.wheel(0, max(-400,min(400,y-cy)))
             page.wait_for_timeout(160)
         raise AssertionError(f"header not reachable {key}: {ui()[key]}")
     def toggle(section):
