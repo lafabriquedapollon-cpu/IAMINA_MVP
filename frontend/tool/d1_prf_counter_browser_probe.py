@@ -844,6 +844,106 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
     finally:
         page.close()
 
+def isolated_d2_checks(ctx,origin,arabic):
+    # Run independently of the integrated vault journey. Every attempt is
+    # recorded, and a failed attempt cannot be counted as a successful cycle.
+    locale="ar" if arabic else "fr"
+    add,signin,refused,back=(
+        ("إضافة قياس","تسجيل الدخول","لم يتم تأكيد الهوية. حاول مجددًا.","رجوع")
+        if arabic else ("Ajouter une mesure","Se connecter","Identification non confirmée. Réessayez.","Retour"))
+    proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"/"d2-isolated"
+    proof.mkdir(parents=True,exist_ok=True)
+    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"
+    records=[]
+    page=None
+    def mount():
+        nonlocal page
+        if page is not None: page.close()
+        page=ctx.new_page()
+        page.set_viewport_size({"width":390,"height":844})
+        assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
+        page.wait_for_function("typeof d1MountIsolatedD2==='function'",timeout=60000)
+        page.evaluate("(ar)=>d1MountIsolatedD2(ar)",arabic)
+        page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+        placeholder=page.locator("flt-semantics-placeholder")
+        if placeholder.count(): placeholder.evaluate("(element)=>element.click()")
+        expect(page.get_by_text(add,exact=True).first).to_be_visible(timeout=15000)
+    def snapshot(owner):
+        return page.evaluate("""owner => {
+            let e=document.activeElement;
+            while(e?.shadowRoot?.activeElement) e=e.shadowRoot.activeElement;
+            return {focus:e?.tagName||null,type:e?.type||null,
+                domLength:typeof e?.value==='string'?e.value.length:null,
+                flutter:JSON.parse(d1InspectAdmittedForm(owner))};
+        }""",owner)
+    def focus_type(kind):
+        for _ in range(100):
+            s=page.evaluate("""() => {
+                let e=document.activeElement;
+                while(e?.shadowRoot?.activeElement) e=e.shadowRoot.activeElement;
+                return e?.tagName==='INPUT'?e.type:null;
+            }""")
+            if s==kind: return
+            page.wait_for_timeout(50)
+        raise AssertionError("D2 editing focus unavailable")
+    def attempt(owner,mode,negative=False):
+        record={"owner":owner,"mode":mode,"negative":negative,"observations":[]}
+        def observe(stage):
+            s=snapshot(owner)
+            record["observations"].append({"stage":stage,**s})
+            return s["flutter"]
+        try:
+            page.get_by_text(add,exact=True).first.click(timeout=15000)
+            page.get_by_role("textbox").first.click(timeout=15000)
+            focus_type("text")
+            observe("email_focus")
+            send=page.keyboard.insert_text if mode=="insert" else page.keyboard.type
+            send(owner+"@example.invalid")
+            observe("email_input")
+            page.keyboard.press("Tab")
+            focus_type("password")
+            observe("tab")
+            send("incorrect" if negative else "synthetic")
+            form=observe("before_submit")
+            assert form["emailMatches"],"email controller mismatch"
+            assert form["passwordPresent"] and form["passwordLength"]==9
+            assert form["passwordMatches"] is (not negative),"password controller mismatch"
+            page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
+            if negative:
+                expect(page.get_by_text(refused,exact=True)).to_be_visible(timeout=15000)
+                expect(page.get_by_text("D2 fixture "+owner,exact=True)).to_have_count(0)
+                page.get_by_role("button",name=back,exact=True).click(timeout=15000)
+            else:
+                expect(page.get_by_text("D2 fixture "+owner,exact=True)).to_be_visible(timeout=15000)
+                page.get_by_role("button",name="D2 fixture logout",exact=True).click(timeout=15000)
+            expect(page.get_by_text(add,exact=True).first).to_be_visible(timeout=15000)
+            record["result"]="PASS"
+        except Exception as exc:
+            record["result"]="FAIL"
+            record["error"]=type(exc).__name__
+            page.screenshot(path=str(proof/(prefix+"-"+str(len(records))+"-failure.png")),timeout=15000)
+        records.append(record)
+        print("D2_ISOLATED_CASE "+json.dumps({"locale":locale,**record}),flush=True)
+        return record["result"]=="PASS"
+    try:
+        mount()
+        # Refusal followed by a fresh real form submission; then ten cycles
+        # per locale. Both modes cover both synthetic identities.
+        if not attempt("a","insert",negative=True): mount()
+        for i in range(10):
+            owner="a" if i%2==0 else "b"
+            mode="insert" if (i//2+int(arabic))%2==0 else "type"
+            if not attempt(owner,mode): mount()
+    finally:
+        if page is not None: page.close()
+        (proof/(prefix+".json")).write_text(json.dumps({
+            "source":os.environ["EXPECTED_SHA"],"engine":os.environ["D1_PRF_ENGINE"],
+            "locale":locale,"records":records},indent=2))
+    passed=sum(r["result"]=="PASS" for r in records)
+    print("D2_ISOLATED_SUMMARY "+json.dumps({"source":os.environ["EXPECTED_SHA"],
+        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"passed":passed,"total":len(records)}),flush=True)
+    return len(records)==11 and passed==11
+
 def setup(ctx,origin):
     page=ctx.new_page()
     assert page.goto(origin+"/prf-synthetic.html").status==200
@@ -972,10 +1072,12 @@ def run():
                 if INTEROP:
                     runtime=flutter_runtime_checks(ctx,origin,restart_fixture)
                     print("D1_PRF_FLUTTER_RUNTIME_PASS "+json.dumps(dict(source=sha,engine=name,checks=list(runtime),count=len(runtime))),flush=True)
+                    isolated=[isolated_d2_checks(ctx,origin,arabic) for arabic in (False,True)]
                     for arabic in (False,True):
                         ui=admitted_ui_checks(ctx,origin,restart_fixture,arabic)
                         assert len(ui)==5 and all(ui.values()),ui
                         print("D1_ADMITTED_UI_PASS "+json.dumps(dict(source=sha,engine=name,locale="ar" if arabic else "fr",checks=list(ui),count=len(ui))),flush=True)
+                    assert all(isolated),"D2 isolated form stability failed"
             finally: ctx.close()
             with tempfile.TemporaryDirectory(prefix="d1-prf-signed-provision-") as profile:
                 ctx=launch(profile)
