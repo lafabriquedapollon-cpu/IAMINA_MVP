@@ -328,6 +328,20 @@ cases = {
     "wrong_db": {**base, "DATABASE_URL": "postgresql://owner:unused@wrong.test/other"},
     "missing_issuer": {k:v for k,v in base.items() if k != "IAMINA_PHYSICAL_ISSUER_PKCS8"},
 }
+# Exercise each boot gate independently for both missing and invalid values.
+boot_fields = (
+    ("VERCEL", "VERCEL"), ("VERCEL_ENV", "VERCEL_ENV"),
+    ("VERCEL_PROJECT_ID", "PROJECT"), ("IAMINA_PHYSICAL_E2E", "PHYSICAL_FLAG"),
+    ("IAMINA_D1_SAFARI_LAB_ONLY", "SAFARI_FLAG"), ("IAMINA_ENV", "LAB_ENV"),
+)
+boot_expected = {"all_markers_missing":"VERCEL", "missing_flag":"PHYSICAL_FLAG",
+                 "wrong_project":"PROJECT", "production":"VERCEL_ENV"}
+for field, code in boot_fields:
+    missing = "boot_missing_" + field
+    wrong = "boot_wrong_" + field
+    cases[missing] = {k:v for k,v in base.items() if k != field}
+    cases[wrong] = {**base, field:"SYNTHETIC_VALUE_MUST_NOT_APPEAR"}
+    boot_expected[missing] = boot_expected[wrong] = code
 for name, config in cases.items():
     env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","WINDIR") if k in os.environ}
     env.update(config)
@@ -344,5 +358,10 @@ for name, config in cases.items():
         assert lines[3].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
     else:
         assert lines == ["REFUSED"], (name, lines)
+        expected = "D1_PHYSICAL_BOOT_REFUSED " + boot_expected[name] if name in boot_expected else ""
+        assert result.stderr.strip() == expected, (name, "unexpected boot diagnostic")
+        assert "SYNTHETIC_VALUE_MUST_NOT_APPEAR" not in result.stdout + result.stderr
     print("PHYSICAL_PACKAGE_CASE_PASS", name, result.stdout.strip())
+assert len(boot_fields) == 6
+print("PHYSICAL_BOOT_DIAGNOSTICS_PASS", 2 * len(boot_fields))
 print("PHYSICAL_PACKAGE_PASS", len(cases), manifest["source_sha"], manifest["archive_sha256"])
