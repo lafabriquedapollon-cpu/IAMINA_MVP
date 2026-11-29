@@ -7,11 +7,13 @@ import '../theme/app_theme.dart';
 class AminaPageExitButton extends StatelessWidget {
   final String fallbackRoute;
   final bool close;
+  final Future<void> Function()? onExit;
 
   const AminaPageExitButton({
     super.key,
     this.fallbackRoute = '/dashboard',
     this.close = false,
+    this.onExit,
   });
 
   @override
@@ -20,7 +22,12 @@ class AminaPageExitButton extends StatelessWidget {
     return IconButton(
       key: const ValueKey('amina-page-exit'),
       tooltip: close ? material.closeButtonTooltip : material.backButtonTooltip,
-      onPressed: () {
+      onPressed: () async {
+        final guardedExit = onExit;
+        if (guardedExit != null) {
+          await guardedExit();
+          return;
+        }
         final router = GoRouter.of(context);
         if (router.canPop()) {
           router.pop();
@@ -61,6 +68,8 @@ class AminaMobilePageHeader extends StatelessWidget {
     final hasSubtitle = subtitle != null && subtitle!.trim().isNotEmpty;
     final dark = AminaTheme.isDark(context);
     final surfaceWidth = MediaQuery.sizeOf(context).width;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 20;
+    final compactLargeText = largeText && surfaceWidth < 600;
     final desktopInset = surfaceWidth >= 1160 ? (surfaceWidth - 1120) / 2 : 20.0;
 
     final chrome = Container(
@@ -99,6 +108,7 @@ class AminaMobilePageHeader extends StatelessWidget {
             ),
             const SizedBox(width: 10),
           ],
+          if (!compactLargeText) ...[
           ExcludeSemantics(
             child: Container(
               width: 64,
@@ -118,6 +128,7 @@ class AminaMobilePageHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 14),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -127,8 +138,8 @@ class AminaMobilePageHeader extends StatelessWidget {
                   header: true,
                   child: Text(
                     title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: largeText ? null : 1,
+                    overflow: largeText ? TextOverflow.visible : TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'Georgia',
                       color: AminaVisualLanguage.primaryText(context),
@@ -144,8 +155,8 @@ class AminaMobilePageHeader extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     subtitle!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: largeText ? null : 2,
+                    overflow: largeText ? TextOverflow.visible : TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AminaVisualLanguage.secondary(context),
                       fontSize: 13.5,
