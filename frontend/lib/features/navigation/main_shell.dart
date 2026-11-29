@@ -47,10 +47,14 @@ List<_NavEntry> _navEntries(Set<String> activeIds) {
   }
   entries.add(
     _NavEntry(
-      route: '/profile',
-      icon: Icons.person_outline_rounded,
-      selectedIcon: Icons.person_rounded,
-      label: (l10n) => l10n.profile,
+      route: '/settings',
+      icon: Icons.settings_outlined,
+      selectedIcon: Icons.settings_rounded,
+      label: (l10n) => switch (l10n.localeName.split('_').first) {
+        'ar' => 'الإعدادات',
+        'en' => 'Settings',
+        _ => 'Paramètres',
+      },
       isAccount: true,
     ),
   );
@@ -561,6 +565,9 @@ class _BottomNav extends StatelessWidget {
         .where((entry) => entry.route != '/importer')
         .toList(growable: false);
     final currentPath = GoRouterState.of(context).uri.path;
+    if (MediaQuery.textScalerOf(context).scale(16) > 20) {
+      return _ReadableBottomNav(entries: mobileEntries, currentPath: currentPath);
+    }
     final safeIndex = _selectedIndexFor(
       currentPath,
       mobileEntries,
@@ -719,6 +726,130 @@ class _BottomNav extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// Large-text alternative: no fixed-height label, scaling cap or ellipsis.
+class _ReadableBottomNav extends StatelessWidget {
+  final List<_NavEntry> entries;
+  final String currentPath;
+  const _ReadableBottomNav({required this.entries, required this.currentPath});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final selected = _selectedIndexFor(currentPath, entries);
+    final dark = AminaTheme.isDark(context);
+    final active = dark ? AminaTheme.teal400 : AminaTheme.teal700;
+    Widget destination({
+      required String route, required String label, required IconData icon,
+      required bool isSelected,
+    }) {
+      return Semantics(
+        button: true,
+        selected: isSelected,
+        label: label,
+        child: Material(
+          color: isSelected
+              ? active.withValues(alpha: 0.13)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            key: ValueKey('mobile-nav-$route'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              GoRouter.of(context).go(route);
+            },
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: LayoutBuilder(builder: (context, constraints) {
+                final style = TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: dark ? AminaTheme.dark200 : AminaTheme.ink700,
+                  fontFamilyFallback: kOfflineFontFallbacks,
+                );
+                // Prefer compact icon + label. If a complete word cannot fit,
+                // move the decorative icon above instead of breaking that word.
+                final painter = TextPainter(
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: 1,
+                );
+                var longest = 0.0;
+                for (final word in label.split(RegExp(r'\s+'))) {
+                  painter.text = TextSpan(text: word,
+                    style: DefaultTextStyle.of(context).style.merge(style));
+                  painter.layout();
+                  if (painter.width > longest) longest = painter.width;
+                }
+                painter.dispose();
+                final stacked = longest + 24 > constraints.maxWidth;
+                final text = Text(
+                  label,
+                  key: ValueKey('d7-readable-label-$route'),
+                  softWrap: true,
+                  textAlign: stacked ? TextAlign.center : TextAlign.start,
+                  style: style,
+                );
+                final glyph = Icon(icon, size: 20, color: active);
+                if (stacked) {
+                  return Column(mainAxisSize: MainAxisSize.min,
+                    children: [glyph, const SizedBox(height: 4), text]);
+                }
+                return Row(children: [glyph, const SizedBox(width: 4),
+                  Expanded(child: text)]);
+              }),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Material(
+        color: AminaTheme.surface(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = (constraints.maxWidth - 8) / 2;
+              return Column(
+                key: const ValueKey('d7-readable-bottom-nav'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (var index = 0; index < entries.length; index++)
+                        SizedBox(
+                          width: width,
+                          child: destination(
+                            route: entries[index].route,
+                            label: entries[index].label(l10n),
+                            icon: index == selected
+                                ? entries[index].selectedIcon : entries[index].icon,
+                            isSelected: index == selected,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  destination(
+                    route: '/ajouter', label: l10n.addEntry,
+                    icon: Icons.add_circle_outline, isSelected: false,
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );

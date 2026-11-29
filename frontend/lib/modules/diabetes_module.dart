@@ -31,7 +31,7 @@ AddLogFocus _focusFromState(String? value) => switch (value) {
 /// Diabetes condition module.
 ///
 /// Persistent navigation is deliberately limited to the three condition roots;
-/// the chassis adds Profile as the fourth root. Import and data-entry flows are
+/// the chassis adds Settings as the fourth root. Import and data-entry flows are
 /// full-screen actions so the bottom navigation never appears inside a deep flow.
 final ModuleConfig diabetesModule = ModuleConfig(
   id: 'diabetes',

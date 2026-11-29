@@ -18,13 +18,15 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
     final l10n = AppLocalizations.of(context)!;
     final localePreferences = context.watch<LocalePreferenceService?>();
     final isMobile = MediaQuery.sizeOf(context).width < 700;
+    final title = _profileUiText(context,
+        fr: 'Paramètres', en: 'Settings', ar: 'الإعدادات');
     return Scaffold(
       appBar: isMobile
           ? null
-          : AppBar(title: Text(l10n.myProfile), centerTitle: true),
+          : AppBar(title: Text(title), centerTitle: true),
       body: Column(
         children: [
-          if (isMobile) AminaMobilePageHeader(title: l10n.myProfile),
+          if (isMobile) AminaMobilePageHeader(title: title),
           Expanded(
             child: ResponsiveContentSurface(
               maxWidth: 1040,
@@ -116,14 +118,22 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
                         ],
                         _buildProfileSection(
                           key: const ValueKey('profile-iamina-section'),
-                          icon: Icons.auto_awesome_outlined,
-                          title: l10n.profileIaminaSection,
-                          subtitle: l10n.profileIaminaSectionHint,
-                          initiallyExpanded: true,
+                          icon: Icons.tune_rounded,
+                          title: _profileUiText(context,
+                            fr: 'Paramètres de l’application',
+                            en: 'App settings', ar: 'إعدادات التطبيق'),
+                          subtitle: _profileUiText(context,
+                            fr: 'Langue et pays', en: 'Language and country',
+                            ar: 'اللغة والبلد'),
+                          initiallyExpanded: false,
                           children: [_buildIASetupCard(l10n)],
                         ),
                         const SizedBox(height: 14),
                         _buildDataSection(),
+                        const SizedBox(height: 14),
+                        _buildPrivacySection(l10n),
+                        const SizedBox(height: 14),
+                        _buildNotificationsSection(),
                         const SizedBox(height: 14),
                         _buildAccountSection(l10n),
                       ],
@@ -484,12 +494,19 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
           icon: Icons.sensors_outlined,
           label: _profileUiText(
             context,
-            fr: 'Connecter un CGM',
-            en: 'Connect a CGM',
-            ar: 'ربط جهاز CGM',
+            fr: 'Guide de connexion CGM',
+            en: 'CGM connection guide',
+            ar: 'دليل ربط جهاز CGM',
           ),
           onTap: () => context.push('/cgm'),
         ),
+        const SizedBox(height: 8),
+        Text(_profileUiText(context,
+          fr: 'Ce guide ne confirme pas la connexion d’un capteur.',
+          en: 'This guide does not confirm a sensor connection.',
+          ar: 'هذا الدليل لا يؤكد اتصال المستشعر.'),
+          style: TextStyle(color: AminaVisualLanguage.secondary(context),
+            fontSize: 12, height: 1.4)),
       ],
     );
   }
@@ -530,17 +547,12 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
     );
   }
 
-  Widget _buildAccountSection(AppLocalizations l10n) {
-    final auth = context.watch<AuthService>();
+  Widget _buildPrivacySection(AppLocalizations l10n) {
     final consent = context.watch<ConsentService>();
-    final accountIdentity = auth.firebaseUser?.email ??
-        _profileUiText(
-          context,
-          fr: 'Session locale',
-          en: 'Local session',
-          ar: 'جلسة محلية',
-        );
-    final consentLabel = consent.hasConsent
+    final consentLabel = consent.hasWithdrawalPending
+        ? _profileUiText(context, fr: 'Retrait du consentement en attente',
+            en: 'Consent withdrawal pending', ar: 'سحب الموافقة قيد الانتظار')
+        : consent.hasConsent
         ? _profileUiText(
             context,
             fr: 'Consentement IAmina actif',
@@ -554,20 +566,119 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
             ar: 'موافقة IAmina غير مفعلة',
           );
     return _buildProfileSection(
+      key: const ValueKey('profile-privacy-section'),
+      icon: Icons.privacy_tip_outlined,
+      title: _profileUiText(context, fr: 'IA et confidentialité',
+        en: 'AI and privacy', ar: 'الذكاء الاصطناعي والخصوصية'),
+      subtitle: _profileUiText(context, fr: 'Consentement et traitement des données',
+        en: 'Consent and data processing', ar: 'الموافقة ومعالجة البيانات'),
+      initiallyExpanded: false,
+      children: [
+        _buildAccountInfoRow(
+          icon: Icons.privacy_tip_outlined,
+          label: consentLabel,
+        ),
+        const SizedBox(height: 8),
+        Text(_profileUiText(context,
+          fr: 'Le consentement seul ne confirme pas la disponibilité des services IA.',
+          en: 'Consent alone does not establish availability of AI services.',
+          ar: 'الموافقة وحدها لا تؤكد توفر خدمات الذكاء الاصطناعي.'),
+          style: TextStyle(color: AminaVisualLanguage.secondary(context),
+            fontSize: 12, height: 1.4)),
+        Consumer<ConsentService>(
+          builder: (context, consent, _) {
+            if (!consent.hasConsent && !consent.hasWithdrawalPending) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                onPressed: () => _confirmWithdrawConsent(l10n),
+                icon: const Icon(
+                  Icons.psychology_outlined,
+                  size: 16,
+                  color: AminaTheme.dangerFg,
+                ),
+                label: Text(
+                  consent.hasWithdrawalPending
+                      ? _profileUiText(
+                          context,
+                          fr: 'Réessayer le retrait du consentement IA',
+                          en: 'Retry AI consent withdrawal',
+                          ar: 'إعادة محاولة سحب موافقة الذكاء الاصطناعي',
+                        )
+                      : l10n.consentWithdraw,
+                  style: const TextStyle(
+                    color: AminaTheme.dangerFg,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  side: BorderSide(
+                    color: AminaTheme.dangerFg.withValues(alpha: 0.4),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNotificationsSection() {
+    return _buildProfileSection(
+      key: const ValueKey('profile-notifications-section'),
+      icon: Icons.notifications_none_rounded,
+      title: _profileUiText(context, fr: 'Notifications',
+        en: 'Notifications', ar: 'الإشعارات'),
+      subtitle: _profileUiText(context, fr: 'Centre de notifications',
+        en: 'Notification center', ar: 'مركز الإشعارات'),
+      initiallyExpanded: false,
+      children: [
+        _buildSettingsAction(
+          key: const ValueKey('profile-notifications-inbox'),
+          icon: Icons.notifications_none_rounded,
+          label: _profileUiText(context, fr: 'Voir les notifications',
+            en: 'View notifications', ar: 'عرض الإشعارات'),
+          onTap: () => context.push('/notifications'),
+        ),
+        const SizedBox(height: 8),
+        Text(_profileUiText(context,
+          fr: 'Les réglages de notifications proactives ne sont pas disponibles ici.',
+          en: 'Proactive notification settings are not available here.',
+          ar: 'إعدادات الإشعارات الاستباقية غير متاحة هنا.'),
+          style: TextStyle(color: AminaVisualLanguage.secondary(context),
+            fontSize: 12, height: 1.4)),
+      ],
+    );
+  }
+
+  Widget _buildAccountSection(AppLocalizations l10n) {
+    final auth = context.watch<AuthService>();
+    final accountIdentity = auth.firebaseUser?.email ??
+        _profileUiText(
+          context,
+          fr: 'Session locale',
+          en: 'Local session',
+          ar: 'جلسة محلية',
+        );
+    return _buildProfileSection(
       key: const ValueKey('profile-account-section'),
       icon: Icons.shield_outlined,
-      title: l10n.profileAccountSection,
-      subtitle: l10n.profileAccountSectionHint,
+      title: _profileUiText(context, fr: 'Sécurité et compte',
+        en: 'Security and account', ar: 'الأمان والحساب'),
+      subtitle: _profileUiText(context, fr: 'Verrouillage et session',
+        en: 'App lock and session', ar: 'قفل التطبيق والجلسة'),
       initiallyExpanded: false,
       children: [
         _buildAccountInfoRow(
           icon: Icons.person_outline_rounded,
           label: accountIdentity,
-        ),
-        const SizedBox(height: 8),
-        _buildAccountInfoRow(
-          icon: Icons.privacy_tip_outlined,
-          label: consentLabel,
         ),
         const SizedBox(height: 12),
         Consumer<AppLockService>(
@@ -714,47 +825,7 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
                   ),
                 ),
               ),
-              Consumer<ConsentService>(
-                builder: (context, consent, _) {
-                  if (!consent.hasConsent && !consent.hasWithdrawalPending) {
-                    return const SizedBox.shrink();
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: OutlinedButton.icon(
-                      onPressed: () => _confirmWithdrawConsent(l10n),
-                      icon: const Icon(
-                        Icons.psychology_outlined,
-                        size: 16,
-                        color: AminaTheme.dangerFg,
-                      ),
-                      label: Text(
-                        consent.hasWithdrawalPending
-                            ? _profileUiText(
-                                context,
-                                fr: 'Réessayer le retrait du consentement IA',
-                                en: 'Retry AI consent withdrawal',
-                                ar: 'إعادة محاولة سحب موافقة الذكاء الاصطناعي',
-                              )
-                            : l10n.consentWithdraw,
-                        style: const TextStyle(
-                          color: AminaTheme.dangerFg,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48),
-                        side: BorderSide(
-                          color: AminaTheme.dangerFg.withValues(alpha: 0.4),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
+
             ],
           ),
         ),
@@ -801,6 +872,7 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
     required bool initiallyExpanded,
     required List<Widget> children,
   }) {
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 20;
     return Container(
       key: key,
       decoration: BoxDecoration(
@@ -838,8 +910,9 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
             padding: const EdgeInsets.only(top: 3),
             child: Text(
               subtitle,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+              key: const ValueKey('d7-section-subtitle'),
+              maxLines: largeText ? null : 2,
+              overflow: largeText ? TextOverflow.visible : TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 height: 1.35,
