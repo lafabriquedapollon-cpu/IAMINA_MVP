@@ -47,10 +47,14 @@ List<_NavEntry> _navEntries(Set<String> activeIds) {
   }
   entries.add(
     _NavEntry(
-      route: '/profile',
-      icon: Icons.person_outline_rounded,
-      selectedIcon: Icons.person_rounded,
-      label: (l10n) => l10n.profile,
+      route: '/settings',
+      icon: Icons.settings_outlined,
+      selectedIcon: Icons.settings_rounded,
+      label: (l10n) => switch (l10n.localeName.split('_').first) {
+        'ar' => 'الإعدادات',
+        'en' => 'Settings',
+        _ => 'Paramètres',
+      },
       isAccount: true,
     ),
   );

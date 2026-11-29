@@ -372,6 +372,11 @@ AppRouterHolder createAppRouterHolder({
         routes: [
           GoRoute(
             path: '/profile',
+            redirect: (context, state) =>
+                state.uri.replace(path: '/settings').toString(),
+          ),
+          GoRoute(
+            path: '/settings',
             pageBuilder: (context, state) =>
                 _createPage(state, const ProfileScreen()),
           ),
