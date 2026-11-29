@@ -32,6 +32,7 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
   late final _session = PersonalFixtureSession(FixtureOwner.alpha, dense:widget.dense);
   final _confirmFocus = FocusNode(debugLabel:'d6-confirm');
   final _generateFocus = FocusNode(debugLabel:'d6-generate');
+  final _cancelFocus = FocusNode(debugLabel:'d6-cancel');
   bool _labControls = false;
   bool _showDetails = false;
   int _detailPage = 0;
@@ -40,6 +41,7 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
   void dispose() {
     _confirmFocus.dispose();
     _generateFocus.dispose();
+    _cancelFocus.dispose();
     _session.revoke();
     super.dispose();
   }
@@ -104,6 +106,9 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
     'agreed':_agreed,'renders':_renders,
     'details':_showDetails,'detailPage':_detailPage,'dense':widget.dense,
     'focusConfirm':_confirmFocus.hasFocus,'focusGenerate':_generateFocus.hasFocus,
+    'focusCancel':_cancelFocus.hasFocus,
+    'primaryFocus':FocusManager.instance.primaryFocus?.debugLabel,
+    'generateCanRequestFocus':_generateFocus.canRequestFocus,
     'preview':_preview == null ? null : {
       'digest':_preview!.digest,'owner':_preview!.owner.name,
       'format':_preview!.format.name,'start':_preview!.report.periodStartUtc.toIso8601String(),
@@ -223,19 +228,33 @@ class _PersonalFixtureScreenState extends State<PersonalFixtureScreen> {
                   ],
                   const Divider(),
                   heading(t('3. Confirmation spécifique','٣. تأكيد خاص')),
-                  CheckboxListTile(key:const ValueKey('d6-confirm'),
+                  FocusTraversalGroup(policy:OrderedTraversalPolicy(),
+                    child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                    FocusTraversalOrder(order:const NumericFocusOrder(1),
+                      child:CheckboxListTile(key:const ValueKey('d6-confirm'),
                     value:_agreed,focusNode:_confirmFocus,contentPadding:EdgeInsets.zero,
                     controlAffinity:ListTileControlAffinity.leading,
                     title:Text(t('Je confirme toutes les lignes de cet aperçu fictif, cette période et ce format.',
                       'أؤكد جميع سطور هذه المعاينة الافتراضية وهذه الفترة وهذه الصيغة.')),
                     subtitle:Text(t('Indépendant du consentement IA. Aucun envoi.',
                       'مستقل عن موافقة الذكاء الاصطناعي. لا إرسال.')),
-                    onChanged:(v)=>setState(()=>_agreed=v==true)),
-                  const SizedBox(height:8),
-                  FilledButton(key:const ValueKey('d6-generate'),focusNode:_generateFocus,
-                    onPressed:_agreed?_generate:null,child:Text(t('Générer le prototype','إنشاء النموذج'))),
-                  TextButton(key:const ValueKey('d6-cancel'),onPressed:()=>setState(_clear),
-                    child:Text(t('Annuler','إلغاء'))),
+                    onChanged:(v){
+                      final retainFocus=_confirmFocus.hasFocus;
+                      setState(()=>_agreed=v==true);
+                      // Preserve the initiating keyboard focus across the enabled
+                      // state change; do not jump to the generation action.
+                      if(retainFocus) WidgetsBinding.instance.addPostFrameCallback((_){
+                        if(mounted && _preview==p && !_locked) _confirmFocus.requestFocus();
+                      });
+                    })),
+                    const SizedBox(height:8),
+                    FocusTraversalOrder(order:const NumericFocusOrder(2),
+                      child:FilledButton(key:const ValueKey('d6-generate'),focusNode:_generateFocus,
+                        onPressed:_agreed?_generate:null,child:Text(t('Générer le prototype','إنشاء النموذج')))),
+                    FocusTraversalOrder(order:const NumericFocusOrder(3),
+                      child:TextButton(key:const ValueKey('d6-cancel'),focusNode:_cancelFocus,
+                        onPressed:()=>setState(_clear),child:Text(t('Annuler','إلغاء')))),
+                  ])),
                 ]),
                 if(_resultDigest!=null) card([
                   Semantics(key:const ValueKey('d6-result'),container:true,header:true,liveRegion:true,

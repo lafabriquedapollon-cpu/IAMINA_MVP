@@ -142,12 +142,26 @@ def exercise(browser,origin,locale,w,h,adversarial,dense=False):
                 page.keyboard.press("Tab")
                 wait("u.state.focusConfirm")
                 stage="keyboard-space"
-                page.keyboard.press("Space");wait("u.state.agreed===true")
+                page.keyboard.press("Space")
+                wait("u.state.agreed===true && u.state.focusConfirm && u.state.generateCanRequestFocus")
+                page.wait_for_timeout(300)
+                def focus_sample(action):
+                    s=state()
+                    result.setdefault("keyboardTrace",[]).append(dict(action=action,
+                        primary=s["primaryFocus"],confirm=s["focusConfirm"],
+                        generate=s["focusGenerate"],cancel=s["focusCancel"],
+                        agreed=s["agreed"],canGenerateFocus=s["generateCanRequestFocus"]))
+                focus_sample("space")
                 stage="keyboard-generate"
-                for _ in range(12):
-                    if state()["focusGenerate"]:break
-                    page.keyboard.press("Tab");page.wait_for_timeout(250)
-                assert state()["focusGenerate"],"Tab never reached generation"
+                page.keyboard.press("Tab")
+                try:wait("u.state.focusGenerate")
+                finally:focus_sample("tab")
+                stage="keyboard-reverse-generate"
+                page.keyboard.press("Shift+Tab")
+                wait("u.state.focusConfirm");focus_sample("shift-tab")
+                page.keyboard.press("Tab")
+                wait("u.state.focusGenerate");focus_sample("tab-again")
+                stage="keyboard-activate"
                 page.keyboard.press("Enter");wait("u.state.result!==null")
                 assert state()["renders"]==1 and state()["preview"] is None and not state()["agreed"]
                 check_result("alpha",90,"xlsx")
