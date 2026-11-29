@@ -54,7 +54,8 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
     zoom = zoom_context is not None
     variant = ("native-zoom" if zoom else "text200") if observation else ("before" if baseline else "after")
     if diagnostic: variant=diagnostic
-    large=observation and not zoom and diagnostic!="semantics100"
+    large=observation and not zoom and diagnostic not in ("semantics100","paced-semantics100")
+    paced=diagnostic in ("paced-text200","paced-semantics100","paced-native-zoom")
     semantics=observation and diagnostic!="text200-no-semantics"
     label = f"{ENGINE}-{variant}-{locale}-{width}x{height}-{mode}"
     folder = PROOF / "access-observation" if observation else PROOF
@@ -62,7 +63,7 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
     result = dict(case=label, source=BEFORE if baseline else SOURCE,
                   viewport=[width, height], locale=locale, engine=ENGINE, frames=[], checks=[],
                   observation=observation, textScale=2 if large else 1,
-                  semantics=semantics, diagnostic=diagnostic)
+                  semantics=semantics, diagnostic=diagnostic, inputMode="paced-keypress" if paced else "burst-type")
     ctx = zoom_context if zoom else browser.new_context(viewport=dict(width=width, height=height),
                               device_scale_factor=1, has_touch=width < 1000,
                               locale=locale, service_workers="block")
@@ -159,6 +160,31 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
         assert b["calls"] == 0 and b["rows"] == [], state
         return state
     def enter(value):
+        if observation:
+            page.evaluate("""()=>{
+              if(window.__d4InputEvents) { window.__d4InputEvents.length=0; return; }
+              const events=window.__d4InputEvents=[];
+              const ids=new WeakMap();let next=0;
+              const describe=e=>{
+                if(!e || !(e instanceof Element))return null;
+                if(!ids.has(e))ids.set(e,++next);
+                return {id:ids.get(e),tag:e.tagName,role:e.getAttribute("role"),
+                  type:e.getAttribute("type"),value:e instanceof HTMLInputElement||e instanceof HTMLTextAreaElement?e.value:null,
+                  start:typeof e.selectionStart==="number"?e.selectionStart:null,
+                  end:typeof e.selectionEnd==="number"?e.selectionEnd:null,connected:e.isConnected};
+              };
+              const active=()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return describe(a);};
+              for(const type of ["focusin","focusout","keydown","keypress","beforeinput","input","keyup","compositionstart","compositionend","selectionchange"]){
+                document.addEventListener(type,e=>{
+                  if(events.length>=400)return;
+                  const t=e.composedPath()[0];
+                  const item={event:type,trusted:e.isTrusted,key:e.key??null,data:e.data??null,
+                    inputType:e.inputType??null,target:describe(t),active:active()};
+                  events.push(item);
+                  queueMicrotask(()=>{item.after={target:describe(t),active:active(),prevented:e.defaultPrevented};});
+                },true);
+              }
+            }""")
         tap("glucose-input")
         if observation:
             result.setdefault("entryTrace",[]).append(dict(step="tap",ui=ui()))
@@ -166,10 +192,21 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
             page.wait_for_timeout(200)
             result["entryTrace"].append(dict(step="focus-ready",ui=ui(),
                 active=page.evaluate("()=>({tag:document.activeElement?.tagName,role:document.activeElement?.getAttribute('role')})")))
-        page.keyboard.type(str(value))
+        if paced:
+            prefix=""
+            for digit in str(value):
+                page.keyboard.press(digit)
+                prefix+=digit
+                page.wait_for_timeout(180)
+                state=ui()
+                result["entryTrace"].append(dict(step="key-"+digit,expected=prefix,ui=state))
+                assert state["glucose-input"]["text"]==prefix,("digit-prefix mismatch",prefix,state["glucose-input"],state.get("glucoseSelection"))
+        else:
+            page.keyboard.type(str(value))
         if observation:
             page.wait_for_timeout(200)
             result["entryTrace"].append(dict(step="typed",ui=ui()))
+            result["inputEvents"]=page.evaluate("window.__d4InputEvents")
         until("v => JSON.parse(d4Ui())['glucose-input']?.text === v", str(value))
         control("save-log-button", True)
     try:
@@ -345,9 +382,12 @@ def exercise(browser, origin, locale, width, height, mode, baseline=False, obser
             pass
         return result
     finally:
+        if observation and "inputEvents" not in result:
+            try: result["inputEvents"]=page.evaluate("window.__d4InputEvents || []")
+            except Exception: pass
         ctx.close()
 
-def native_observation(pw,origin,locale):
+def native_observation(pw,origin,locale,diagnostic=None):
     with tempfile.TemporaryDirectory(prefix="d4-zoom-") as tmp:
         ext=Path(tmp)/"extension";ext.mkdir()
         (ext/"manifest.json").write_text(json.dumps({
@@ -358,7 +398,7 @@ def native_observation(pw,origin,locale):
             channel="chromium",headless=True,no_viewport=True,
             args=["--window-size=1280,900","--disable-background-networking",
                   f"--disable-extensions-except={ext}",f"--load-extension={ext}"])
-        return exercise(None,origin,locale,1280,900,"session",observation=True,zoom_context=ctx)
+        return exercise(None,origin,locale,1280,900,"session",observation=True,zoom_context=ctx,diagnostic=diagnostic)
 
 def main():
     results = []
@@ -381,7 +421,7 @@ def main():
                     for locale in ("fr","ar"):
                         observations.append(exercise(browser,origin,locale,w,h,"session",observation=True))
                 for locale in ("fr","ar"):
-                    for diagnostic in ("text200-no-semantics","semantics100"):
+                    for diagnostic in ("text200-no-semantics","semantics100","paced-text200","paced-semantics100"):
                         diagnostics.append(exercise(browser,origin,locale,390,844,"session",observation=True,diagnostic=diagnostic))
         finally:
             browser.close()
@@ -389,12 +429,13 @@ def main():
             with serve(Path(os.environ["D4_AFTER_WEB"])) as origin:
                 for locale in ("fr","ar"):
                     observations.append(native_observation(pw,origin,locale))
+                    diagnostics.append(native_observation(pw,origin,locale,"paced-native-zoom"))
     (PROOF/"report.json").write_text(json.dumps(results, ensure_ascii=False, indent=2),encoding="utf-8")
     for result in results:
         print(result["case"], result["result"], result.get("stage",""), result.get("error",""), flush=True)
     folder=PROOF/"access-observation"
     (folder/"report.json").write_text(json.dumps(observations+diagnostics,ensure_ascii=False,indent=2),encoding="utf-8")
-    assert len(diagnostics)==4
+    assert len(diagnostics)==(10 if ENGINE=="chromium" else 8)
     for item in diagnostics:
         print("D4_ENTRY_DIAGNOSTIC",item["case"],item["result"],item.get("stage",""),item.get("error",""),flush=True)
     for item in observations:
@@ -406,6 +447,8 @@ def main():
         # when a later step is blocked; preserve the failure and independent DB.
         assert "initial" in item.get("states",{}),item.get("trace",item)
         if "native-zoom" in item["case"]: assert item.get("tabZoom")=={"before":1,"after":2}
+        if any(t["step"]=="focus-ready" for t in item.get("entryTrace",[])):
+            assert item.get("inputEvents"), (item["case"],"missing input event evidence")
         assert item.get("headerReadable") is True, (item["case"],item.get("header"))
         for frame in item["frames"]:
             assert frame["file"] not in seen
