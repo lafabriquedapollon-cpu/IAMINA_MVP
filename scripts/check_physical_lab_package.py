@@ -213,6 +213,109 @@ else:
         refused(req(HTTP_FORWARDED=hostile, HTTP_X_FORWARDED_HOST="attacker.invalid"), "BOUNDARY_FORWARDED_HOST")
         refused(req(HTTP_FORWARDED=hostile, HTTP_X_FORWARDED_PROTO="https,http"), "BOUNDARY_FORWARDED_PROTO")
     print("PHYSICAL_FORWARDED_POLICY_PASS 19")
+
+    # Actual enroll-begin path, using only synthetic keys and fake DB cursors.
+    # The package-level real DB connection veto above remains in force.
+    from core import d1_physical_lab_candidate as db
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from unittest.mock import MagicMock
+    from contextlib import nullcontext
+    key = ec.generate_private_key(ec.SECP256R1())
+    issuer = web.b64(key.private_bytes(serialization.Encoding.DER,
+                        serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    sentinel = "NEVER_LOG_SYNTHETIC_DETAIL"
+    count = 0
+    def diagnose(request, expected, *, action="enroll-begin"):
+        captured = StringIO()
+        with redirect_stderr(captured):
+            result = web.api(request, action)
+        assert result.status_code == 403
+        assert result.json() == {"error": "D1_PHYSICAL_LAB_REFUSED"}
+        assert result["Cache-Control"] == "no-store"
+        assert "frame-ancestors 'none'" in result["Content-Security-Policy"]
+        assert captured.getvalue().strip() == ("D1_PHYSICAL_ENROLL_REFUSED " + expected if expected else "")
+        assert sentinel not in captured.getvalue() and sentinel not in result.content.decode()
+    with override_settings(PHYSICAL_LAB_OPERATOR_HASH=token_hash, PHYSICAL_LAB_ISSUER=issuer):
+        for overrides, expected in (
+            ({"HTTP_X_FORWARDED_PROTO":"http"}, "BOUNDARY_HTTPS"),
+            ({"HTTP_HOST":"wrong.invalid"}, "BOUNDARY_HOST"),
+            ({"HTTP_X_FORWARDED_HOST":"wrong.invalid"}, "BOUNDARY_FORWARDED_HOST"),
+            ({"HTTP_X_FORWARDED_PROTO":"https,http"}, "BOUNDARY_FORWARDED_PROTO"),
+            ({"HTTP_ORIGIN":"https://wrong.invalid"}, "ORIGIN"),
+            ({"HTTP_SEC_FETCH_SITE":"cross-site"}, "FETCH_SITE"),
+            ({"HTTP_X_D1_OPERATOR":sentinel}, "OPERATOR"),
+            ({"HTTP_X_D1_OPERATOR":"c"*64}, "OPERATOR"),
+            ({"CONTENT_LENGTH":"0"}, "BODY_LENGTH"),
+        ):
+            with patch.object(web,"lab",side_effect=AssertionError(sentinel)) as forbidden:
+                diagnose(post("", **overrides), expected)
+                forbidden.assert_not_called()
+            count += 1
+        diagnose(req(), "METHOD"); count += 1
+        malformed = rf.post("/physical/enroll-begin", data="{", content_type="application/json",
+                            secure=True, HTTP_HOST=host, HTTP_X_FORWARDED_PROTO="https",
+                            HTTP_ORIGIN=origin, HTTP_SEC_FETCH_SITE="same-origin", HTTP_X_D1_OPERATOR=token)
+        diagnose(malformed, "JSON"); count += 1
+        wrong_payload = rf.post("/physical/enroll-begin", data='{"extra":true}', content_type="application/json",
+                            secure=True, HTTP_HOST=host, HTTP_X_FORWARDED_PROTO="https",
+                            HTTP_ORIGIN=origin, HTTP_SEC_FETCH_SITE="same-origin", HTTP_X_D1_OPERATOR=token)
+        diagnose(wrong_payload, "ENROLL_PAYLOAD"); count += 1
+        with override_settings(PHYSICAL_LAB_ISSUER="invalid"):
+            diagnose(post(""), "ISSUER_DECODE"); count += 1
+        with patch("builtins.print",side_effect=OSError(sentinel)):
+            assert web.api(post("",HTTP_X_D1_OPERATOR=""),"enroll-begin").status_code == 403
+            count += 1
+        diagnose(post("",HTTP_X_D1_OPERATOR=""), None, action="begin"); count += 1
+
+        def fake_db():
+            conn = MagicMock()
+            conn.vendor = "postgresql"
+            conn.settings_dict = {"HOST":db.LAB_HOST,"NAME":db.LAB_DB,"USER":db.LAB_ROLE,
+                "OPTIONS":{"sslmode":"verify-full","sslrootcert":"system"}}
+            conn.get_autocommit.return_value = True
+            conn.in_atomic_block = False
+            cur = conn.cursor.return_value.__enter__.return_value
+            cur.fetchone.side_effect = [(db.LAB_DB,db.LAB_ROLE,160016), ("",None,None),
+                                       (1000,), ("unknown","",None,None)]
+            return conn,cur
+        for expected in ("DB_AUTOCOMMIT","DB_CONFIG","DB_CONNECT","DB_IDENTITY_QUERY","DB_IDENTITY",
+                         "DB_TRANSACTION_ENTER","DB_SESSION_ROW","ENROLL_SESSION_FRESH",
+                         "ENROLL_PENDING","ENROLL_AUTHORITY_FRESH","ENROLL_PENDING_WRITE","DB_TRANSACTION_EXIT"):
+            conn,cur = fake_db()
+            atomic = MagicMock(side_effect=lambda **kw: nullcontext())
+            if expected == "DB_AUTOCOMMIT": conn.get_autocommit.side_effect = OSError(sentinel)
+            elif expected == "DB_CONFIG": conn.settings_dict["OPTIONS"]["sslmode"] = "disable"
+            elif expected == "DB_CONNECT": conn.cursor.side_effect = OSError(sentinel)
+            elif expected == "DB_IDENTITY_QUERY": cur.execute.side_effect = OSError(sentinel)
+            elif expected == "DB_IDENTITY": cur.fetchone.side_effect = [("wrong",db.LAB_ROLE,160016)]
+            elif expected == "DB_TRANSACTION_ENTER": atomic.side_effect = OSError(sentinel)
+            elif expected == "DB_SESSION_ROW": cur.fetchone.side_effect = [(db.LAB_DB,db.LAB_ROLE,160016),None]
+            elif expected == "ENROLL_SESSION_FRESH": cur.fetchone.side_effect = [(db.LAB_DB,db.LAB_ROLE,160016),("nonempty",None,None),(1000,)]
+            elif expected == "ENROLL_PENDING": cur.fetchone.side_effect = [(db.LAB_DB,db.LAB_ROLE,160016),("",'{"expires":2000}',None),(1000,)]
+            elif expected == "ENROLL_AUTHORITY_FRESH": cur.fetchone.side_effect = [(db.LAB_DB,db.LAB_ROLE,160016),("",None,None),(1000,),("reserved","",None,None)]
+            elif expected == "ENROLL_PENDING_WRITE":
+                def execute(sql, *args):
+                    if sql.startswith("UPDATE "): raise OSError(sentinel)
+                cur.execute.side_effect = execute
+            else:
+                context = MagicMock()
+                context.__exit__.side_effect = OSError(sentinel)
+                atomic.side_effect = None
+                atomic.return_value = context
+            with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",atomic):
+                diagnose(post(""),expected)
+            count += 1
+        conn,cur = fake_db()
+        captured = StringIO()
+        with patch.object(db,"connection",conn), patch.object(db.transaction,"atomic",side_effect=lambda **kw:nullcontext()), redirect_stderr(captured):
+            result = web.api(post(""),"enroll-begin")
+        assert result.status_code == 200 and set(result.json()) == {"create","prove"}
+        assert not captured.getvalue()
+        assert sum(call.args[0].startswith("UPDATE ") for call in cur.execute.call_args_list) == 1
+        count += 1
+    assert count == 28, count
+    print("PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28")
     print("ISOLATED", libpq_version())
 """
 cases = {
@@ -232,11 +335,12 @@ for name, config in cases.items():
     assert result.returncode == 0, (name, result.stderr)
     lines = result.stdout.strip().splitlines()
     if name == "valid":
-        assert len(lines) == 3 and lines[:2] == [
-            "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", "PHYSICAL_FORWARDED_POLICY_PASS 19"
+        assert len(lines) == 4 and lines[:3] == [
+            "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", "PHYSICAL_FORWARDED_POLICY_PASS 19",
+            "PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28"
         ], (name, lines)
-        version = lines[2].removeprefix("ISOLATED ")
-        assert lines[2].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
+        version = lines[3].removeprefix("ISOLATED ")
+        assert lines[3].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
     else:
         assert lines == ["REFUSED"], (name, lines)
     print("PHYSICAL_PACKAGE_CASE_PASS", name, result.stdout.strip())

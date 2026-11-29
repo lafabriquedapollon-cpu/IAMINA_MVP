@@ -27,16 +27,20 @@ LAB_DB = "iamina_physical_lab"
 LAB_ROLE = "d1_physical_runtime"
 
 
-def check_lab_database():
+def check_lab_database(*, mark=lambda _code: None):
     """Guard before any session-table SQL; no fallback to product inventory."""
+    mark("DB_CONFIG")
     cfg = connection.settings_dict
     require(connection.vendor == "postgresql" and cfg["HOST"] == LAB_HOST
             and cfg["NAME"] == LAB_DB and cfg["USER"] == LAB_ROLE
             and cfg.get("OPTIONS", {}).get("sslmode") == "verify-full"
             and cfg.get("OPTIONS", {}).get("sslrootcert") == "system")
+    mark("DB_CONNECT")
     with connection.cursor() as cur:
+        mark("DB_IDENTITY_QUERY")
         cur.execute("SELECT current_database(), current_user, current_setting('server_version_num')::integer")
         name, role, version = cur.fetchone()
+    mark("DB_IDENTITY")
     require(name == LAB_DB and role == LAB_ROLE and 160000 <= version < 170000)
 
 
@@ -46,27 +50,38 @@ class DurablePhysicalSessions:
     One row per synthetic owner, one outstanding challenge, one current session.
     Challenge and replay state survive process replacement. No runtime INSERT.
     """
-    def __init__(self, origin, check_database):
+    def __init__(self, origin, check_database, *, mark=lambda _code: None):
+        self._mark = mark
         u = urlsplit(origin)
         require(u.scheme == "https" and u.hostname and not u.username
                 and origin == "https://" + u.hostname)
         self.origin, self.rp_id, self.check_database = origin, u.hostname, check_database
 
     def _locked(self, owner, work):
-        require(type(owner) is int and owner in (900001,900002)
-                and connection.get_autocommit() and not connection.in_atomic_block)
+        self._mark("DB_OWNER")
+        require(type(owner) is int and owner in (900001,900002))
+        # get_autocommit may itself establish the first TLS connection.
+        self._mark("DB_AUTOCOMMIT")
+        require(connection.get_autocommit() and not connection.in_atomic_block)
         self.check_database()
+        self._mark("DB_TRANSACTION_ENTER")
         with transaction.atomic(durable=True):
             with connection.cursor() as cur:
+                self._mark("DB_TRANSACTION_SETTINGS")
                 cur.execute("SET LOCAL synchronous_commit = on")
                 cur.execute("SET LOCAL lock_timeout = '2s'")
                 cur.execute("SET LOCAL statement_timeout = '4s'")
+                self._mark("DB_SESSION_LOCK")
                 cur.execute(f"SELECT context, pending, session FROM {SESSION_TABLE} WHERE owner=%s FOR UPDATE",[owner])
                 row = cur.fetchone()
+                self._mark("DB_SESSION_ROW")
                 require(row is not None)
+                self._mark("DB_CLOCK")
                 cur.execute("SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint")
                 now = cur.fetchone()[0]
-                return work(cur,row,now)
+                result = work(cur,row,now)
+                self._mark("DB_TRANSACTION_EXIT")
+                return result
 
     def _context(self, value):
         ctx = VerifiedContext(**json.loads(value))
