@@ -1,17 +1,36 @@
 {
-  "buildCommand": "bash vercel_build.sh",
+  "buildCommand": "bash vercel_d2_iphone.sh",
   "outputDirectory": "build/web",
+  "installCommand": "true",
+  "framework": null,
   "git": {
     "deploymentEnabled": false
   },
-  "rewrites": [
-    {
-      "source": "/api/v1/:path*",
-      "destination": "/api/index.js?forward=:path*"
-    },
+  "headers": [
     {
       "source": "/(.*)",
-      "destination": "/index.html"
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+        }
+      ]
     }
   ]
 }
