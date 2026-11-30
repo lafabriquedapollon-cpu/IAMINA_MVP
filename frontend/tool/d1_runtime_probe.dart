@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'd1_evidence_ui_candidate.dart';
 import 'd1_admitted_web_candidate.dart';
 import 'package:amina/features/navigation/d2_guest_entry.dart';
+import 'package:amina/features/navigation/d2_native_credential_fields.dart';
 import 'package:amina/features/dashboard/widgets/dashboard_trend_view.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/core/theme/amina_visual_language.dart';
@@ -1117,7 +1118,14 @@ void main() {
     };
     void inspect(Element element) {
       final widget = element.widget;
-      if (widget is TextField) {
+      if (widget is D2NativeCredentialFields) {
+        result['emailPresent'] = true;
+        result['emailLength'] = widget.email.text.length;
+        result['emailMatches'] = widget.email.text == '$owner@example.invalid';
+        result['passwordPresent'] = true;
+        result['passwordLength'] = widget.password.text.length;
+        result['passwordMatches'] = widget.password.text == 'synthetic';
+      } else if (widget is TextField) {
         final key = widget.key;
         final value = widget.controller?.text;
         if (key == const Key('d2-email')) {
@@ -1135,7 +1143,7 @@ void main() {
     admittedRoot.currentContext?.visitChildElements(inspect);
     return jsonEncode(result).toJS;
   }).toJS;
-  _mountIsolatedD2Fn = ((JSBoolean arabic) {
+  _mountIsolatedD2Fn = ((JSBoolean arabic, JSBoolean native) {
     // Standalone UI fixture: no AuthService, lock, admission or vault.
     String? fixture;
     final base = AminaVisualLanguage.harmonize(AminaTheme.light);
@@ -1160,7 +1168,7 @@ void main() {
             ],
           )));
         }
-        return D2GuestEntry(authenticate: (email, password, register) async {
+        return D2GuestEntry(nativeWebFields: native.toDart, authenticate: (email, password, register) async {
           if (register || password != 'synthetic' ||
               !{'a@example.invalid','b@example.invalid'}.contains(email)) return false;
           setState(() => fixture = email.substring(0,1));

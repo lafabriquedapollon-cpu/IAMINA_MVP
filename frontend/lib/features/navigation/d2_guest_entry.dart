@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'd2_guest_shell.dart';
+import 'd2_native_credential_fields.dart';
 
 typedef D2Authenticate = Future<bool> Function(String email, String password, bool register);
 
@@ -11,11 +13,14 @@ typedef D2Authenticate = Future<bool> Function(String email, String password, bo
 class D2GuestEntry extends StatefulWidget {
   final D2Authenticate? authenticate;
   final bool registrationAvailable;
+  /// Diagnostic candidate only; unchanged default production behavior.
+  final bool nativeWebFields;
 
   const D2GuestEntry({
     super.key,
     this.authenticate,
     this.registrationAvailable = false,
+    this.nativeWebFields = false,
   });
 
   @override
@@ -25,6 +30,8 @@ class D2GuestEntry extends StatefulWidget {
 class _D2GuestEntryState extends State<D2GuestEntry> {
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _nativeFieldsKey = GlobalKey<D2NativeCredentialFieldsState>();
+  bool get _useNativeFields => kIsWeb && widget.nativeWebFields;
   String? _pending;
   bool _register = false;
   bool _busy = false;
@@ -62,6 +69,10 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
     final authenticate = widget.authenticate;
     if (_busy || _verified || authenticate == null || _pending == null ||
         (_register && !widget.registrationAvailable)) return;
+    if (_useNativeFields && _nativeFieldsKey.currentState?.syncBeforeSubmit() != true) {
+      setState(() => _failed = true);
+      return;
+    }
     final email = _email.text.trim();
     final password = _password.text;
     if (email.isEmpty || password.isEmpty) {
@@ -131,6 +142,18 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                   if (unavailable)
                     Text(_t('Connexion indisponible dans cette version de test.', 'تسجيل الدخول غير متاح في هذه النسخة التجريبية.', 'Sign-in unavailable in this test build.'))
                   else ...[
+                    if (_useNativeFields)
+                      D2NativeCredentialFields(
+                        key: _nativeFieldsKey,
+                        email: _email,
+                        password: _password,
+                        emailLabel: _t('E-mail', 'البريد الإلكتروني', 'Email'),
+                        passwordLabel: _t('Mot de passe', 'كلمة المرور', 'Password'),
+                        enabled: !_busy,
+                        register: _register,
+                        onSubmit: _submit,
+                      )
+                    else ...[
                     TextField(
                       key: const Key('d2-email'),
                       controller: _email,
@@ -147,6 +170,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                       autocorrect: false,
                       decoration: InputDecoration(labelText: _t('Mot de passe', 'كلمة المرور', 'Password')),
                     ),
+                    ],
                     if (_failed)
                       Text(_t('Identification non confirmée. Réessayez.', 'لم يتم تأكيد الهوية. حاول مجددًا.', 'Identity not confirmed. Try again.'), key: const Key('d2-auth-failed')),
                     const SizedBox(height: 16),

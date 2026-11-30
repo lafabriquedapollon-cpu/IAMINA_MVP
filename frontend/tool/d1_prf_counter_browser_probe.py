@@ -856,18 +856,20 @@ def isolated_d2_checks(ctx,origin,arabic):
     import time
     settle_ms=int(os.environ.get("D2_EXPERIMENT_SETTLE_MS","0"))
     activation=os.environ.get("D2_EXPERIMENT_ACTIVATION","0")=="1"
+    native=os.environ.get("D2_EXPERIMENT_NATIVE","0")=="1"
     assert settle_ms in (0,250) and not (settle_ms and activation)
-    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"+("-activation" if activation else "-settle250" if settle_ms else "")
+    assert not native or (settle_ms==0 and not activation), "native test must type without activation wait"
+    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"+("-native" if native else "-activation" if activation else "-settle250" if settle_ms else "")
     records=[]
     page=None
-    def mount():
+    def mount(use_native=None):
         nonlocal page
         if page is not None: page.close()
         page=ctx.new_page()
         page.set_viewport_size({"width":390,"height":844})
         assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
         page.wait_for_function("typeof d1MountIsolatedD2==='function'",timeout=60000)
-        page.evaluate("(ar)=>d1MountIsolatedD2(ar)",arabic)
+        page.evaluate("([ar,n])=>d1MountIsolatedD2(ar,n)",[arabic,native if use_native is None else use_native])
         page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
         placeholder=page.locator("flt-semantics-placeholder")
         if placeholder.count(): placeholder.evaluate("(element)=>element.click()")
@@ -917,8 +919,14 @@ def isolated_d2_checks(ctx,origin,arabic):
             return s["flutter"]
         try:
             page.get_by_text(add,exact=True).first.click(timeout=15000)
-            page.get_by_role("textbox").first.click(timeout=15000)
-            focus_type("text")
+            if native:
+                field=page.locator("input[data-d2-native=email]")
+                expect(field).to_have_attribute("type","email")
+                expect(page.locator("input[data-d2-native=password]")).to_have_attribute("type","password")
+                field.click(timeout=15000)
+            else:
+                page.get_by_role("textbox").first.click(timeout=15000)
+                focus_type("text")
             observe("email_focus")
             if activation:
                 record["emailActivationMs"]=await_activation("text")
@@ -932,8 +940,10 @@ def isolated_d2_checks(ctx,origin,arabic):
             form=observe("email_input")
             assert form["emailMatches"],"email controller mismatch before Tab"
             page.keyboard.press("Tab")
-            focus_type("password")
-            observe("tab")
+            if not native: focus_type("password")
+            tab= snapshot(owner)
+            record["observations"].append({"stage":"tab",**tab})
+            assert tab["type"]=="password","password must receive keyboard Tab"
             if activation:
                 record["passwordActivationMs"]=await_activation("password")
                 observe("password_activation")
@@ -960,6 +970,15 @@ def isolated_d2_checks(ctx,origin,arabic):
         print("D2_ISOLATED_CASE "+json.dumps({"locale":locale,**record}),flush=True)
         return record["result"]=="PASS"
     try:
+        if native:
+            for variant in (False,True):
+                mount(variant)
+                page.get_by_text(add,exact=True).first.click(timeout=15000)
+                if variant:
+                    expect(page.locator("input[data-d2-native=email]")).to_be_visible(timeout=15000)
+                else:
+                    expect(page.get_by_role("textbox").first).to_be_visible(timeout=15000)
+                page.screenshot(path=str(proof/(prefix+("-after.png" if variant else "-before.png"))),timeout=15000)
         mount()
         # Refusal followed by a fresh real form submission; then ten cycles
         # per locale. Both modes cover both synthetic identities.
@@ -975,7 +994,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             "locale":locale,"records":records},indent=2))
     passed=sum(r["result"]=="PASS" for r in records)
     print("D2_ISOLATED_SUMMARY "+json.dumps({"source":os.environ["EXPECTED_SHA"],
-        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"settle_ms":settle_ms,"activation":activation,"passed":passed,"total":len(records)}),flush=True)
+        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"settle_ms":settle_ms,"activation":activation,"native":native,"passed":passed,"total":len(records)}),flush=True)
     return len(records)==11 and passed==11
 
 def setup(ctx,origin):

@@ -54,13 +54,14 @@ def run():
                     # Require readiness, not a fixed delay. CI213 preserves the
                     # immediate/250ms comparison as independent evidence.
                     os.environ["D2_EXPERIMENT_SETTLE_MS"] = "0"
-                    os.environ["D2_EXPERIMENT_ACTIVATION"] = "1"
+                    os.environ["D2_EXPERIMENT_ACTIVATION"] = "0"
+                    os.environ["D2_EXPERIMENT_NATIVE"] = "1"
                     outcomes = [isolated_d2_checks(ctx, origin, ar) for ar in (False, True)]
                 finally:
                     ctx.close()
                 assert not blocked, "D2 diagnostic egress refused"
-                assert all(outcomes), "D2 activation readiness experiment failed"
-                print("D2_ACTIVATION_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
+                assert all(outcomes), "D2 native immediate-input experiment failed"
+                print("D2_NATIVE_IMMEDIATE_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
                       " engine=" + engine, flush=True)
         finally:
             server.shutdown()
