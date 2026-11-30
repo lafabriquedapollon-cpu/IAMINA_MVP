@@ -51,20 +51,16 @@ def run():
                 attach_websocket_guard(ctx, blocked)
                 attach_direct_transport_guard(ctx, blocked)
                 try:
-                    # Both cohorts run independently with a fresh document
-                    # at each locale entry. Baseline is diagnostic evidence;
-                    # experimental cohort has its own explicit required verdict.
+                    # Require readiness, not a fixed delay. CI213 preserves the
+                    # immediate/250ms comparison as independent evidence.
                     os.environ["D2_EXPERIMENT_SETTLE_MS"] = "0"
-                    baseline = [isolated_d2_checks(ctx, origin, ar) for ar in (False, True)]
-                    os.environ["D2_EXPERIMENT_SETTLE_MS"] = "250"
+                    os.environ["D2_EXPERIMENT_ACTIVATION"] = "1"
                     outcomes = [isolated_d2_checks(ctx, origin, ar) for ar in (False, True)]
-                    print("D2_EXPERIMENT_COMPARE baseline=" + str(baseline) +
-                          " settle250=" + str(outcomes), flush=True)
                 finally:
                     ctx.close()
                 assert not blocked, "D2 diagnostic egress refused"
-                assert all(outcomes), "D2 stabilization experiment failed"
-                print("D2_SETTLE250_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
+                assert all(outcomes), "D2 activation readiness experiment failed"
+                print("D2_ACTIVATION_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
                       " engine=" + engine, flush=True)
         finally:
             server.shutdown()

@@ -853,9 +853,11 @@ def isolated_d2_checks(ctx,origin,arabic):
         if arabic else ("Ajouter une mesure","Se connecter","Identification non confirmée. Réessayez.","Retour"))
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"/"d2-isolated"
     proof.mkdir(parents=True,exist_ok=True)
+    import time
     settle_ms=int(os.environ.get("D2_EXPERIMENT_SETTLE_MS","0"))
-    assert settle_ms in (0,250)
-    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"+("-settle250" if settle_ms else "")
+    activation=os.environ.get("D2_EXPERIMENT_ACTIVATION","0")=="1"
+    assert settle_ms in (0,250) and not (settle_ms and activation)
+    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"+("-activation" if activation else "-settle250" if settle_ms else "")
     records=[]
     page=None
     def mount():
@@ -888,8 +890,27 @@ def isolated_d2_checks(ctx,origin,arabic):
             if s==kind: return
             page.wait_for_timeout(50)
         raise AssertionError("D2 editing focus unavailable")
+    def await_activation(kind):
+        # Pinned Flutter 3.41.7 semantics strategy installs a canceling
+        # mousedown listener only during activate()/Default.enable().
+        # Read-only readiness probe: no text mutation, focus change, or retry.
+        # Upstream flutter/flutter#194186 documents this exact race.
+        start=time.monotonic()
+        for _ in range(250):
+            active=page.evaluate("""kind => {
+                let e=document.activeElement;
+                while(e?.shadowRoot?.activeElement) e=e.shadowRoot.activeElement;
+                if(e?.tagName!=='INPUT' || e.type!==kind ||
+                   e.getAttribute('data-semantics-role')!=='text-field') return false;
+                const probe=new MouseEvent('mousedown',{bubbles:false,cancelable:true});
+                e.dispatchEvent(probe);
+                return probe.defaultPrevented;
+            }""",kind)
+            if active: return round((time.monotonic()-start)*1000)
+            page.wait_for_timeout(20)
+        raise AssertionError("Flutter semantic editing activation not observed")
     def attempt(owner,mode,negative=False):
-        record={"owner":owner,"mode":mode,"negative":negative,"settle_ms":settle_ms,"observations":[]}
+        record={"owner":owner,"mode":mode,"negative":negative,"settle_ms":settle_ms,"activation":activation,"observations":[]}
         def observe(stage):
             s=snapshot(owner)
             record["observations"].append({"stage":stage,**s})
@@ -899,6 +920,9 @@ def isolated_d2_checks(ctx,origin,arabic):
             page.get_by_role("textbox").first.click(timeout=15000)
             focus_type("text")
             observe("email_focus")
+            if activation:
+                record["emailActivationMs"]=await_activation("text")
+                observe("email_activation")
             if settle_ms:
                 page.wait_for_timeout(settle_ms)
                 focus_type("text")
@@ -910,6 +934,9 @@ def isolated_d2_checks(ctx,origin,arabic):
             page.keyboard.press("Tab")
             focus_type("password")
             observe("tab")
+            if activation:
+                record["passwordActivationMs"]=await_activation("password")
+                observe("password_activation")
             send("incorrect" if negative else "synthetic")
             form=observe("before_submit")
             assert form["emailMatches"],"email controller mismatch"
@@ -948,7 +975,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             "locale":locale,"records":records},indent=2))
     passed=sum(r["result"]=="PASS" for r in records)
     print("D2_ISOLATED_SUMMARY "+json.dumps({"source":os.environ["EXPECTED_SHA"],
-        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"settle_ms":settle_ms,"passed":passed,"total":len(records)}),flush=True)
+        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"settle_ms":settle_ms,"activation":activation,"passed":passed,"total":len(records)}),flush=True)
     return len(records)==11 and passed==11
 
 def setup(ctx,origin):
