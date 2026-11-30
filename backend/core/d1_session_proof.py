@@ -47,6 +47,21 @@ def _public_key(raw):
         raise SessionProofRefused("D1_SESSION_PROOF_REFUSED") from None
 
 
+def _require_identity_invalidation(cursor, users):
+    # Refuse an unmigrated or disabled trigger configuration. This is not
+    # protection against a privileged DB administrator changing the schema.
+    cursor.execute("""
+        SELECT count(*) FROM pg_catalog.pg_trigger
+         WHERE NOT tgisinternal AND tgenabled IN ('O', 'A')
+           AND ((tgrelid = pg_catalog.to_regclass(%s)
+                 AND tgname = 'core_d1_session_user_changed')
+             OR (tgrelid = pg_catalog.to_regclass(%s)
+                 AND tgname = 'core_d1_session_profile_changed'))
+           AND current_setting('session_replication_role') = 'origin'
+    """, [users._meta.db_table, BasePatientProfile._meta.db_table])
+    _require(cursor.fetchone()[0] == 2)
+
+
 def _locked(owner_id, work):
     _require(type(owner_id) is int and 0 < owner_id <= 2**53 - 1)
     _require(connection.vendor == "postgresql" and connection.get_autocommit()
@@ -58,6 +73,7 @@ def _locked(owner_id, work):
                 cursor.execute("SET LOCAL synchronous_commit = on")
                 cursor.execute("SET LOCAL lock_timeout = '2s'")
                 cursor.execute("SET LOCAL statement_timeout = '4s'")
+                _require_identity_invalidation(cursor, users)
             # Account changes lock User first; revocation serializes on profile.
             user = users.objects.select_for_update().get(pk=owner_id)
             profile = BasePatientProfile.objects.select_for_update().get(patient_id=owner_id)

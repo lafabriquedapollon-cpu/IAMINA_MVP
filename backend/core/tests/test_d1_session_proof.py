@@ -199,3 +199,86 @@ def test_erasure_cascades(owner, key):
     owner_id = owner.pk
     owner.delete()
     assert not D1SessionChallenge.objects.filter(owner_id=owner_id).exists()
+
+
+@pytest.mark.parametrize("field,temporary", [
+    ("password", "temporary-invalid-hash"),
+    ("is_active", False),
+    ("email", "temporary@example.invalid"),
+    ("username", "temporary-synthetic"),
+    ("is_staff", True),
+    ("is_superuser", True),
+])
+def test_user_identity_aba_invalidates(owner, key, field, temporary):
+    challenge = begin(owner, key)
+    original = getattr(owner, field)
+    users = get_user_model().objects.filter(pk=owner.pk)
+    users.update(**{field: temporary})
+    users.update(**{field: original})
+    assert not D1SessionChallenge.objects.filter(owner=owner).exists()
+    with pytest.raises(SessionProofRefused):
+        finish(owner, key, challenge)
+    assert finish(owner, key, begin(owner, key))
+
+
+@pytest.mark.parametrize("field,temporary", [
+    ("firebase_uid", "temporary-synthetic-link"),
+    ("auth_token_version", 1),
+])
+def test_profile_identity_aba_invalidates(owner, key, field, temporary):
+    challenge = begin(owner, key)
+    profiles = BasePatientProfile.objects.filter(patient=owner)
+    original = getattr(profiles.get(), field)
+    profiles.update(**{field: temporary})
+    profiles.update(**{field: original})
+    assert not D1SessionChallenge.objects.filter(owner=owner).exists()
+    with pytest.raises(SessionProofRefused):
+        finish(owner, key, challenge)
+    assert finish(owner, key, begin(owner, key))
+
+
+def test_profile_recreation_invalidates(owner, key):
+    challenge = begin(owner, key)
+    BasePatientProfile.objects.filter(patient=owner).delete()
+    BasePatientProfile.objects.create(patient=owner)
+    with pytest.raises(SessionProofRefused):
+        finish(owner, key, challenge)
+    assert finish(owner, key, begin(owner, key))
+
+
+def test_identity_change_rollback_preserves_challenge(owner, key):
+    challenge = begin(owner, key)
+    with transaction.atomic():
+        get_user_model().objects.filter(pk=owner.pk).update(is_active=False)
+        assert not D1SessionChallenge.objects.filter(owner=owner).exists()
+        transaction.set_rollback(True)
+    assert finish(owner, key, challenge)
+
+
+def test_unrelated_updates_do_not_invalidate(owner, key):
+    challenge = begin(owner, key)
+    get_user_model().objects.filter(pk=owner.pk).update(last_login=timezone.now())
+    BasePatientProfile.objects.filter(patient=owner).update(preferred_language="fr")
+    get_user_model().objects.filter(pk=owner.pk).update(email=owner.email)
+    assert finish(owner, key, challenge)
+
+
+@pytest.mark.parametrize("model,trigger", [
+    (get_user_model(), "core_d1_session_user_changed"),
+    (BasePatientProfile, "core_d1_session_profile_changed"),
+])
+def test_disabled_invalidation_fails_closed(owner, key, model, trigger):
+    challenge = begin(owner, key)
+    table = connection.ops.quote_name(model._meta.db_table)
+    name = connection.ops.quote_name(trigger)
+    with connection.cursor() as cursor:
+        cursor.execute(f"ALTER TABLE {table} DISABLE TRIGGER {name}")
+    try:
+        with pytest.raises(SessionProofRefused):
+            begin(owner, key)
+        with pytest.raises(SessionProofRefused):
+            finish(owner, key, challenge)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER {name}")
+    assert finish(owner, key, challenge)
