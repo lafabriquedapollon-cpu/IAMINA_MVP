@@ -866,6 +866,46 @@ def isolated_d2_checks(ctx,origin,arabic):
         nonlocal page
         if page is not None: page.close()
         page=ctx.new_page()
+        if native:
+            # Register before the Flutter engine. Observe only Tab and focus;
+            # no text values, printable keys, event interception or mutation.
+            page.add_init_script("""() => {
+                const events=[];
+                window.d2TabTrace=events;
+                window.d2TabTraceEnabled=false;
+                const desc=e=>({tag:e?.tagName||null,
+                    native:e?.getAttribute?.('data-d2-native')||null,
+                    role:e?.getAttribute?.('role')||null,
+                    type:e?.getAttribute?.('type')||null});
+                const active=()=>{
+                    let e=document.activeElement;
+                    while(e?.shadowRoot?.activeElement)e=e.shadowRoot.activeElement;
+                    return desc(e);
+                };
+                const log=(where,e)=>{
+                    if(!window.d2TabTraceEnabled||events.length>=200)return;
+                    if(e.type.startsWith('key')&&e.key!=='Tab')return;
+                    events.push({where,event:e.type,shift:e.type.startsWith('key')?e.shiftKey:null,
+                        prevented:e.defaultPrevented,phase:e.eventPhase,
+                        target:desc(e.composedPath()[0]),active:active(),
+                        ms:Math.round(performance.now())});
+                };
+                window.d2ObserveTab=(input)=>{
+                    for(const type of ['keydown','keyup','focusin','focusout']){
+                        input.addEventListener(type,e=>log('input-capture',e),true);
+                        input.addEventListener(type,e=>log('input-late',e),false);
+                    }
+                };
+                for(const type of ['keydown','keyup','focusin','focusout']){
+                    window.addEventListener(type,e=>{
+                        log('window-before-engine',e);
+                        if(window.d2TabTraceEnabled&&e.type==='keydown'&&e.key==='Tab')
+                            setTimeout(()=>log('post-dispatch',e),0);
+                    },true);
+                    document.addEventListener(type,e=>log('document-capture',e),true);
+                    document.addEventListener(type,e=>log('document-bubble',e),false);
+                }
+            }""")
         page.set_viewport_size({"width":390,"height":844})
         assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
         page.wait_for_function("typeof d1MountIsolatedD2==='function'",timeout=60000)
@@ -923,6 +963,8 @@ def isolated_d2_checks(ctx,origin,arabic):
                 field=page.locator("input[data-d2-native=email]")
                 expect(field).to_have_attribute("type","email")
                 expect(page.locator("input[data-d2-native=password]")).to_have_attribute("type","password")
+                for name in ("email","password"):
+                    page.locator("input[data-d2-native="+name+"]").evaluate("(e)=>d2ObserveTab(e)")
                 field.click(timeout=15000)
             else:
                 page.get_by_role("textbox").first.click(timeout=15000)
@@ -939,10 +981,19 @@ def isolated_d2_checks(ctx,origin,arabic):
             send(owner+"@example.invalid")
             form=observe("email_input")
             assert form["emailMatches"],"email controller mismatch before Tab"
+            if native:
+                page.evaluate("window.d2TabTrace.length=0; window.d2TabTraceEnabled=true")
             page.keyboard.press("Tab")
             if not native: focus_type("password")
             tab= snapshot(owner)
             record["observations"].append({"stage":"tab",**tab})
+            if native:
+                # Observe eventual focus without injecting it or repeating Tab.
+                for _ in range(50):
+                    if tab["type"]=="password": break
+                    page.wait_for_timeout(20)
+                    tab=snapshot(owner)
+                record["observations"].append({"stage":"tab_settled",**tab})
             assert tab["type"]=="password","password must receive keyboard Tab"
             if native:
                 page.keyboard.press("Shift+Tab")
@@ -985,6 +1036,9 @@ def isolated_d2_checks(ctx,origin,arabic):
             record["result"]="FAIL"
             record["error"]=type(exc).__name__
             page.screenshot(path=str(proof/(prefix+"-"+str(len(records))+"-failure.png")),timeout=15000)
+        if native:
+            record["tabTrace"]=page.evaluate("window.d2TabTrace")
+            page.evaluate("window.d2TabTraceEnabled=false")
         records.append(record)
         print("D2_ISOLATED_CASE "+json.dumps({"locale":locale,**record}),flush=True)
         return record["result"]=="PASS"
