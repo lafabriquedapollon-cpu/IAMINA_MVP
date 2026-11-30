@@ -153,7 +153,8 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
     root.setAttribute('dir', direction);
     root.style.cssText = 'box-sizing:border-box;width:100%;height:100%;'
         'display:flex;flex-direction:column;gap:8px;padding:3px;'
-        'font-family:system-ui,sans-serif;color:${_css(labelColor)};';
+        'font-family:system-ui,sans-serif;color:${_css(labelColor)};'
+        '--d2-focus-ring:${_css(colors.onSurface)};';
     for (final label in [_emailLabel, _passwordLabel]) {
       label?.style.cssText = 'display:block;font-size:13px;font-weight:600;line-height:18px;';
     }
@@ -166,8 +167,7 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
           'font:16px system-ui,sans-serif;direction:ltr;'
           'padding:10px 12px;border:1px solid ${_css(borderColor)};'
           'border-radius:${radius}px;background:${_css(fill)};'
-          'color:${_css(colors.onSurface)};outline-offset:1px;'
-          'outline:${web.document.activeElement == input ? "2px solid ${_css(colors.primary)}" : "none"};';
+          'color:${_css(colors.onSurface)};outline-offset:1px;';
     }
     _password?.setAttribute('autocomplete', widget.register ? 'new-password' : 'current-password');
   }
@@ -176,6 +176,13 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
     if (!mounted) return;
     final root = element as web.HTMLElement;
     _root = root;
+    root.setAttribute('data-d2-native-group', '');
+    // Scope the purely visual rule to this native group. The browser paints
+    // focus without rewriting inputs or labels during focus/blur.
+    final style = web.document.createElement('style');
+    style.textContent = '[data-d2-native-group] input[data-d2-native]:focus'
+        '{outline:2px solid var(--d2-focus-ring);outline-offset:1px;}';
+    root.appendChild(style);
     web.HTMLInputElement field(String type, bool email) {
       final group = web.document.createElement('label') as web.HTMLElement;
       group.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
@@ -192,19 +199,13 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
       root.appendChild(group);
       if (email) { _emailLabel = label; } else { _passwordLabel = label; }
       _listen(input, 'focus', (_) {
-        if (mounted && widget.enabled) {
-          _editingFocus.requestFocus();
-          _refresh();
-        }
+        if (mounted && widget.enabled) _editingFocus.requestFocus();
       });
       _listen(input, 'input', (_) => _readMirrors());
       _listen(input, 'change', (_) => _readMirrors());
       _listen(input, 'compositionstart', (_) => _composing = true);
       _listen(input, 'compositionend', (_) => _composing = false);
-      _listen(input, 'blur', (_) {
-        _composing = false;
-        if (mounted) _refresh();
-      });
+      _listen(input, 'blur', (_) => _composing = false);
       _listen(input, 'keydown', (event) {
         final key = event as web.KeyboardEvent;
         if (key.isComposing || !widget.enabled) return;

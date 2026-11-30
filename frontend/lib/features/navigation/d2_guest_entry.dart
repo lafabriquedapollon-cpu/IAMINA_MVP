@@ -126,7 +126,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
         leading: !_busy && !_verified ? IconButton(
           key: const Key('d2-cancel'),
           focusNode: _useNativeFields ? _cancelFocus : null,
-          style: _useNativeFields ? focusRing(colors.primary) : null,
+          style: _useNativeFields ? focusRing(colors.onSurface) : null,
           tooltip: _t('Retour', 'رجوع', 'Back'),
           onPressed: _cancel,
           icon: const Icon(Icons.arrow_back),
