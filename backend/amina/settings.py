@@ -60,7 +60,13 @@ INSTALLED_APPS = [
     'diabetes.apps.DiabetesConfig',
 ]
 
+# D1 preparatory HTTP quarantine. Never activate on a live deployment until
+# patient safety, account rights, rollback and old deployments are qualified.
+# Only the exact explicit legacy mode preserves current behavior.
+IAMINA_D1_HTTP_MODE = os.environ.get('IAMINA_D1_HTTP_MODE', 'legacy')
+
 MIDDLEWARE = [
+    'core.middleware.d1_http_quarantine.D1HttpQuarantineMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
