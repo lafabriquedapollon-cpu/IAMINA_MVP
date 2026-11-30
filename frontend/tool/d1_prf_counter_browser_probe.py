@@ -674,12 +674,9 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
     # durable fence without hiding the displayed tab.
     peer=None
     if revocation_only:
+        # Open a blank peer before A, but defer its Flutter bootstrap until A
+        # is admitted. This isolates startup interaction from fence replacement.
         peer=ctx.new_page()
-        assert peer.goto(origin+"/",wait_until="domcontentloaded").status==200
-        peer.wait_for_function("typeof d1PrfRuntimeRun==='function'",timeout=60000)
-        peer.evaluate(INIT)
-        assert peer.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
-        assert peer.evaluate("(c)=>d1PrfRuntimeRun('init',JSON.stringify(c))",fixture["credential"])=="PASS"
     page=ctx.new_page()
     errors=[]
     page.on("pageerror",lambda e:errors.append(type(e).__name__))
@@ -826,11 +823,23 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
         expect(label(add)).to_be_visible(timeout=15000)
         if revocation_only:
             # Fail rather than credit a lifecycle lock as a fence revocation.
-            page.bring_to_front()
             page.evaluate("""() => {
                 window.d1RevocationVisibility = [];
+                window.d1RevocationPrf = [];
                 document.addEventListener('visibilitychange', () =>
                     window.d1RevocationVisibility.push(document.visibilityState));
+                const original=navigator.credentials.get.bind(navigator.credentials);
+                navigator.credentials.get=async (...args)=>{
+                    window.d1RevocationPrf.push('requested');
+                    try {
+                        const result=await original(...args);
+                        window.d1RevocationPrf.push('returned');
+                        return result;
+                    } catch(e) {
+                        window.d1RevocationPrf.push('rejected:'+e.name);
+                        throw e;
+                    }
+                };
             }""")
             def visible():
                 return page.evaluate("()=>document.visibilityState==='visible' && !window.d1RevocationVisibility.includes('hidden')")
@@ -841,12 +850,35 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
                 }""")
             def peer_call(op,arg=""):
                 return peer.evaluate("([op,arg])=>d1PrfRuntimeRun(op,arg)",[op,arg])
-            login("a")
-            read("141 mg/dL","mg/dL")
+            login("a",mode="type")
+            try:
+                read("141 mg/dL","mg/dL")
+            except Exception:
+                shot("A-admission-failure")
+                observation=page.evaluate("""async(c)=>{
+                    const r=await prfCounter.readPrfCounter(c,()=>true);
+                    return {visibility:document.visibilityState,
+                        transitions:window.d1RevocationVisibility,
+                        prf:window.d1RevocationPrf,signCount:r.signCount,revision:r.revision};
+                }""",fixture["credential"])
+                observation["fence"]=fence(page)
+                observation["source"]=os.environ["EXPECTED_SHA"]
+                observation["locale"]="ar" if arabic else "fr"
+                (proof/(prefix+"-admission-failure.json")).write_text(json.dumps(observation,indent=2))
+                print("D1_INTERTAB_ADMISSION_DIAGNOSTIC "+json.dumps(observation),flush=True)
+                raise
             old=fence(page)
             assert old["active"] and old["owner"]==900001 and visible()
             shot("A-before")
             checks["A_visible_and_admitted"]=True
+            assert peer.goto(origin+"/",wait_until="domcontentloaded").status==200
+            peer.wait_for_function("typeof d1PrfRuntimeRun==='function'",timeout=60000)
+            peer.evaluate(INIT)
+            assert peer.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
+            assert peer.evaluate("(c)=>d1PrfRuntimeRun('init',JSON.stringify(c))",fixture["credential"])=="PASS"
+            assert visible(),"peer startup hid A; cannot attribute clearance to revocation"
+            expect(label("141 mg/dL")).to_be_visible()
+            assert fence(page)==old,"peer startup changed the fence before B admission"
             assert peer_call("login","900002")=="PASS"
             assert peer_call("admit")=="PASS"
             new=fence(peer)
