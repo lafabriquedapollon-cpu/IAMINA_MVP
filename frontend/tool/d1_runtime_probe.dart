@@ -1113,12 +1113,20 @@ void main() {
     final owner = fixture.toDart;
     if (owner != 'a' && owner != 'b') throw ArgumentError('synthetic fixture required');
     final result = <String, Object?>{
-      'focusLabel': FocusManager.instance.primaryFocus?.debugLabel,
+      'cancelPrimaryFocus': false,
+      'submitPrimaryFocus': false,
       'emailPresent': false, 'emailLength': null, 'emailMatches': false,
       'passwordPresent': false, 'passwordLength': null, 'passwordMatches': false,
     };
     void inspect(Element element) {
       final widget = element.widget;
+      // FocusNode.debugLabel is stripped in release builds. Inspect the actual
+      // live node identity instead; do not infer focus from a debug string.
+      if (widget is IconButton && widget.key == const Key('d2-cancel')) {
+        result['cancelPrimaryFocus'] = widget.focusNode?.hasPrimaryFocus ?? false;
+      } else if (widget is FilledButton && widget.key == const Key('d2-submit')) {
+        result['submitPrimaryFocus'] = widget.focusNode?.hasPrimaryFocus ?? false;
+      }
       if (widget is D2NativeCredentialFields) {
         result['emailPresent'] = true;
         result['emailLength'] = widget.email.text.length;

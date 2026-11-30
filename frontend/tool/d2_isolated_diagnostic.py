@@ -107,7 +107,7 @@ def native_ux_checks(ctx, origin):
                 # Synchronize the test anchor with Flutter's own focus tree,
                 # not with the editing fields or a fixed sleep.
                 stage = "keyboard_anchor_flutter"
-                page.wait_for_function("JSON.parse(d1InspectAdmittedForm('a')).focusLabel === 'd2-native-cancel'", timeout=2000)
+                page.wait_for_function("JSON.parse(d1InspectAdmittedForm('a')).cancelPrimaryFocus === true", timeout=2000)
                 stage = "keyboard_entry"
                 page.keyboard.press("Tab")
                 expect(email).to_be_focused(timeout=2000)
@@ -142,7 +142,11 @@ def native_ux_checks(ctx, origin):
                 result["error"] = type(exc).__name__
                 if page is not None:
                     result["focus"] = focus_meta()
-                    result["flutterFocus"] = page.evaluate("JSON.parse(d1InspectAdmittedForm('a')).focusLabel")
+                    result["flutterFocus"] = page.evaluate("""() => {
+                        const form = JSON.parse(d1InspectAdmittedForm('a'));
+                        return {cancelPrimaryFocus:form.cancelPrimaryFocus,
+                                submitPrimaryFocus:form.submitPrimaryFocus};
+                    }""")
                     page.screenshot(path=str(proof / (prefix+"-failure.png")), timeout=15000)
             finally:
                 if page is not None:
