@@ -171,14 +171,19 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
       appBar: AppBar(title: Text(tr('Coffre de test', 'مخزن الاختبار'))),
       body: SafeArea(child: Center(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
-        child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
+        // A revoked surface must not reuse render/semantics nodes from an
+        // admitted session. Rebuild the whole scroll subtree on authority
+        // transitions; the vault state and all security gates remain outside it.
+        child: ListView(key: ValueKey(admitted ? 'vault-admitted' : 'vault-locked'),
+            shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
           Text(tr('Données synthétiques uniquement', 'بيانات اصطناعية فقط')),
           const SizedBox(height: 16),
           if (!admitted)
             FilledButton(onPressed: _busy ? null : _admit,
                 child: Text(tr('Ouvrir le coffre', 'فتح المخزن')))
           else ...[
-            Text(tr('Coffre autorisé', 'المخزن مصرح به')),
+            Semantics(container: true, liveRegion: true,
+                child: Text(tr('Coffre autorisé', 'المخزن مصرح به'))),
             const SizedBox(height: 12),
             OutlinedButton(onPressed: _busy ? null : () => _read(GlucoseSourceUnit.mgDl),
                 child: const Text('mg/dL', textDirection: TextDirection.ltr)),

@@ -927,6 +927,13 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
                     fence=fence(page),admissionEvents=list(admission_events))
                 data["openVisible"]=label(open_v).is_visible()
                 data["readyVisible"]=label(ready).is_visible()
+                # Retain the actual accessibility DOM (not Flutter pixels),
+                # limited to this synthetic fixture, without input values.
+                data["semantics"]=page.locator("flt-semantics").evaluate_all("""nodes=>nodes.slice(0,150).map(n=>({
+                    id:n.id,role:n.getAttribute('role'),label:n.getAttribute('aria-label'),
+                    hidden:n.getAttribute('aria-hidden'),live:n.getAttribute('aria-live'),
+                    text:(n.innerText||'').slice(0,160)
+                }))""")
                 (proof/(prefix+"-"+stage+".json")).write_text(json.dumps(data,indent=2))
                 print("D1_INTERTAB_RECOVERY_DIAGNOSTIC "+json.dumps(data),flush=True)
                 return data
