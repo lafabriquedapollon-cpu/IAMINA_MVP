@@ -97,6 +97,9 @@ final class D1RuntimeSession {
   // Local authorization only; durable currency is checked on every read.
   bool get isActive => !_retired && _acquisition.isSessionCurrent;
 
+  /// Local invalidation signal, not evidence of durable retirement.
+  Future<void> get locallyRetired => _acquisition.cancelled;
+
   void _requireActive() {
     if (!isActive) throw const D1RuntimeAdmissionException();
   }

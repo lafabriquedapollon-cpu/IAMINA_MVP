@@ -6,6 +6,7 @@ import 'package:amina/services/auth_service.dart';
 import 'package:amina/services/app_lock_service.dart';
 import 'package:amina/services/app_lock_authenticator.dart' show AppLockException;
 import 'package:amina/services/d1_runtime_admission.dart';
+import 'package:amina/services/d1_read_only_presentation.dart';
 import 'package:amina/core/domain/glucose_quantity_evidence.dart';
 import 'package:amina/core/domain/glucose_display_projection.dart';
 
@@ -23,10 +24,10 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
     with WidgetsBindingObserver {
   static const _uuid = 'ac123456-1234-4abc-8def-000000000001';
   D1RuntimeSession? _session;
-  GlucoseDisplayProjection? _display;
-  Timer? _watch;
+  D1ReadOnlyPresentation? _presentation;
+  GlucoseDisplayProjection? get _display => _presentation?.display;
   int _generation = 0;
-  bool _busy = false, _failed = false, _checking = false;
+  bool _busy = false, _failed = false;
   int? get _owner {
     final id = widget.auth.boundNativeAccountId;
     return widget.auth.verifiedNativeAdmissionGeneration != null &&
@@ -45,14 +46,15 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
 
   void _clear() {
     _generation++;
-    _watch?.cancel();
-    _watch = null;
     final previous = _session;
+    final presentation = _presentation;
     _session = null;
-    _display = null;
+    _presentation = null;
     _busy = false;
     _failed = false;
-    if (previous != null) {
+    if (presentation != null) {
+      presentation.close();
+    } else if (previous != null) {
       unawaited(previous.retire().catchError((Object _) {}));
     }
   }
@@ -102,7 +104,13 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
         await next.retire();
         return;
       }
-      setState(() { _session = next; _busy = false; });
+      final presentation = D1ReadOnlyPresentation(
+        session: next, uuid: _uuid, onChange: _presentationChanged);
+      setState(() {
+        _session = next;
+        _presentation = presentation;
+        _busy = false;
+      });
       debugPrint('D1_SYNTHETIC_ADMISSION success generation=$g');
     } catch (error) {
       final category = error is AppLockException ? 'app_lock' :
@@ -112,37 +120,19 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
     }
   }
 
-  // Recheck a rendered value while this synthetic surface is visible.
-  // A background/suspended browser cannot promise a wall-clock revocation.
-  void _startWatch(D1RuntimeSession session, int g) {
-    _watch?.cancel();
-    _watch = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (_checking || !mounted || g != _generation || _display == null) return;
-      _checking = true;
-      try {
-        await session.confirmDisplayAuthority();
-        if (mounted && g == _generation && !session.isActive) _lockNow(failed: true);
-      } catch (_) {
-        if (mounted && g == _generation) _lockNow(failed: true);
-      } finally { _checking = false; }
+  void _presentationChanged() {
+    final presentation = _presentation;
+    if (!mounted || presentation == null) return;
+    if (!presentation.active) { _lockNow(failed: true); return; }
+    setState(() {
+      _busy = presentation.busy;
+      _failed = presentation.failed;
     });
   }
 
   Future<void> _read(GlucoseSourceUnit unit) async {
-    final session = _session;
-    if (_busy || session == null) return;
-    _watch?.cancel();
-    final g = ++_generation;
-    setState(() { _display = null; _busy = true; _failed = false; });
-    try {
-      final value = await session.readDisplay(_uuid, unit);
-      if (!mounted || g != _generation) return;
-      if (!session.isActive) { _lockNow(failed: true); return; }
-      setState(() { _display = value; _busy = false; _failed = value == null; });
-      if (value != null) _startWatch(session, g);
-    } catch (_) {
-      if (mounted && g == _generation) _lockNow(failed: true);
-    }
+    if (_busy) return;
+    await _presentation?.read(unit);
   }
 
   Future<void> _signOut() async {
@@ -166,7 +156,7 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
     if (_owner == null) {
       return D2GuestEntry(nativeWebFields: true, authenticate: _authenticate);
     }
-    final admitted = _session?.isActive == true;
+    final admitted = _presentation?.active == true;
     return Scaffold(
       appBar: AppBar(title: Text(tr('Coffre de test', 'مخزن الاختبار'))),
       body: SafeArea(child: Center(child: ConstrainedBox(

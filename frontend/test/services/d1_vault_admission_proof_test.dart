@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:amina/core/domain/glucose_quantity_evidence.dart';
 import 'package:amina/services/d1_runtime_admission.dart';
+import 'package:amina/services/d1_read_only_presentation.dart';
 import 'package:amina/services/d1_prf_possession.dart';
 import 'package:amina/services/app_lock_authenticator.dart';
 import 'package:amina/services/app_lock_service.dart';
@@ -133,7 +134,8 @@ final class _RuntimeLease implements D1DurableRuntimeLease {
   final readEntered = Completer<void>();
   Completer<GlucoseQuantityEvidence?>? delayedRead;
   @override
-  Future<bool> verifyCurrent() async => current;
+  Future<bool> verifyCurrent() async => delayedVerify == null ? current : await delayedVerify!.future;
+  Completer<bool>? delayedVerify;
   @override
   Future<GlucoseQuantityEvidence?> readEvidence(String uuid) async {
     reads++;
@@ -1049,6 +1051,132 @@ void main() {
     await expectLater(D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit(), _refusal);
     expect(prf.calls, 0);
     expect(backend.calls, 0);
+  });
+
+  test('C2 read-only presentation projects only its admitted record', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display!.numericText, '141');
+    await view.read(GlucoseSourceUnit.mmolL);
+    expect(view.display!.numericText, '7.8');
+    view.close();
+    expect(view.display, isNull);
+    expect(view.active, isFalse);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(backend.last!.reads, 2);
+    expect(f.authenticator.calls, 0);
+  });
+
+  test('C2 lock invalidation clears an existing presentation without polling', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final invalidated = Completer<void>();
+    late D1ReadOnlyPresentation view;
+    view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid,
+        onChange: () { if (!view.active && !invalidated.isCompleted) invalidated.complete(); });
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display, isNotNull);
+    f.lock.lock();
+    expect(view.display, isNull);
+    await invalidated.future.timeout(const Duration(seconds: 1));
+    expect(view.active, isFalse);
+  });
+
+  test('C2 late read after lock cannot republish evidence', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final pending = view.read(GlucoseSourceUnit.mgDl);
+    await lease.readEntered.future;
+    f.lock.lock();
+    lease.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await pending;
+    expect(view.display, isNull);
+    expect(view.active, isFalse);
+  });
+
+  test('C2 a lost durable fence removes controls even before any read', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    backend.last!.current = false;
+    await view.confirmCurrent();
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    expect(backend.last!.reads, 0);
+  });
+
+  test('C2 stalled durable verification clears rendered evidence', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display, isNotNull);
+    backend.last!.delayedVerify = Completer<bool>();
+    await view.confirmCurrent().timeout(const Duration(seconds: 4));
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    backend.last!.delayedVerify!.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(view.display, isNull);
+  });
+
+  test('C2 stalled read is bounded and late completion cannot republish', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    await view.read(GlucoseSourceUnit.mgDl).timeout(const Duration(seconds: 7));
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    lease.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await Future<void>.delayed(Duration.zero);
+    expect(view.display, isNull);
+  });
+
+  test('C2 invalid record selection refuses without reading the backend', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: 'invalid', onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    expect(backend.last!.reads, 0);
   });
 
 }
