@@ -282,3 +282,115 @@ def test_disabled_invalidation_fails_closed(owner, key, model, trigger):
         with connection.cursor() as cursor:
             cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER {name}")
     assert finish(owner, key, challenge)
+
+
+def test_identity_invalidation_migration_roundtrip(owner, key):
+    """Exercise real PG16 DDL both ways; never infer recovery from rollback code."""
+    from django.db.migrations.executor import MigrationExecutor
+    from django.db.migrations.recorder import MigrationRecorder
+
+    from diabetes.models.entry import LogEntry
+
+    previous = ("core", "0023_d1_session_challenge")
+    current = ("core", "0024_d1_session_identity_invalidation")
+    assert current in MigrationRecorder(connection).applied_migrations()
+
+    def move(target, backwards):
+        executor = MigrationExecutor(connection)
+        plan = executor.migration_plan([target])
+        assert [(m.app_label, m.name, reverse) for m, reverse in plan] == [
+            (*current, backwards)
+        ]
+        executor.migrate([target], plan=plan)
+        assert (current in MigrationRecorder(connection).applied_migrations()) == (
+            not backwards
+        )
+
+    def trigger_state():
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT tgname, tgenabled FROM pg_catalog.pg_trigger
+                 WHERE NOT tgisinternal AND (
+                    (tgrelid = pg_catalog.to_regclass(%s)
+                     AND tgname = 'core_d1_session_user_changed') OR
+                    (tgrelid = pg_catalog.to_regclass(%s)
+                     AND tgname = 'core_d1_session_profile_changed'))
+                 ORDER BY tgname
+            """, [get_user_model()._meta.db_table, BasePatientProfile._meta.db_table])
+            return cursor.fetchall()
+
+    enabled = [
+        ("core_d1_session_profile_changed", "O"),
+        ("core_d1_session_user_changed", "O"),
+    ]
+    other = account("migration-roundtrip-b")
+    ids = [owner.pk, other.pk]
+    for user, state, glucose in [(owner, "legacy", 123), (other, "held", 145)]:
+        D1VaultInventory.objects.create(owner=user, state=state)
+        LogEntry.objects.create(patient=user, blood_sugar=glucose, source="demo")
+
+    def snapshot():
+        return (
+            list(get_user_model().objects.filter(pk__in=ids).order_by("pk").values()),
+            list(BasePatientProfile.objects.filter(patient_id__in=ids).order_by("pk").values()),
+            list(D1VaultInventory.objects.filter(owner_id__in=ids).order_by("pk").values()),
+            list(LogEntry.objects.filter(patient_id__in=ids).order_by("pk").values()),
+        )
+
+    baseline = snapshot()
+    old_a = begin(owner, key)
+    old_b = begin(other, key)
+    assert finish(other, key, old_b)
+    legacy_rows = list(D1SessionChallenge.objects.filter(owner_id__in=ids).values(
+        "owner_id", "nonce", "public_key", "auth_version", "expires_at", "consumed",
+    ))
+    assert len(legacy_rows) == 2
+    assert trigger_state() == enabled
+
+    try:
+        move(previous, backwards=True)
+        assert trigger_state() == []
+        assert not D1SessionChallenge.objects.exists()
+        assert snapshot() == baseline
+
+        # Simulate pending and consumed rows written before 0024. Their bytes
+        # are synthetic and the current service must refuse on the old schema.
+        for row in legacy_rows:
+            row["public_key"] = bytes(row["public_key"])
+            D1SessionChallenge.objects.create(**row)
+        assert D1SessionChallenge.objects.count() == 2
+        with pytest.raises(SessionProofRefused):
+            begin(owner, key)
+        with pytest.raises(SessionProofRefused):
+            finish(owner, key, old_a)
+
+        move(current, backwards=False)
+        assert trigger_state() == enabled
+        assert not D1SessionChallenge.objects.exists()
+        assert snapshot() == baseline
+        with pytest.raises(SessionProofRefused):
+            finish(owner, key, old_a)
+        fresh_a = begin(owner, key)
+        assert finish(other, key, begin(other, key))
+
+        move(previous, backwards=True)
+        assert trigger_state() == []
+        assert not D1SessionChallenge.objects.exists()
+        assert snapshot() == baseline
+        with pytest.raises(SessionProofRefused):
+            begin(other, key)
+
+        move(current, backwards=False)
+        assert trigger_state() == enabled
+        assert not D1SessionChallenge.objects.exists()
+        assert snapshot() == baseline
+        with pytest.raises(SessionProofRefused):
+            finish(owner, key, fresh_a)
+        assert finish(owner, key, begin(owner, key))
+        assert finish(other, key, begin(other, key))
+        assert snapshot() == baseline
+    finally:
+        # Restore the suite's original schema even when an assertion fails.
+        if current not in MigrationRecorder(connection).applied_migrations():
+            move(current, backwards=False)
+
