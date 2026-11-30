@@ -668,8 +668,18 @@ def flutter_runtime_checks(ctx,origin,fixture):
     assert len(checks)==24 and all(checks.values()),checks
     return checks
 
-def admitted_ui_checks(ctx,origin,fixture,arabic):
-    # New document; no direct JS admission or read after mounting.
+def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
+    # The displayed tab uses only the real UI. In the revocation diagnostic,
+    # a second document uses the existing synthetic runtime to replace its
+    # durable fence without hiding the displayed tab.
+    peer=None
+    if revocation_only:
+        peer=ctx.new_page()
+        assert peer.goto(origin+"/",wait_until="domcontentloaded").status==200
+        peer.wait_for_function("typeof d1PrfRuntimeRun==='function'",timeout=60000)
+        peer.evaluate(INIT)
+        assert peer.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
+        assert peer.evaluate("(c)=>d1PrfRuntimeRun('init',JSON.stringify(c))",fixture["credential"])=="PASS"
     page=ctx.new_page()
     errors=[]
     page.on("pageerror",lambda e:errors.append(type(e).__name__))
@@ -691,6 +701,8 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
         proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"/"d1-admitted"
         proof.mkdir(parents=True,exist_ok=True)
         prefix=os.environ["D1_PRF_ENGINE"]+("-ar" if arabic else "-fr")+"-390x844"
+        if revocation_only:
+            prefix+="-revocation"
         frames=[]
         def shot(stage):
             path=proof/(prefix+"-"+stage+".png")
@@ -812,6 +824,66 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
             expect(label(expected)).to_be_visible(timeout=15000)
         checks={}
         expect(label(add)).to_be_visible(timeout=15000)
+        if revocation_only:
+            # Fail rather than credit a lifecycle lock as a fence revocation.
+            page.bring_to_front()
+            page.evaluate("""() => {
+                window.d1RevocationVisibility = [];
+                document.addEventListener('visibilitychange', () =>
+                    window.d1RevocationVisibility.push(document.visibilityState));
+            }""")
+            def visible():
+                return page.evaluate("()=>document.visibilityState==='visible' && !window.d1RevocationVisibility.includes('hidden')")
+            def fence(p):
+                return p.evaluate("""async()=>{
+                    const {createAdmissionStore}=await import('/d1_admission_store.mjs');
+                    return createAdmissionStore('iamina-d1-admission-prf-vault-candidate-v1').readFence();
+                }""")
+            def peer_call(op,arg=""):
+                return peer.evaluate("([op,arg])=>d1PrfRuntimeRun(op,arg)",[op,arg])
+            login("a")
+            read("141 mg/dL","mg/dL")
+            old=fence(page)
+            assert old["active"] and old["owner"]==900001 and visible()
+            shot("A-before")
+            checks["A_visible_and_admitted"]=True
+            assert peer_call("login","900002")=="PASS"
+            assert peer_call("admit")=="PASS"
+            new=fence(peer)
+            assert new["active"] and new["owner"]==900002 and new["acquisitionId"]!=old["acquisitionId"]
+            checks["B_replaces_durable_fence"]=True
+            expect(label("141 mg/dL")).to_have_count(0,timeout=10000)
+            expect(label(open_v)).to_be_visible(timeout=10000)
+            no_display()
+            assert visible(),"visibility changed; cannot attribute clearance to revocation"
+            checks["A_cleared_without_lifecycle_hide"]=True
+            expect(label("mg/dL")).to_have_count(0)
+            expect(label("mmol/L")).to_have_count(0)
+            checks["A_stale_read_controls_absent"]=True
+            shot("A-revoked")
+            assert json.loads(peer_call("display","mg/dL"))=={"text":"142","unit":"mg/dL"}
+            assert fence(peer)==new
+            checks["A_retirement_preserves_B"]=True
+            read("141 mg/dL","mg/dL")
+            assert visible()
+            recovered=fence(page)
+            assert recovered["active"] and recovered["owner"]==900001 and recovered["acquisitionId"] not in (old["acquisitionId"],new["acquisitionId"])
+            assert peer_call("display","mg/dL")=="REFUSED"
+            assert fence(page)==recovered
+            checks["fresh_A_admission_revokes_B"]=True
+            shot("A-recovered")
+            click(logout)
+            expect(label(add)).to_be_visible(timeout=15000)
+            no_display()
+            checks["logout_clears_display"]=True
+            shot("guest-return")
+            assert not errors,errors
+            (proof/(prefix+".json")).write_text(json.dumps({
+                "source":os.environ["EXPECTED_SHA"],"engine":os.environ["D1_PRF_ENGINE"],
+                "locale":"ar" if arabic else "fr","viewport":[390,844],
+                "checks":checks,"frames":frames,
+                "visibility":page.evaluate("()=>window.d1RevocationVisibility")},indent=2))
+            return checks
         shot("guest")
         no_display()
         login("a",negative=True)
@@ -857,6 +929,8 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
         return checks
     finally:
         page.close()
+        if peer is not None:
+            peer.close()
 
 def isolated_d2_checks(ctx,origin,arabic):
     # Run independently of the integrated vault journey. Every attempt is

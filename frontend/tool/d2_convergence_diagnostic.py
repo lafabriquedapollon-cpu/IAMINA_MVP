@@ -48,6 +48,9 @@ def run():
     sha=os.environ["EXPECTED_SHA"]
     root=Path(os.environ["D1_PRF_RUNTIME_WEB"]).resolve()
     assert (root/"source-sha.txt").read_text().strip()==sha
+    mode=os.environ.get("D2_CONVERGENCE_MODE","journey")
+    assert mode in ("journey","revocation")
+    count=7 if mode=="revocation" else 6
     cases=[]
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"/"d1-admitted"
     proof.mkdir(parents=True,exist_ok=True)
@@ -81,17 +84,20 @@ def run():
                                 assert a.evaluate(SEED,fixture) is True
                                 a.close()
                                 stage="admitted_ui"
-                                checks=admitted_ui_checks(ctx,origin,fixture,arabic)
-                                assert len(checks)==6 and all(checks.values()),checks
+                                checks=admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=mode=="revocation")
+                                assert len(checks)==count and all(checks.values()),checks
                                 case["checks"]=checks
                             finally:
                                 ctx.close()
                         stage="egress"
                         assert not blocked,"external egress refused"
                         case["result"]="PASS"
-                        print("D1_ADMITTED_UI_PASS "+json.dumps({**case,"count":len(checks)}),flush=True)
+                        marker="D1_INTERTAB_UI_PASS" if mode=="revocation" else "D1_ADMITTED_UI_PASS"
+                        print(marker+" "+json.dumps({**case,"count":len(checks)}),flush=True)
                     except Exception as exc:
                         case.update(result="FAIL",failedStage=stage,error=type(exc).__name__)
+                        if mode=="revocation":
+                            case["detail"]=str(exc)[:500]
                     cases.append(case)
                     print("D2_CONVERGENCE_CASE "+json.dumps(case),flush=True)
         finally:
@@ -100,7 +106,8 @@ def run():
     passed=sum(c["result"]=="PASS" for c in cases)
     summary={"source":sha,"engine":engine,"passed":passed,"total":len(cases),"cases":cases}
     (proof/(engine+"-convergence.json")).write_text(json.dumps(summary,indent=2))
-    print("D2_CONVERGENCE_SUMMARY "+json.dumps({k:v for k,v in summary.items() if k!="cases"}),flush=True)
+    marker="D1_INTERTAB_UI_SUMMARY" if mode=="revocation" else "D2_CONVERGENCE_SUMMARY"
+    print(marker+" "+json.dumps({k:v for k,v in summary.items() if k!="cases"}),flush=True)
     assert len(cases)==2 and passed==2,"integrated journey failed"
 
 if __name__=="__main__":

@@ -2068,7 +2068,7 @@ jobs:
           python3 -m py_compile frontend/tool/d2_isolated_diagnostic.py frontend/tool/d1_prf_counter_browser_probe.py
           if [[ "$GITHUB_REF" = refs/heads/diagnostic/d2-convergence ]]; then
             python3 -m py_compile frontend/tool/d2_convergence_diagnostic.py
-            D1_PRF_RUNTIME_WEB="$RUNNER_TEMP/d2-diagnostic-web" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_convergence_diagnostic.py
+            D2_CONVERGENCE_MODE=revocation D1_PRF_RUNTIME_WEB="$RUNNER_TEMP/d2-diagnostic-web" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_convergence_diagnostic.py
           else
             D2_ISOLATED_WEB="$RUNNER_TEMP/d2-diagnostic-web" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_isolated_diagnostic.py
           fi
