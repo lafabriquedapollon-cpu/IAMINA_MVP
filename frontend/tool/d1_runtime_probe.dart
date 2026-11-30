@@ -1113,6 +1113,7 @@ void main() {
     final owner = fixture.toDart;
     if (owner != 'a' && owner != 'b') throw ArgumentError('synthetic fixture required');
     final result = <String, Object?>{
+      'focusLabel': FocusManager.instance.primaryFocus?.debugLabel,
       'emailPresent': false, 'emailLength': null, 'emailMatches': false,
       'passwordPresent': false, 'passwordLength': null, 'passwordMatches': false,
     };

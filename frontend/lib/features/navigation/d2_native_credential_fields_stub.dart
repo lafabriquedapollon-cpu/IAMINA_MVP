@@ -6,11 +6,13 @@ class D2NativeCredentialFields extends StatefulWidget {
     super.key, required this.email, required this.password,
     required this.emailLabel, required this.passwordLabel,
     required this.enabled, required this.register, required this.onSubmit,
+    required this.beforeFocus, required this.afterFocus,
   });
   final TextEditingController email, password;
   final String emailLabel, passwordLabel;
   final bool enabled, register;
   final VoidCallback onSubmit;
+  final FocusNode beforeFocus, afterFocus;
   @override
   D2NativeCredentialFieldsState createState() => D2NativeCredentialFieldsState();
 }

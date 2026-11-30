@@ -11,11 +11,13 @@ class D2NativeCredentialFields extends StatefulWidget {
     super.key, required this.email, required this.password,
     required this.emailLabel, required this.passwordLabel,
     required this.enabled, required this.register, required this.onSubmit,
+    required this.beforeFocus, required this.afterFocus,
   });
   final TextEditingController email, password;
   final String emailLabel, passwordLabel;
   final bool enabled, register;
   final VoidCallback onSubmit;
+  final FocusNode beforeFocus, afterFocus;
   @override
   D2NativeCredentialFieldsState createState() => D2NativeCredentialFieldsState();
 }
@@ -27,10 +29,11 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
   final _listeners = <void Function()>[];
   bool _reading = false;
   bool _composing = false;
+  final _editingFocus = FocusNode(debugLabel: 'd2-native-editing', skipTraversal: true);
 
   // Flutter receives Web key events in the window capture phase. A native
-  // input's own listener is too late when Flutter consumes Tab. Handle only
-  // the two internal traversal edges, while an actual owned input is active.
+  // input's own listener is too late when Flutter consumes Tab. Bridge only
+  // adjacent controls in this mounted form, including its Flutter buttons.
   KeyEventResult _handleNativeTab(KeyEvent event) {
     if (!mounted || !widget.enabled || _composing ||
         event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.tab) {
@@ -45,12 +48,42 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
     if (email == null || password == null || email.disabled || password.disabled) {
       return KeyEventResult.ignored;
     }
-    if (active == email && !keyboard.isShiftPressed) {
-      password.focus();
+    final reverse = keyboard.isShiftPressed;
+    // DOM ownership wins over Flutter's retained focus while editing.
+    if (active == email) {
+      if (reverse) {
+        if (!widget.beforeFocus.canRequestFocus || widget.beforeFocus.context == null) {
+          return KeyEventResult.ignored;
+        }
+        widget.beforeFocus.requestFocus();
+      } else {
+        password.focus();
+      }
       return KeyEventResult.handled;
     }
-    if (active == password && keyboard.isShiftPressed) {
+    if (active == password) {
+      if (reverse) {
+        email.focus();
+      } else {
+        if (!widget.afterFocus.canRequestFocus || widget.afterFocus.context == null) {
+          return KeyEventResult.ignored;
+        }
+        widget.afterFocus.requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    // Do not divert keys from another native editor or from unrelated
+    // Flutter controls. Only the exact adjacent Flutter focus nodes qualify.
+    if (active?.tagName == 'INPUT' || active?.tagName == 'TEXTAREA' ||
+        active?.tagName == 'SELECT' || active?.getAttribute('contenteditable') == 'true') {
+      return KeyEventResult.ignored;
+    }
+    if (widget.beforeFocus.hasPrimaryFocus && !reverse) {
       email.focus();
+      return KeyEventResult.handled;
+    }
+    if (widget.afterFocus.hasPrimaryFocus && reverse) {
+      password.focus();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -157,6 +190,9 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
       group.appendChild(input);
       root.appendChild(group);
       if (email) { _emailLabel = label; } else { _passwordLabel = label; }
+      _listen(input, 'focus', (_) {
+        if (mounted && widget.enabled) _editingFocus.requestFocus();
+      });
       _listen(input, 'input', (_) => _readMirrors());
       _listen(input, 'change', (_) => _readMirrors());
       _listen(input, 'compositionstart', (_) => _composing = true);
@@ -227,12 +263,18 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
     _email = null;
     _password = null;
     _root = null;
+    _editingFocus.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 144,
-    child: HtmlElementView.fromTagName(tagName: 'div', onElementCreated: _create),
+  Widget build(BuildContext context) => Focus(
+    focusNode: _editingFocus,
+    includeSemantics: false,
+    skipTraversal: true,
+    child: SizedBox(
+      height: 144,
+      child: HtmlElementView.fromTagName(tagName: 'div', onElementCreated: _create),
+    ),
   );
 }

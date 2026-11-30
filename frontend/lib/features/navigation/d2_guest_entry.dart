@@ -31,6 +31,8 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _nativeFieldsKey = GlobalKey<D2NativeCredentialFieldsState>();
+  final _cancelFocus = FocusNode(debugLabel: 'd2-native-cancel');
+  final _submitFocus = FocusNode(debugLabel: 'd2-native-submit');
   bool get _useNativeFields => kIsWeb && widget.nativeWebFields;
   String? _pending;
   bool _register = false;
@@ -101,6 +103,8 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
 
   @override
   void dispose() {
+    _cancelFocus.dispose();
+    _submitFocus.dispose();
     _email.dispose();
     _password.dispose();
     super.dispose();
@@ -116,6 +120,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
         title: Text(_t('Identification', 'تسجيل الدخول', 'Identity')),
         leading: !_busy && !_verified ? IconButton(
           key: const Key('d2-cancel'),
+          focusNode: _useNativeFields ? _cancelFocus : null,
           tooltip: _t('Retour', 'رجوع', 'Back'),
           onPressed: _cancel,
           icon: const Icon(Icons.arrow_back),
@@ -152,6 +157,8 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                         enabled: !_busy,
                         register: _register,
                         onSubmit: _submit,
+                        beforeFocus: _cancelFocus,
+                        afterFocus: _submitFocus,
                       )
                     else ...[
                     TextField(
@@ -176,6 +183,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                     const SizedBox(height: 16),
                     FilledButton(
                       key: const Key('d2-submit'),
+                      focusNode: _useNativeFields ? _submitFocus : null,
                       onPressed: _busy ? null : _submit,
                       child: Text(_register
                         ? _t('Créer un compte', 'إنشاء حساب', 'Create account')
