@@ -1528,7 +1528,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          D1_PRF_ENGINE=chromium D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
+          D2_EXPERIMENT_NATIVE=1 D1_PRF_ENGINE=chromium D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
       - name: H4 local font artifact and expanded egress refusal — chromium
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         timeout-minutes: 5
@@ -1794,7 +1794,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          D1_PRF_ENGINE=webkit D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
+          D2_EXPERIMENT_NATIVE=1 D1_PRF_ENGINE=webkit D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
       - name: H4 local font artifact and expanded egress refusal — webkit
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         timeout-minutes: 5
