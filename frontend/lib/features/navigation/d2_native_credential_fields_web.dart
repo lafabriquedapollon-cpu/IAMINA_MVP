@@ -1,5 +1,6 @@
 import 'dart:js_interop';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:web/web.dart' as web;
 
 /// Experimental Web-only editing surface. Browser-native controls are the
@@ -25,10 +26,40 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
   web.HTMLElement? _emailLabel, _passwordLabel;
   final _listeners = <void Function()>[];
   bool _reading = false;
+  bool _composing = false;
+
+  // Flutter receives Web key events in the window capture phase. A native
+  // input's own listener is too late when Flutter consumes Tab. Handle only
+  // the two internal traversal edges, while an actual owned input is active.
+  KeyEventResult _handleNativeTab(KeyEvent event) {
+    if (!mounted || !widget.enabled || _composing ||
+        event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.tab) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isControlPressed || keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final active = web.document.activeElement;
+    final email = _email, password = _password;
+    if (email == null || password == null || email.disabled || password.disabled) {
+      return KeyEventResult.ignored;
+    }
+    if (active == email && !keyboard.isShiftPressed) {
+      password.focus();
+      return KeyEventResult.handled;
+    }
+    if (active == password && keyboard.isShiftPressed) {
+      email.focus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_handleNativeTab);
     widget.email.addListener(_writeMirrors);
     widget.password.addListener(_writeMirrors);
   }
@@ -128,6 +159,9 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
       if (email) { _emailLabel = label; } else { _passwordLabel = label; }
       _listen(input, 'input', (_) => _readMirrors());
       _listen(input, 'change', (_) => _readMirrors());
+      _listen(input, 'compositionstart', (_) => _composing = true);
+      _listen(input, 'compositionend', (_) => _composing = false);
+      _listen(input, 'blur', (_) => _composing = false);
       _listen(input, 'keydown', (event) {
         final key = event as web.KeyboardEvent;
         if (key.isComposing || !widget.enabled) return;
@@ -182,6 +216,7 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleNativeTab);
     widget.email.removeListener(_writeMirrors);
     widget.password.removeListener(_writeMirrors);
     for (final remove in _listeners) { remove(); }
