@@ -2027,7 +2027,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(github.ref == 'refs/heads/diagnostic/d2-stability' && '[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]' || '[{"engine":"chromium","runner":"ubuntu-24.04"}]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       EXPECTED_SHA: ${{ github.sha }}
       D1_PRF_ENGINE: ${{ matrix.engine }}

@@ -853,7 +853,9 @@ def isolated_d2_checks(ctx,origin,arabic):
         if arabic else ("Ajouter une mesure","Se connecter","Identification non confirmée. Réessayez.","Retour"))
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"/"d2-isolated"
     proof.mkdir(parents=True,exist_ok=True)
-    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"
+    settle_ms=int(os.environ.get("D2_EXPERIMENT_SETTLE_MS","0"))
+    assert settle_ms in (0,250)
+    prefix=os.environ["D1_PRF_ENGINE"]+"-"+locale+"-390x844"+("-settle250" if settle_ms else "")
     records=[]
     page=None
     def mount():
@@ -887,7 +889,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             page.wait_for_timeout(50)
         raise AssertionError("D2 editing focus unavailable")
     def attempt(owner,mode,negative=False):
-        record={"owner":owner,"mode":mode,"negative":negative,"observations":[]}
+        record={"owner":owner,"mode":mode,"negative":negative,"settle_ms":settle_ms,"observations":[]}
         def observe(stage):
             s=snapshot(owner)
             record["observations"].append({"stage":stage,**s})
@@ -897,9 +899,14 @@ def isolated_d2_checks(ctx,origin,arabic):
             page.get_by_role("textbox").first.click(timeout=15000)
             focus_type("text")
             observe("email_focus")
+            if settle_ms:
+                page.wait_for_timeout(settle_ms)
+                focus_type("text")
+                observe("email_focus_settled")
             send=page.keyboard.insert_text if mode=="insert" else page.keyboard.type
             send(owner+"@example.invalid")
-            observe("email_input")
+            form=observe("email_input")
+            assert form["emailMatches"],"email controller mismatch before Tab"
             page.keyboard.press("Tab")
             focus_type("password")
             observe("tab")
@@ -931,7 +938,7 @@ def isolated_d2_checks(ctx,origin,arabic):
         # per locale. Both modes cover both synthetic identities.
         if not attempt("a","insert",negative=True): mount()
         for i in range(10):
-            owner="a" if i%2==0 else "b"
+            owner="a" if (i+int(arabic))%2==0 else "b"
             mode="insert" if (i//2+int(arabic))%2==0 else "type"
             if not attempt(owner,mode): mount()
     finally:
@@ -941,7 +948,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             "locale":locale,"records":records},indent=2))
     passed=sum(r["result"]=="PASS" for r in records)
     print("D2_ISOLATED_SUMMARY "+json.dumps({"source":os.environ["EXPECTED_SHA"],
-        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"passed":passed,"total":len(records)}),flush=True)
+        "engine":os.environ["D1_PRF_ENGINE"],"locale":locale,"settle_ms":settle_ms,"passed":passed,"total":len(records)}),flush=True)
     return len(records)==11 and passed==11
 
 def setup(ctx,origin):
