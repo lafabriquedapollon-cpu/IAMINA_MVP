@@ -869,7 +869,7 @@ def isolated_d2_checks(ctx,origin,arabic):
         if native:
             # Register before the Flutter engine. Observe only Tab and focus;
             # no text values, printable keys, event interception or mutation.
-            page.add_init_script("""() => {
+            tab_script="""(() => {
                 const events=[];
                 window.d2TabTrace=events;
                 window.d2TabTraceEnabled=false;
@@ -905,9 +905,14 @@ def isolated_d2_checks(ctx,origin,arabic):
                     document.addEventListener(type,e=>log('document-capture',e),true);
                     document.addEventListener(type,e=>log('document-bubble',e),false);
                 }
-            }""")
+            })();"""
+            import subprocess
+            subprocess.run(["node", "--check", "-"], input=tab_script, text=True, check=True)
+            page.add_init_script(tab_script)
         page.set_viewport_size({"width":390,"height":844})
         assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
+        if native:
+            assert page.evaluate("typeof window.d2ObserveTab === 'function' && Array.isArray(window.d2TabTrace)"), "Tab instrumentation not initialized"
         page.wait_for_function("typeof d1MountIsolatedD2==='function'",timeout=60000)
         page.evaluate("([ar,n])=>d1MountIsolatedD2(ar,n)",[arabic,native if use_native is None else use_native])
         page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
@@ -957,8 +962,10 @@ def isolated_d2_checks(ctx,origin,arabic):
             s=snapshot(owner)
             record["observations"].append({"stage":stage,**s})
             return s["flutter"]
+        stage="open_form"
         try:
             page.get_by_text(add,exact=True).first.click(timeout=15000)
+            stage="instrument_fields"
             if native:
                 field=page.locator("input[data-d2-native=email]")
                 expect(field).to_have_attribute("type","email")
@@ -969,6 +976,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             else:
                 page.get_by_role("textbox").first.click(timeout=15000)
                 focus_type("text")
+            stage="email_input"
             observe("email_focus")
             if activation:
                 record["emailActivationMs"]=await_activation("text")
@@ -983,6 +991,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             assert form["emailMatches"],"email controller mismatch before Tab"
             if native:
                 page.evaluate("window.d2TabTrace.length=0; window.d2TabTraceEnabled=true")
+            stage="first_tab"
             page.keyboard.press("Tab")
             if not native: focus_type("password")
             tab= snapshot(owner)
@@ -996,6 +1005,7 @@ def isolated_d2_checks(ctx,origin,arabic):
                 record["observations"].append({"stage":"tab_settled",**tab})
             assert tab["type"]=="password","password must receive keyboard Tab"
             if native:
+                stage="reverse_and_forward_tab"
                 page.keyboard.press("Shift+Tab")
                 reverse=snapshot(owner)
                 record["observations"].append({"stage":"reverse_tab",**reverse})
@@ -1007,6 +1017,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             if activation:
                 record["passwordActivationMs"]=await_activation("password")
                 observe("password_activation")
+            stage="password_input"
             send("incorrect" if negative else "synthetic")
             form=observe("before_submit")
             assert form["emailMatches"],"email controller mismatch"
@@ -1015,6 +1026,7 @@ def isolated_d2_checks(ctx,origin,arabic):
             if native:
                 # Verify native editing-group exit rather than masking a trap.
                 # Browser/Flutter may focus asynchronously; poll focus only.
+                stage="exit_tab"
                 page.keyboard.press("Tab")
                 for _ in range(50):
                     exited=snapshot(owner)
@@ -1022,6 +1034,7 @@ def isolated_d2_checks(ctx,origin,arabic):
                     page.wait_for_timeout(20)
                 record["observations"].append({"stage":"exit_tab",**exited})
                 assert exited["type"] not in ("email","password"),"keyboard trapped in native fields"
+            stage="submit"
             page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
             if negative:
                 expect(page.get_by_text(refused,exact=True)).to_be_visible(timeout=15000)
@@ -1035,9 +1048,11 @@ def isolated_d2_checks(ctx,origin,arabic):
         except Exception as exc:
             record["result"]="FAIL"
             record["error"]=type(exc).__name__
+            record["failedStage"]=stage
             page.screenshot(path=str(proof/(prefix+"-"+str(len(records))+"-failure.png")),timeout=15000)
         if native:
             record["tabTrace"]=page.evaluate("window.d2TabTrace")
+            assert isinstance(record["tabTrace"],list), "Tab instrumentation lost"
             page.evaluate("window.d2TabTraceEnabled=false")
         records.append(record)
         print("D2_ISOLATED_CASE "+json.dumps({"locale":locale,**record}),flush=True)
