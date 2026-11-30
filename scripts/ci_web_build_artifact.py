@@ -29,7 +29,8 @@ def expected(sha, branch):
         raise ValueError("checkout SHA mismatch")
     return {"source": sha, "sdk": SDK, "branch": branch,
             "app": COMMON + (CUTOVER if branch in INTEGRATION else GUEST_FLAGS),
-            "runtime": COMMON + ["--target=tool/d1_runtime_probe.dart"] if branch in INTEGRATION else None}
+            "runtime": COMMON + ["--target=tool/d1_runtime_probe.dart"] if branch in INTEGRATION else None,
+            "entry": COMMON + "--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --base-href=/entry/".split() if branch == "phase2/d1-d5-convergence" else None}
 
 def inventory(root):
     result = {}
@@ -49,6 +50,14 @@ def validate(root, spec):
             raise ValueError("missing runtime wasm")
     if not spec["runtime"] and (root / "runtime").exists():
         raise ValueError("unexpected runtime")
+    entry = root / "runtime" / "entry"
+    if spec["entry"]:
+        if not (entry / "main.dart.js").is_file() or (entry / "main.dart.js").stat().st_size <= 1000:
+            raise ValueError("missing main entry build")
+        if '<base href="/entry/">' not in (entry / "index.html").read_text():
+            raise ValueError("wrong main entry base")
+    elif entry.exists():
+        raise ValueError("unexpected main entry")
 
 def pack(bundle, spec, runtime):
     with tempfile.TemporaryDirectory() as tmp:

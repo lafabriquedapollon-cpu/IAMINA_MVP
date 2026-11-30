@@ -1341,7 +1341,7 @@ jobs:
   phase1-web-build:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'migration/iamina-snapshot-20261123' && (github.head_ref == 'phase1/d2-guest' || github.head_ref == 'phase1/integration-web' || github.head_ref == 'phase1/ci-opt1-benchmark' || github.head_ref == 'phase2/d1-d5-convergence') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     env:
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
     outputs:
@@ -1387,6 +1387,7 @@ jobs:
         run: |
           set -euo pipefail
           dart compile js tool/d1_prf_interop_probe.dart -o "$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js"
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --base-href=/entry/ --output="$RUNNER_TEMP/d1-entry-web"
       - name: Prepare licensed local engine fallback fonts (both isolated Web targets)
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         run: |
@@ -1395,6 +1396,7 @@ jobs:
           "$RUNNER_TEMP/d1-font-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r scripts/h4-font-requirements.txt
           "$RUNNER_TEMP/d1-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d1-runtime-web" frontend/assets/fonts
           "$RUNNER_TEMP/d1-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py frontend/build/web frontend/assets/fonts
+          "$RUNNER_TEMP/d1-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d1-entry-web" frontend/assets/fonts
       - name: Disable custom PWA startup in isolated convergence artifacts only
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         run: |
@@ -1403,6 +1405,9 @@ jobs:
           python3 scripts/prepare_h4_isolated_bootstrap.py frontend/build/web "$RUNNER_TEMP/d1-runtime-web" frontend/web/flutter_bootstrap.js
           node --check frontend/build/web/flutter_bootstrap.js
           node --check "$RUNNER_TEMP/d1-runtime-web/flutter_bootstrap.js"
+          python3 -c 'import sys; sys.path.insert(0, "scripts"); from prepare_h4_isolated_bootstrap import prepare; prepare(sys.argv[1], sys.argv[2])' "$RUNNER_TEMP/d1-entry-web" frontend/web/flutter_bootstrap.js
+          node --check "$RUNNER_TEMP/d1-entry-web/flutter_bootstrap.js"
+          mv "$RUNNER_TEMP/d1-entry-web" "$RUNNER_TEMP/d1-runtime-web/entry"
           git diff --exit-code -- frontend/web/flutter_bootstrap.js
       - name: Package exact source and synthetic build digest
         id: pack
@@ -1525,7 +1530,7 @@ jobs:
           D2_BROWSER_TARGET=chromium "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_guest_browser_probe.py
       - name: D1 PRF actual Dart interop — chromium
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           D2_EXPERIMENT_NATIVE=1 D1_PRF_ENGINE=chromium D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
@@ -1791,7 +1796,7 @@ jobs:
           "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_guest_browser_probe.py
       - name: D1 PRF actual Dart interop — webkit
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           D2_EXPERIMENT_NATIVE=1 D1_PRF_ENGINE=webkit D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py

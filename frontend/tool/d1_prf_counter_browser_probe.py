@@ -668,7 +668,7 @@ def flutter_runtime_checks(ctx,origin,fixture):
     assert len(checks)==24 and all(checks.values()),checks
     return checks
 
-def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
+def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False,product_entry=False):
     # The displayed tab uses only the real UI. In the revocation diagnostic,
     # a second document uses the existing synthetic runtime to replace its
     # durable fence without hiding the displayed tab.
@@ -689,12 +689,31 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
         page.on("console",observe_admission)
     try:
         page.set_viewport_size({"width":390,"height":844})
-        assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
-        page.wait_for_function("typeof d1MountAdmittedUi==='function'",timeout=60000)
-        page.evaluate(INIT)
-        assert page.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
-        assert page.evaluate("(c)=>d1PrfRuntimeRun('init',JSON.stringify(c))",fixture["credential"])=="PASS"
-        page.evaluate("(ar)=>d1MountAdmittedUi(ar)",arabic)
+        assert page.goto(origin+("/entry/" if product_entry else "/"),wait_until="domcontentloaded").status==200
+        entry_checks={}
+        if product_entry:
+            assert not revocation_only
+            page.wait_for_function("typeof d1StartSyntheticEntry==='function'",timeout=60000)
+            start=lambda c: page.evaluate("([c,ar])=>d1StartSyntheticEntry(JSON.stringify(c),ar)",[c,arabic])
+            assert start(fixture["credential"])=="REFUSED"
+            entry_checks["missing_bridge_refused"]=True
+            assert page.evaluate("""()=>['d1Snapshot','d1Mutate','d1LegacySnapshot','d1EvidenceChange',
+                'd1GlucoseInsert','d1TreatmentChange','d1PrfRuntimeRun','d1MountAdmittedUi']
+                .every(n=>typeof window[n]==='undefined')""")
+            entry_checks["no_mutation_probe_globals"]=True
+            page.evaluate(INIT)
+            assert page.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
+            assert start({**fixture["credential"],"origin":"https://foreign.invalid"})=="REFUSED"
+            entry_checks["foreign_origin_refused"]=True
+            assert start(fixture["credential"])=="PASS"
+            assert start(fixture["credential"])=="REFUSED"
+            entry_checks["single_start"]=True
+        else:
+            page.wait_for_function("typeof d1MountAdmittedUi==='function'",timeout=60000)
+            page.evaluate(INIT)
+            assert page.evaluate(VAULT_RESTART,{**fixture,"onlyInstall":True}) is True
+            assert page.evaluate("(c)=>d1PrfRuntimeRun('init',JSON.stringify(c))",fixture["credential"])=="PASS"
+            page.evaluate("(ar)=>d1MountAdmittedUi(ar)",arabic)
         page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
         placeholder=page.locator("flt-semantics-placeholder")
         if placeholder.count():
@@ -707,6 +726,8 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
         prefix=os.environ["D1_PRF_ENGINE"]+("-ar" if arabic else "-fr")+"-390x844"
         if revocation_only:
             prefix+="-revocation"
+        if product_entry:
+            prefix+="-main-entry"
         frames=[]
         def shot(stage):
             path=proof/(prefix+"-"+stage+".png")
@@ -826,7 +847,7 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
             expect(label(ready)).to_be_visible(timeout=15000)
             click(unit)
             expect(label(expected)).to_be_visible(timeout=15000)
-        checks={}
+        checks=dict(entry_checks)
         expect(label(add)).to_be_visible(timeout=15000)
         if revocation_only:
             # Fail rather than credit a lifecycle lock as a fence revocation.
@@ -1391,6 +1412,10 @@ def run():
                         assert len(ui)==6 and all(ui.values()),ui
                         print("D1_ADMITTED_UI_PASS "+json.dumps(dict(source=sha,engine=name,locale="ar" if arabic else "fr",checks=list(ui),count=len(ui))),flush=True)
                     assert all(isolated),"D2 isolated form stability failed"
+                    for arabic in (False,True):
+                        ui=admitted_ui_checks(ctx,origin,restart_fixture,arabic,product_entry=True)
+                        assert len(ui)==10 and all(ui.values()),ui
+                        print("D1_MAIN_ENTRY_UI_PASS "+json.dumps(dict(source=sha,engine=name,locale="ar" if arabic else "fr",checks=list(ui),count=len(ui))),flush=True)
             finally: ctx.close()
             with tempfile.TemporaryDirectory(prefix="d1-prf-signed-provision-") as profile:
                 ctx=launch(profile)

@@ -6,10 +6,15 @@ const bool kD1CutoverCandidate = bool.fromEnvironment(
   defaultValue: false,
 );
 
+/// Additional explicit opt-in for the isolated product-entry qualification.
+const bool kD1SyntheticEntryCandidate = bool.fromEnvironment(
+  'IAMINA_D1_SYNTHETIC_ENTRY', defaultValue: false,
+);
+
 /// Called before driftDatabase constructs any persistent legacy executor.
 /// The synthetic memory-only constructor remains available to isolated probes.
 String requireD1LegacyDatabaseAllowed(String name) {
-  if (kD1CutoverCandidate) {
+  if (kD1CutoverCandidate || kD1SyntheticEntryCandidate) {
     throw StateError('Legacy database blocked during encrypted vault cutover');
   }
   return name;
