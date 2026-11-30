@@ -18,12 +18,14 @@ MODULES={name:(ROOT/name).read_bytes() for name in (
     "d1_admission_store.mjs","d1_prf_lifecycle_candidate.mjs",
     "d1_prf_provision_authority_candidate.mjs","d1_prf_provision_authority_probe.mjs")}
 INTEROP=os.environ.get("D1_PRF_INTEROP_JS")
+RUNTIME_WEB=os.environ.get("D1_PRF_RUNTIME_WEB")
 if INTEROP:
     MODULES["d1-prf-interop.js"]=Path(INTEROP).read_bytes()
 
 class Handler(NoServiceWorkerScripts,http.server.SimpleHTTPRequestHandler):
     def __init__(self,*args,**kwargs):
-        super().__init__(*args,directory=str(Path(INTEROP).resolve().parent if INTEROP else ROOT),**kwargs)
+        super().__init__(*args,directory=str(Path(RUNTIME_WEB).resolve() if RUNTIME_WEB else
+            (Path(INTEROP).resolve().parent if INTEROP else ROOT)),**kwargs)
 
     def end_headers(self):
         self.send_header("Cache-Control","no-store")
@@ -42,7 +44,7 @@ class Handler(NoServiceWorkerScripts,http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        if not INTEROP:
+        if not INTEROP and not RUNTIME_WEB:
             self.send_error(404)
             return
         # Same index/bootstrap/static serving as the proven D1 Flutter probe.
@@ -670,7 +672,7 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
     # New document; no direct JS admission or read after mounting.
     page=ctx.new_page()
     errors=[]
-    page.on("pageerror",lambda e:errors.append(str(e)[:200]))
+    page.on("pageerror",lambda e:errors.append(type(e).__name__))
     try:
         page.set_viewport_size({"width":390,"height":844})
         assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
@@ -727,28 +729,14 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
                 return chain;
             };
         }""")
-        # CI205 proved that the per-character keyboard.type sequence can
-        # truncate a synthetic email (13/17 chars). Keep the actual browser
-        # focus, Tab and form submission, but insert each complete string as
-        # one real input action. Check the value without exporting it.
-        def enter_text(value, input_type):
-            matches = """expected => {
-                let e = document.activeElement;
-                while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
-                return e?.tagName === 'INPUT' && e.type === expected.type
-                    && (expected.value === null || e.value === expected.value);
-            }"""
-            def await_match(expected_value):
-                for _ in range(100):
-                    if page.evaluate(matches, {"type":input_type,"value":expected_value}):
-                        return
-                    page.wait_for_timeout(50)
-                raise AssertionError("Synthetic editing control or complete input not observed")
-            await_match("")
-            page.keyboard.insert_text(value)
-            await_match(value)
-
-        def login(owner):
+        email=page.locator("input[data-d2-native=email]")
+        password=page.locator("input[data-d2-native=password]")
+        refused="لم يتم تأكيد الهوية. حاول مجددًا." if arabic else "Identification non confirmée. Réessayez."
+        back="رجوع" if arabic else "Retour"
+        def no_display():
+            for value in ("141 mg/dL","142 mg/dL","7.8 mmol/L","7.9 mmol/L"):
+                expect(label(value)).to_have_count(0)
+        def login(owner,negative=False,mode="insert"):
             stage="guest"
             observations=[]
             def observe(step):
@@ -761,39 +749,56 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
             page.evaluate("window.d1LoginEvents = []")
             try:
                 click(add)
-                fields=page.get_by_role("textbox")
-                expect(fields.first).to_be_visible(timeout=15000)
+                expect(email).to_be_visible(timeout=15000)
+                expect(password).to_be_visible(timeout=15000)
+                shot("form-"+owner+("-refusal" if negative else ""))
+                stage="empty"
+                expect(email).to_have_value("")
+                expect(password).to_have_value("")
                 stage="email"
-                fields.first.click()
-                observe("email_clicked")
-                enter_text(owner+"@example.invalid","text")
-                observe("email_typed")
+                email.click()
+                expect(email).to_be_focused(timeout=2000)
+                if mode=="type": page.keyboard.type(owner+"@example.invalid")
+                else: page.keyboard.insert_text(owner+"@example.invalid")
+                expect(email).to_have_value(owner+"@example.invalid")
+                form=observe("email_typed")
+                assert form["emailMatches"]
                 stage="password"
                 page.keyboard.press("Tab")
-                observe("tab")
-                enter_text("synthetic","password")
-                observe("password_typed")
+                expect(password).to_be_focused(timeout=2000)
+                secret="incorrect" if negative else "synthetic"
+                if mode=="type": page.keyboard.type(secret)
+                else: page.keyboard.insert_text(secret)
+                expect(password).to_have_value(secret)
                 stage="controller_before_submit"
                 form=observe("before_submit")
-                assert form["emailPresent"] and form["passwordPresent"], "D2 form not found"
-                assert form["emailMatches"] and form["passwordMatches"], "Flutter controllers do not contain complete synthetic input"
+                assert form["emailPresent"] and form["passwordPresent"]
+                assert form["emailMatches"] and form["passwordLength"]==9
+                assert form["passwordMatches"] is (not negative)
                 stage="submit"
-                # Retain the real form submission, not a direct JS login.
                 page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
-                stage="authenticated_surface"
-                expect(label(open_v)).to_be_visible(timeout=15000)
+                if negative:
+                    stage="refusal"
+                    expect(label(refused)).to_be_visible(timeout=15000)
+                    expect(password).to_have_value("")
+                    expect(label(open_v)).to_have_count(0)
+                    no_display()
+                    shot("refused")
+                    page.get_by_role("button",name=back,exact=True).click(timeout=15000)
+                    expect(label(add)).to_be_visible(timeout=15000)
+                else:
+                    stage="authenticated_surface"
+                    expect(label(open_v)).to_be_visible(timeout=15000)
+                    no_display()
+                expect(email).to_have_count(0)
+                expect(password).to_have_count(0)
                 print("D1_ADMITTED_LOGIN_OK "+json.dumps({"fixture":owner,
-                    "locale":"ar" if arabic else "fr","observations":observations,
-                    "events":page.evaluate("window.d1LoginEvents")}),flush=True)
+                    "negative":negative,"mode":mode,"locale":"ar" if arabic else "fr",
+                    "observations":observations}),flush=True)
             except Exception:
-                diagnostic={"stage":stage,"fixture":owner,
-                    "guest":label(add).is_visible(),
-                    "open":label(open_v).is_visible(),
-                    "auth_failed":label("لم يتم تأكيد الهوية. حاول مجددًا." if arabic else
-                        "Identification non confirmée. Réessayez.").is_visible(),
-                    "verified_blocked":label("تم التحقق من الهوية. فتح المخزن غير متاح قبل التحقق من الأمان المحلي." if arabic else
-                        "Identité vérifiée. Ouverture du coffre indisponible tant que la sécurité locale n’est pas validée.").is_visible(),
-                    "observations":observations,
+                diagnostic={"stage":stage,"fixture":owner,"negative":negative,
+                    "guest":label(add).is_visible(),"open":label(open_v).is_visible(),
+                    "auth_failed":label(refused).is_visible(),"observations":observations,
                     "events":page.evaluate("window.d1LoginEvents"),
                     "source":os.environ["EXPECTED_SHA"],"engine":os.environ["D1_PRF_ENGINE"]}
                 (proof/(prefix+"-login-failure.json")).write_text(json.dumps(diagnostic,indent=2))
@@ -808,7 +813,10 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
         checks={}
         expect(label(add)).to_be_visible(timeout=15000)
         shot("guest")
-        login("a")
+        no_display()
+        login("a",negative=True)
+        checks["refusal_and_clear"]=True
+        login("a",mode="type")
         read("141 mg/dL","mg/dL")
         shot("A-mg")
         click("mmol/L")
@@ -820,14 +828,19 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
         shot("locked")
         checks["lock_clears_display"]=True
         click(logout)
+        expect(label(add)).to_be_visible(timeout=15000)
+        no_display()
         login("b")
         read("142 mg/dL","mg/dL")
         expect(label("141 mg/dL")).to_have_count(0)
         shot("B-mg")
         checks["B_isolated"]=True
         click(logout)
+        expect(label(add)).to_be_visible(timeout=15000)
+        no_display()
         login("a")
         read("7.8 mmol/L","mmol/L")
+        expect(label("142 mg/dL")).to_have_count(0)
         shot("A-return")
         checks["A_returns"]=True
         click(logout)
@@ -835,6 +848,7 @@ def admitted_ui_checks(ctx,origin,fixture,arabic):
         expect(label(add)).to_be_visible()
         shot("guest-return")
         checks["logout_guest"]=True
+        no_display()
         assert not errors,errors
         (proof/(prefix+".json")).write_text(json.dumps({
             "source":os.environ["EXPECTED_SHA"],"engine":os.environ["D1_PRF_ENGINE"],
@@ -1216,7 +1230,7 @@ def run():
                     isolated=[isolated_d2_checks(ctx,origin,arabic) for arabic in (False,True)]
                     for arabic in (False,True):
                         ui=admitted_ui_checks(ctx,origin,restart_fixture,arabic)
-                        assert len(ui)==5 and all(ui.values()),ui
+                        assert len(ui)==6 and all(ui.values()),ui
                         print("D1_ADMITTED_UI_PASS "+json.dumps(dict(source=sha,engine=name,locale="ar" if arabic else "fr",checks=list(ui),count=len(ui))),flush=True)
                     assert all(isolated),"D2 isolated form stability failed"
             finally: ctx.close()

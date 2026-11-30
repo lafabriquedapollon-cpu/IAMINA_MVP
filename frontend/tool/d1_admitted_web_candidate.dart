@@ -155,7 +155,7 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
   @override
   Widget build(BuildContext context) {
     if (_owner == null) {
-      return D2GuestEntry(authenticate: _authenticate);
+      return D2GuestEntry(nativeWebFields: true, authenticate: _authenticate);
     }
     final admitted = _session?.isActive == true;
     return Scaffold(
