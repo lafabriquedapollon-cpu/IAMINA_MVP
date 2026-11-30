@@ -161,6 +161,109 @@ def native_ux_checks(ctx, origin):
     return len(cases)==6 and passed==6
 
 
+def native_touch_checks(ctx, origin):
+    """Touch emulation only; not a real mobile OS keyboard or password manager."""
+    engine = os.environ["D1_PRF_ENGINE"]
+    proof = Path(os.environ["RUNNER_TEMP"]) / "d2-browser-proof" / "d2-isolated"
+    proof.mkdir(parents=True, exist_ok=True)
+    cases = []
+    for arabic in (False, True):
+        locale = "ar" if arabic else "fr"
+        add, back, signin, refused = (
+            ("إضافة قياس", "رجوع", "تسجيل الدخول", "لم يتم تأكيد الهوية. حاول مجددًا.")
+            if arabic else
+            ("Ajouter une mesure", "Retour", "Se connecter", "Identification non confirmée. Réessayez.")
+        )
+        for width,height in ((390,844),(768,1024)):
+            prefix=f"{engine}-{locale}-{width}x{height}-touch"
+            result={"locale":locale,"viewport":[width,height],"checks":{}}
+            stage="mount"
+            page=ctx.new_page()
+            try:
+                page.set_viewport_size({"width":width,"height":height})
+                page.add_init_script("""(() => {
+                    window.d2TrustedTouches=0;
+                    window.addEventListener('touchstart', e => {
+                        if(e.isTrusted) window.d2TrustedTouches++;
+                    }, {capture:true,passive:true});
+                })();""")
+                assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
+                assert page.evaluate("navigator.maxTouchPoints > 0")
+                page.wait_for_function("typeof d1MountIsolatedD2==='function'",timeout=60000)
+                page.evaluate("(ar)=>d1MountIsolatedD2(ar,true)",arabic)
+                page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+                placeholder=page.locator("flt-semantics-placeholder")
+                if placeholder.count(): placeholder.evaluate("(e)=>e.click()")
+                add_button=page.get_by_text(add,exact=True).first
+                email=page.locator("input[data-d2-native=email]")
+                password=page.locator("input[data-d2-native=password]")
+                submit=page.get_by_role("button",name=signin,exact=True)
+                cancel=page.get_by_role("button",name=back,exact=True)
+                def tap(locator):
+                    before=page.evaluate("window.d2TrustedTouches")
+                    locator.tap(timeout=15000)
+                    assert page.evaluate("window.d2TrustedTouches")>before,"trusted touch not observed"
+                def enter(secret):
+                    tap(email)
+                    expect(email).to_be_focused(timeout=2000)
+                    page.keyboard.insert_text("a@example.invalid")
+                    tap(password)
+                    expect(password).to_be_focused(timeout=2000)
+                    page.keyboard.insert_text(secret)
+                    form=page.evaluate("JSON.parse(d1InspectAdmittedForm('a'))")
+                    assert form["emailMatches"] and form["passwordLength"]==9
+                    assert form["passwordMatches"] is (secret=="synthetic")
+                stage="touch_open"
+                tap(add_button)
+                expect(email).to_be_visible(timeout=15000)
+                page.screenshot(path=str(proof/(prefix+"-empty.png")))
+                stage="touch_refusal"
+                enter("incorrect")
+                tap(submit)
+                expect(page.get_by_text(refused,exact=True)).to_be_visible(timeout=15000)
+                expect(password).to_have_value("")
+                expect(page.get_by_text("D2 fixture a",exact=True)).to_have_count(0)
+                result["checks"]["refusal_and_password_clear"]=True
+                stage="touch_cancel"
+                tap(cancel)
+                expect(add_button).to_be_visible(timeout=15000)
+                expect(email).to_have_count(0)
+                expect(password).to_have_count(0)
+                stage="touch_reopen"
+                tap(add_button)
+                expect(email).to_have_value("")
+                expect(password).to_have_value("")
+                result["checks"]["cancel_and_empty_reopen"]=True
+                stage="touch_success"
+                enter("synthetic")
+                tap(submit)
+                expect(page.get_by_text("D2 fixture a",exact=True)).to_be_visible(timeout=15000)
+                expect(email).to_have_count(0)
+                expect(password).to_have_count(0)
+                result["checks"]["success_and_detach"]=True
+                stage="touch_logout"
+                tap(page.get_by_role("button",name="D2 fixture logout",exact=True))
+                expect(add_button).to_be_visible(timeout=15000)
+                expect(email).to_have_count(0)
+                expect(password).to_have_count(0)
+                result["checks"]["logout"]=True
+                result["trustedTouches"]=page.evaluate("window.d2TrustedTouches")
+                result["result"]="PASS"
+            except Exception as exc:
+                result.update(result="FAIL",failedStage=stage,error=type(exc).__name__)
+                page.screenshot(path=str(proof/(prefix+"-failure.png")),timeout=15000)
+            finally:
+                page.close()
+            cases.append(result)
+            print("D2_TOUCH_CASE "+json.dumps(result),flush=True)
+    passed=sum(c["result"]=="PASS" for c in cases)
+    summary={"source":os.environ["EXPECTED_SHA"],"engine":engine,"passed":passed,
+             "total":len(cases),"cases":cases}
+    (proof/(engine+"-touch.json")).write_text(json.dumps(summary,indent=2))
+    print("D2_TOUCH_SUMMARY "+json.dumps({k:v for k,v in summary.items() if k!="cases"}),flush=True)
+    return len(cases)==4 and passed==4
+
+
 def run():
     engine = os.environ["D1_PRF_ENGINE"]
     assert engine in ("chromium", "webkit")
@@ -175,8 +278,12 @@ def run():
         origin = f"http://127.0.0.1:{server.server_port}"
         try:
             with sync_playwright() as pw:
+                # This diagnostic lot runs the new touch matrix only.
+                # The full regression/keyboard suite remains available.
+                mode = os.environ.get("D2_DIAGNOSTIC_MODE", "touch")
+                assert mode in ("touch", "regression")
                 ctx = getattr(pw, engine).launch_persistent_context(
-                    profile, headless=True, locale="fr-FR",
+                    profile, headless=True, locale="fr-FR", has_touch=(mode=="touch"),
                     viewport={"width": 390, "height": 844}, service_workers="block")
                 def route(r):
                     if static_request_allowed(r.request, (origin,)):
@@ -195,17 +302,25 @@ def run():
                     os.environ["D2_EXPERIMENT_NATIVE"] = "1"
                     # Run the additional UX matrix independently of the proven
                     # 22-case regression suite. Both verdicts remain required.
-                    outcomes = [isolated_d2_checks(ctx, origin, ar) for ar in (False, True)]
-                    ux_outcome = native_ux_checks(ctx, origin)
+                    if mode=="touch":
+                        touch_outcome=native_touch_checks(ctx,origin)
+                    else:
+                        outcomes = [isolated_d2_checks(ctx, origin, ar) for ar in (False, True)]
+                        ux_outcome = native_ux_checks(ctx, origin)
                 finally:
                     ctx.close()
                 assert not blocked, "D2 diagnostic egress refused"
-                assert all(outcomes), "D2 native immediate-input experiment failed"
-                print("D2_NATIVE_IMMEDIATE_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
-                      " engine=" + engine, flush=True)
-                assert ux_outcome, "D2 complete keyboard UX matrix failed"
-                print("D2_NATIVE_UX_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
-                      " engine=" + engine, flush=True)
+                if mode=="touch":
+                    assert touch_outcome,"D2 touch-emulated UX matrix failed"
+                    print("D2_NATIVE_TOUCH_EXPERIMENT_PASS source="+os.environ["EXPECTED_SHA"]+
+                          " engine="+engine,flush=True)
+                else:
+                    assert all(outcomes), "D2 native immediate-input experiment failed"
+                    print("D2_NATIVE_IMMEDIATE_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
+                          " engine=" + engine, flush=True)
+                    assert ux_outcome, "D2 complete keyboard UX matrix failed"
+                    print("D2_NATIVE_UX_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
+                          " engine=" + engine, flush=True)
         finally:
             server.shutdown()
             thread.join()
