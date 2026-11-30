@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:amina/features/navigation/d2_guest_entry.dart';
 import 'package:amina/services/auth_service.dart';
 import 'package:amina/services/app_lock_service.dart';
+import 'package:amina/services/app_lock_authenticator.dart' show AppLockException;
 import 'package:amina/services/d1_runtime_admission.dart';
 import 'package:amina/core/domain/glucose_quantity_evidence.dart';
 import 'package:amina/core/domain/glucose_display_projection.dart';
@@ -69,6 +70,7 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    debugPrint('D1_SYNTHETIC_ADMISSION lifecycle=${state.name}');
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -87,18 +89,25 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
     } catch (_) { return false; }
   }
 
+  // Synthetic-only diagnostics: fixed events, no credentials or evidence.
   Future<void> _admit() async {
+    debugPrint('D1_SYNTHETIC_ADMISSION click busy=$_busy ownerBound=${_owner != null} sessionPresent=${_session != null} generation=$_generation');
     if (_busy || _owner == null || _session != null) return;
     final g = ++_generation;
     setState(() { _busy = true; _failed = false; });
     try {
       final next = await widget.admission.admit();
       if (!mounted || g != _generation || _owner == null || !next.isActive) {
+        debugPrint('D1_SYNTHETIC_ADMISSION stale mounted=$mounted generationCurrent=${g == _generation} ownerBound=${_owner != null} active=${next.isActive}');
         await next.retire();
         return;
       }
       setState(() { _session = next; _busy = false; });
-    } catch (_) {
+      debugPrint('D1_SYNTHETIC_ADMISSION success generation=$g');
+    } catch (error) {
+      final category = error is AppLockException ? 'app_lock' :
+          error is D1RuntimeAdmissionException ? 'runtime_admission' : 'other';
+      debugPrint('D1_SYNTHETIC_ADMISSION refused category=$category generationCurrent=${g == _generation}');
       if (mounted && g == _generation) _lockNow(failed: true);
     }
   }

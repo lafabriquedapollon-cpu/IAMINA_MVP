@@ -679,7 +679,14 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
         peer=ctx.new_page()
     page=ctx.new_page()
     errors=[]
+    admission_events=[]
     page.on("pageerror",lambda e:errors.append(type(e).__name__))
+    if revocation_only:
+        def observe_admission(message):
+            if message.text.startswith("D1_SYNTHETIC_ADMISSION "):
+                admission_events.append(message.text)
+                print(message.text,flush=True)
+        page.on("console",observe_admission)
     try:
         page.set_viewport_size({"width":390,"height":844})
         assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
@@ -826,6 +833,14 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
             page.evaluate("""() => {
                 window.d1RevocationVisibility = [];
                 window.d1RevocationPrf = [];
+                window.d1RevocationPointer = [];
+                for(const name of ['pointerdown','pointerup','click']){
+                    document.addEventListener(name,e=>{
+                        if(window.d1RevocationPointer.length<100)
+                            window.d1RevocationPointer.push({event:name,tag:e.target?.tagName,
+                                x:e.clientX,y:e.clientY,trusted:e.isTrusted});
+                    },true);
+                }
                 document.addEventListener('visibilitychange', () =>
                     window.d1RevocationVisibility.push(document.visibilityState));
                 const original=navigator.credentials.get.bind(navigator.credentials);
@@ -896,7 +911,37 @@ def admitted_ui_checks(ctx,origin,fixture,arabic,revocation_only=False):
             assert json.loads(peer_call("display","mg/dL"))=={"text":"142","unit":"mg/dL"}
             assert fence(peer)==new
             checks["A_retirement_preserves_B"]=True
-            read("141 mg/dL","mg/dL")
+            # Revocation is already proven with A continuously visible and B's
+            # fence current. Explicitly foreground A for the next human action,
+            # as a real user would, without granting any new authority.
+            def recovery_snapshot(stage):
+                data=page.evaluate("""async(c)=>{
+                    const r=await prfCounter.readPrfCounter(c,()=>true);
+                    return {visibility:document.visibilityState,focused:document.hasFocus(),
+                        transitions:window.d1RevocationVisibility,
+                        prf:window.d1RevocationPrf,signCount:r.signCount,revision:r.revision,
+                        pointer:window.d1RevocationPointer};
+                }""",fixture["credential"])
+                data.update(stage=stage,source=os.environ["EXPECTED_SHA"],
+                    locale="ar" if arabic else "fr",engine=os.environ["D1_PRF_ENGINE"],
+                    fence=fence(page),admissionEvents=list(admission_events))
+                data["openVisible"]=label(open_v).is_visible()
+                data["readyVisible"]=label(ready).is_visible()
+                (proof/(prefix+"-"+stage+".json")).write_text(json.dumps(data,indent=2))
+                print("D1_INTERTAB_RECOVERY_DIAGNOSTIC "+json.dumps(data),flush=True)
+                return data
+            recovery_snapshot("recovery-before")
+            page.bring_to_front()
+            assert visible(),"A hidden before recovery; invalid revocation evidence"
+            assert fence(page)==new,"foregrounding A must not acquire authority"
+            shot("recovery-before")
+            try:
+                read("141 mg/dL","mg/dL")
+            except Exception:
+                shot("recovery-failure")
+                recovery_snapshot("recovery-failure")
+                raise
+            recovery_snapshot("recovery-success")
             assert visible()
             recovered=fence(page)
             assert recovered["active"] and recovered["owner"]==900001 and recovered["acquisitionId"] not in (old["acquisitionId"],new["acquisitionId"])
