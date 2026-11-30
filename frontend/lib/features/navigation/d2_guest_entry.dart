@@ -114,6 +114,11 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
   Widget build(BuildContext context) {
     if (_pending == null) return D2GuestShell(onRequireIdentity: _request);
     final unavailable = widget.authenticate == null;
+    final colors = Theme.of(context).colorScheme;
+    ButtonStyle focusRing(Color color) => ButtonStyle(
+      side: WidgetStateProperty.resolveWith<BorderSide?>((states) =>
+        states.contains(WidgetState.focused) ? BorderSide(color: color, width: 2) : null),
+    );
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
@@ -121,6 +126,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
         leading: !_busy && !_verified ? IconButton(
           key: const Key('d2-cancel'),
           focusNode: _useNativeFields ? _cancelFocus : null,
+          style: _useNativeFields ? focusRing(colors.primary) : null,
           tooltip: _t('Retour', 'رجوع', 'Back'),
           onPressed: _cancel,
           icon: const Icon(Icons.arrow_back),
@@ -184,6 +190,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                     FilledButton(
                       key: const Key('d2-submit'),
                       focusNode: _useNativeFields ? _submitFocus : null,
+                      style: _useNativeFields ? focusRing(colors.onPrimary) : null,
                       onPressed: _busy ? null : _submit,
                       child: Text(_register
                         ? _t('Créer un compte', 'إنشاء حساب', 'Create account')

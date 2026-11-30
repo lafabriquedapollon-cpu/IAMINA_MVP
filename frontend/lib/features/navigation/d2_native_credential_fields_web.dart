@@ -166,7 +166,8 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
           'font:16px system-ui,sans-serif;direction:ltr;'
           'padding:10px 12px;border:1px solid ${_css(borderColor)};'
           'border-radius:${radius}px;background:${_css(fill)};'
-          'color:${_css(colors.onSurface)};outline-offset:1px;';
+          'color:${_css(colors.onSurface)};outline-offset:1px;'
+          'outline:${web.document.activeElement == input ? "2px solid ${_css(colors.primary)}" : "none"};';
     }
     _password?.setAttribute('autocomplete', widget.register ? 'new-password' : 'current-password');
   }
@@ -191,13 +192,19 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
       root.appendChild(group);
       if (email) { _emailLabel = label; } else { _passwordLabel = label; }
       _listen(input, 'focus', (_) {
-        if (mounted && widget.enabled) _editingFocus.requestFocus();
+        if (mounted && widget.enabled) {
+          _editingFocus.requestFocus();
+          _refresh();
+        }
       });
       _listen(input, 'input', (_) => _readMirrors());
       _listen(input, 'change', (_) => _readMirrors());
       _listen(input, 'compositionstart', (_) => _composing = true);
       _listen(input, 'compositionend', (_) => _composing = false);
-      _listen(input, 'blur', (_) => _composing = false);
+      _listen(input, 'blur', (_) {
+        _composing = false;
+        if (mounted) _refresh();
+      });
       _listen(input, 'keydown', (event) {
         final key = event as web.KeyboardEvent;
         if (key.isComposing || !widget.enabled) return;

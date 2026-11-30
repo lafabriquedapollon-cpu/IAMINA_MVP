@@ -1,7 +1,9 @@
 """D2-only synthetic browser diagnostic. Never qualifies D1/D5 or releases."""
 import functools
 import http.server
+import io
 import json
+from PIL import Image
 import os
 from pathlib import Path
 import tempfile
@@ -66,6 +68,30 @@ def native_ux_checks(ctx, origin):
                     return {tag:e?.tagName||null,role:e?.getAttribute('role')||null,
                         native:e?.getAttribute('data-d2-native')||null};
                 }""")
+            def capture_visual(label):
+                # Only for visual evidence: allow Flutter button style
+                # animation to finish, never delay actual credential input.
+                page.wait_for_timeout(300)
+                data=page.screenshot(path=str(proof/(prefix+"-"+label+".png")),timeout=15000)
+                return Image.open(io.BytesIO(data)).convert("RGB")
+            def focus_delta(before, after, locator):
+                b=locator.bounding_box()
+                assert b is not None
+                x0=max(0,int(b["x"])-3); y0=max(0,int(b["y"])-3)
+                x1=min(before.width,int(b["x"]+b["width"])+4)
+                y1=min(before.height,int(b["y"]+b["height"])+4)
+                def luminance(rgb):
+                    c=[v/255 for v in rgb]
+                    q=[v/12.92 if v<=0.04045 else ((v+0.055)/1.055)**2.4 for v in c]
+                    return 0.2126*q[0]+0.7152*q[1]+0.0722*q[2]
+                count=0
+                for a,b in zip(before.crop((x0,y0,x1,y1)).getdata(),
+                               after.crop((x0,y0,x1,y1)).getdata()):
+                    if a==b: continue
+                    la,lb=luminance(a),luminance(b)
+                    if (max(la,lb)+0.05)/(min(la,lb)+0.05)>=3:
+                        count+=1
+                return count
             try:
                 page = open_form(False)
                 expect(page.get_by_role("textbox").first).to_be_visible(timeout=15000)
@@ -81,7 +107,7 @@ def native_ux_checks(ctx, origin):
                 expect(email).to_be_visible(timeout=15000)
                 expect(password).to_be_visible(timeout=15000)
                 expect(submit).to_be_visible(timeout=15000)
-                page.screenshot(path=str(proof / (prefix+"-after.png")), timeout=15000)
+                empty_visual=capture_visual("after")
                 stage = "accessible_names"
                 expect(email).to_have_accessible_name(email_label)
                 expect(password).to_have_accessible_name(password_label)
@@ -108,10 +134,17 @@ def native_ux_checks(ctx, origin):
                 # not with the editing fields or a fixed sleep.
                 stage = "keyboard_anchor_flutter"
                 page.wait_for_function("JSON.parse(d1InspectAdmittedForm('a')).cancelPrimaryFocus === true", timeout=2000)
+                cancel_visual=capture_visual("focus-cancel")
                 stage = "keyboard_entry"
                 page.keyboard.press("Tab")
                 expect(email).to_be_focused(timeout=2000)
                 result["checks"]["keyboard_entry"] = True
+                email_visual=capture_visual("focus-email")
+                stage="visible_focus_entry"
+                result["focusPixels"]={
+                    "cancel":focus_delta(email_visual,cancel_visual,cancel),
+                    "email":focus_delta(empty_visual,email_visual,email)}
+                assert min(result["focusPixels"].values())>=30,"focus ring not distinguishable"
                 stage = "keyboard_reverse_boundary"
                 page.keyboard.press("Shift+Tab")
                 expect(cancel).to_be_focused(timeout=2000)
@@ -122,15 +155,26 @@ def native_ux_checks(ctx, origin):
                 page.keyboard.insert_text("a@example.invalid")
                 page.keyboard.press("Tab")
                 expect(password).to_be_focused(timeout=2000)
+                stage="visible_focus_password"
+                password_visual=capture_visual("focus-password")
+                result["focusPixels"]["password"]=focus_delta(email_visual,password_visual,password)
+                assert result["focusPixels"]["password"]>=30,"password focus ring not distinguishable"
+                stage="keyboard_input"
                 page.keyboard.insert_text("synthetic")
                 form = page.evaluate("JSON.parse(d1InspectAdmittedForm('a'))")
                 assert form["emailMatches"] and form["passwordMatches"]
                 result["checks"]["keyboard_input"] = True
+                pre_submit_visual=capture_visual("filled-before-submit-focus")
                 stage = "keyboard_exit_submit"
                 page.keyboard.press("Tab")
                 expect(submit).to_be_focused(timeout=2000)
                 result["checks"]["keyboard_exit_submit"] = True
-                page.screenshot(path=str(proof / (prefix+"-focus-submit.png")), timeout=15000)
+                page.wait_for_function("JSON.parse(d1InspectAdmittedForm('a')).submitPrimaryFocus === true",timeout=2000)
+                stage="visible_focus_submit"
+                submit_visual=capture_visual("focus-submit")
+                result["focusPixels"]["submit"]=focus_delta(pre_submit_visual,submit_visual,submit)
+                assert result["focusPixels"]["submit"]>=30,"submit focus ring not distinguishable"
+                result["checks"]["visible_focus"]=True
                 stage = "keyboard_enter"
                 page.keyboard.press("Enter")
                 expect(page.get_by_text("D2 fixture a", exact=True)).to_be_visible(timeout=15000)
@@ -291,8 +335,8 @@ def run():
             with sync_playwright() as pw:
                 # This diagnostic lot runs the new touch matrix only.
                 # The full regression/keyboard suite remains available.
-                mode = os.environ.get("D2_DIAGNOSTIC_MODE", "touch")
-                assert mode in ("touch", "regression")
+                mode = os.environ.get("D2_DIAGNOSTIC_MODE", "ux")
+                assert mode in ("touch", "regression", "ux")
                 ctx = getattr(pw, engine).launch_persistent_context(
                     profile, headless=True, locale="fr-FR", has_touch=(mode=="touch"),
                     is_mobile=(mode=="touch" and engine=="webkit"),
@@ -316,6 +360,8 @@ def run():
                     # 22-case regression suite. Both verdicts remain required.
                     if mode=="touch":
                         touch_outcome=native_touch_checks(ctx,origin)
+                    elif mode=="ux":
+                        ux_outcome=native_ux_checks(ctx,origin)
                     else:
                         outcomes = [isolated_d2_checks(ctx, origin, ar) for ar in (False, True)]
                         ux_outcome = native_ux_checks(ctx, origin)
@@ -327,9 +373,10 @@ def run():
                     print("D2_NATIVE_TOUCH_EXPERIMENT_PASS source="+os.environ["EXPECTED_SHA"]+
                           " engine="+engine,flush=True)
                 else:
-                    assert all(outcomes), "D2 native immediate-input experiment failed"
-                    print("D2_NATIVE_IMMEDIATE_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
-                          " engine=" + engine, flush=True)
+                    if mode=="regression":
+                        assert all(outcomes), "D2 native immediate-input experiment failed"
+                        print("D2_NATIVE_IMMEDIATE_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
+                              " engine=" + engine, flush=True)
                     assert ux_outcome, "D2 complete keyboard UX matrix failed"
                     print("D2_NATIVE_UX_EXPERIMENT_PASS source=" + os.environ["EXPECTED_SHA"] +
                           " engine=" + engine, flush=True)
