@@ -130,8 +130,23 @@ class D2NativeCredentialFieldsState extends State<D2NativeCredentialFields> {
       _listen(input, 'change', (_) => _readMirrors());
       _listen(input, 'keydown', (event) {
         final key = event as web.KeyboardEvent;
-        if (key.key != 'Enter' || key.isComposing || !widget.enabled) return;
+        if (key.isComposing || !widget.enabled) return;
+        // Flutter and the platform view have separate keyboard traversal.
+        // Handle only transitions within this two-input group, leaving
+        // the outer boundaries to normal browser/Flutter traversal.
+        if (key.key == 'Tab' && !key.altKey && !key.ctrlKey && !key.metaKey) {
+          if ((email && !key.shiftKey) || (!email && key.shiftKey)) {
+            final next = email ? _password : _email;
+            if (next == null || next.disabled) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            next.focus();
+          }
+          return;
+        }
+        if (key.key != 'Enter' || key.altKey || key.ctrlKey || key.metaKey) return;
         event.preventDefault();
+        event.stopImmediatePropagation();
         if (email) {
           _password?.focus();
         } else {

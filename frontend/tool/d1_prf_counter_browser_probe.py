@@ -944,6 +944,15 @@ def isolated_d2_checks(ctx,origin,arabic):
             tab= snapshot(owner)
             record["observations"].append({"stage":"tab",**tab})
             assert tab["type"]=="password","password must receive keyboard Tab"
+            if native:
+                page.keyboard.press("Shift+Tab")
+                reverse=snapshot(owner)
+                record["observations"].append({"stage":"reverse_tab",**reverse})
+                assert reverse["type"]=="email" and reverse["flutter"]["emailMatches"],"reverse Tab must preserve email"
+                page.keyboard.press("Tab")
+                forward=snapshot(owner)
+                record["observations"].append({"stage":"forward_tab",**forward})
+                assert forward["type"]=="password","second Tab must reach password"
             if activation:
                 record["passwordActivationMs"]=await_activation("password")
                 observe("password_activation")
@@ -952,6 +961,16 @@ def isolated_d2_checks(ctx,origin,arabic):
             assert form["emailMatches"],"email controller mismatch"
             assert form["passwordPresent"] and form["passwordLength"]==9
             assert form["passwordMatches"] is (not negative),"password controller mismatch"
+            if native:
+                # Verify native editing-group exit rather than masking a trap.
+                # Browser/Flutter may focus asynchronously; poll focus only.
+                page.keyboard.press("Tab")
+                for _ in range(50):
+                    exited=snapshot(owner)
+                    if exited["type"] not in ("email","password"): break
+                    page.wait_for_timeout(20)
+                record["observations"].append({"stage":"exit_tab",**exited})
+                assert exited["type"] not in ("email","password"),"keyboard trapped in native fields"
             page.get_by_role("button",name=signin,exact=True).click(timeout=15000)
             if negative:
                 expect(page.get_by_text(refused,exact=True)).to_be_visible(timeout=15000)
