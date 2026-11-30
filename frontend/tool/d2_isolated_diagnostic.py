@@ -187,8 +187,19 @@ def native_touch_checks(ctx, origin):
                         if(e.isTrusted) window.d2TrustedTouches++;
                     }, {capture:true,passive:true});
                 })();""")
-                assert page.goto(origin+"/",wait_until="domcontentloaded").status==200
-                assert page.evaluate("navigator.maxTouchPoints > 0")
+                stage="mount_http"
+                response=page.goto(origin+"/",wait_until="domcontentloaded")
+                assert response is not None and response.status==200
+                stage="touch_capability"
+                result["touchCapability"]=page.evaluate("""() => ({
+                    maxTouchPoints:navigator.maxTouchPoints,
+                    coarse:matchMedia('(pointer: coarse)').matches,
+                    touchEvent:'ontouchstart' in window
+                })""")
+                # maxTouchPoints is a device capability hint, not evidence that
+                # the emulated tap actually delivered a trusted touch. Require
+                # the real trusted touchstart in tap() for every interaction.
+                stage="mount_runtime"
                 page.wait_for_function("typeof d1MountIsolatedD2==='function'",timeout=60000)
                 page.evaluate("(ar)=>d1MountIsolatedD2(ar,true)",arabic)
                 page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
@@ -284,6 +295,7 @@ def run():
                 assert mode in ("touch", "regression")
                 ctx = getattr(pw, engine).launch_persistent_context(
                     profile, headless=True, locale="fr-FR", has_touch=(mode=="touch"),
+                    is_mobile=(mode=="touch" and engine=="webkit"),
                     viewport={"width": 390, "height": 844}, service_workers="block")
                 def route(r):
                     if static_request_allowed(r.request, (origin,)):

@@ -2,7 +2,7 @@ name: IAMINA Rehome Smoke
 
 on:
   push:
-    branches: [diagnostic/d2-form, diagnostic/d2-stability]
+    branches: [diagnostic/d2-form, diagnostic/d2-stability, diagnostic/d2-webkit]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [main, migration/iamina-snapshot-20261123]
@@ -1965,7 +1965,7 @@ jobs:
   # Diagnostic branches are deliberately not PR qualification branches.
   # Their successes cannot satisfy phase2-convergence-gate.
   diagnostic-d2-build:
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/diagnostic/d2-form' || github.ref == 'refs/heads/diagnostic/d2-stability') }}
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/diagnostic/d2-form' || github.ref == 'refs/heads/diagnostic/d2-stability' || github.ref == 'refs/heads/diagnostic/d2-webkit') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -2021,11 +2021,11 @@ jobs:
 
   diagnostic-d2-browser:
     needs: diagnostic-d2-build
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/diagnostic/d2-form' || github.ref == 'refs/heads/diagnostic/d2-stability') }}
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/diagnostic/d2-form' || github.ref == 'refs/heads/diagnostic/d2-stability' || github.ref == 'refs/heads/diagnostic/d2-webkit') }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.ref == 'refs/heads/diagnostic/d2-stability' && '[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]' || '[{"engine":"chromium","runner":"ubuntu-24.04"}]') }}
+        include: ${{ fromJSON(github.ref == 'refs/heads/diagnostic/d2-webkit' && '[{"engine":"webkit","runner":"macos-15"}]' || github.ref == 'refs/heads/diagnostic/d2-stability' && '[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]' || '[{"engine":"chromium","runner":"ubuntu-24.04"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
