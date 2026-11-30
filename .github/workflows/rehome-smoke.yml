@@ -2032,6 +2032,8 @@ jobs:
       EXPECTED_SHA: ${{ github.sha }}
       D1_PRF_ENGINE: ${{ matrix.engine }}
       EXPECTED_BUNDLE_SHA: ${{ needs.diagnostic-d2-build.outputs.digest }}
+      # Requalify only the touch paths affected by the focus CSS change.
+      D2_DIAGNOSTIC_MODE: ${{ github.ref == 'refs/heads/diagnostic/d2-stability' && 'touch' || 'ux' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
