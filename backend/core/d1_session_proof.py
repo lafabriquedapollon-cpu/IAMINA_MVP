@@ -118,15 +118,21 @@ def _native_identity(token):
         raise SessionProofRefused("D1_SESSION_PROOF_REFUSED") from None
 
 
-def _session_digest(token, user, profile):
+def _session_digest(token, user, profile, *, origin=None):
     if token is None:
+        _require(origin is None)
         return ""
     identity = _native_identity(token)
     _require(identity.user_id == user.pk and identity.version == profile.auth_token_version)
+    if origin is not None:
+        _require(type(origin) is str and origin.isascii() and 0 < len(origin) <= 255)
+        material = json.dumps(["IAMINA-D1-HTTP-SESSION-V1", origin, token],
+                              separators=(",", ":"), ensure_ascii=True).encode("ascii")
+        return hashlib.sha256(material).hexdigest()
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
-def _begin(owner_id, password, public_key, scope, *, native_token=None):
+def _begin(owner_id, password, public_key, scope, *, native_token=None, origin=None):
     """Recheck native password and persist the exact permitted scope."""
     _require(scope in (_PROBE, _HOLD))
     _require(type(password) is str and 0 < len(password) <= 1024)
@@ -134,7 +140,7 @@ def _begin(owner_id, password, public_key, scope, *, native_token=None):
 
     def work(user, profile):
         # No automatic password-hash upgrade or password retention here.
-        digest = _session_digest(native_token, user, profile)
+        digest = _session_digest(native_token, user, profile, origin=origin)
         _require(check_password(password, user.password))
         row, _ = D1SessionChallenge.objects.update_or_create(
             owner_id=user.pk,
@@ -143,7 +149,7 @@ def _begin(owner_id, password, public_key, scope, *, native_token=None):
                       "expires_at": _now() + timedelta(seconds=60),
                       "consumed": False, "scope": scope, "session_digest": digest},
         )
-        _require(_session_digest(native_token, user, profile) == digest)
+        _require(_session_digest(native_token, user, profile, origin=origin) == digest)
         return {"nonce": row.nonce, "message": _message(row)}
     return _locked(owner_id, work)
 
@@ -158,14 +164,14 @@ def begin_vault_hold(owner_id, password, public_key):
     return _begin(owner_id, password, public_key, _HOLD)
 
 
-def _consume(owner_id, nonce, signature, scope, *, native_token=None):
+def _consume(owner_id, nonce, signature, scope, *, native_token=None, origin=None):
     """Consume the exact scope and its fixed effect in one durable transaction."""
     _require(scope in (_PROBE, _HOLD))
     _require(type(nonce) is str and _NONCE.fullmatch(nonce) is not None)
     _require(type(signature) is bytes and len(signature) == 64)
 
     def work(user, profile):
-        digest = _session_digest(native_token, user, profile)
+        digest = _session_digest(native_token, user, profile, origin=origin)
         row = D1SessionChallenge.objects.select_for_update().get(owner_id=user.pk)
         _require(secrets.compare_digest(row.session_digest, digest))
         _require(row.scope == scope and not row.consumed
@@ -194,7 +200,7 @@ def _consume(owner_id, nonce, signature, scope, *, native_token=None):
         row.consumed = True
         row.save(update_fields=["consumed"])
         _require(_now() < row.expires_at)
-        _require(_session_digest(native_token, user, profile) == digest)
+        _require(_session_digest(native_token, user, profile, origin=origin) == digest)
         return result
     return _locked(owner_id, work)
 
@@ -232,3 +238,18 @@ def execute_native_vault_hold(token, nonce, signature):
     """Commit the bound negative hold with current identity and proof."""
     return _consume(_native_identity(token).user_id, nonce, signature, _HOLD,
                     native_token=token)
+
+
+
+def begin_http_native_session_probe(token, password, public_key, *, origin):
+    """Origin-bound transport proof; never issue an admission or vault grant."""
+    _require(type(origin) is str and bool(origin))
+    return _begin(_native_identity(token).user_id, password, public_key, _PROBE,
+                  native_token=token, origin=origin)
+
+
+def verify_http_native_session_probe(token, nonce, signature, *, origin):
+    """Only consume the exact HTTP-origin probe within its live native session."""
+    _require(type(origin) is str and bool(origin))
+    return _consume(_native_identity(token).user_id, nonce, signature, _PROBE,
+                    native_token=token, origin=origin)

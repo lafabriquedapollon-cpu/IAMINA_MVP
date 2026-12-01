@@ -14,6 +14,17 @@ _ALLOWED = frozenset({
 })
 
 
+# A separately gated, nonclinical cutover transport. No vault admission yet.
+# Account rights must not depend on a successful possession probe.
+_ADMISSION = _ALLOWED | frozenset({
+    ("POST", "/api/v1/auth/login"),
+    ("DELETE", "/api/v1/account/consent"),
+    ("DELETE", "/api/v1/account"),
+    ("POST", "/api/v1/d1/session/begin"),
+    ("POST", "/api/v1/d1/session/finish"),
+})
+
+
 class D1HttpQuarantineMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -28,6 +39,13 @@ class D1HttpQuarantineMiddleware:
                 and request.path == request.path_info
                 and (request.method, request.path_info) in _ALLOWED):
             return self.get_response(request)
+        if (mode == "admission"
+                and request.path == request.path_info
+                and (request.method, request.path_info) in _ADMISSION):
+            response = self.get_response(request)
+            response["Cache-Control"] = "no-store"
+            response["X-Content-Type-Options"] = "nosniff"
+            return response
         response = JsonResponse(
             {"error": {"code": "D1_HTTP_QUARANTINE", "retryable": False}},
             status=503,

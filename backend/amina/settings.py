@@ -64,6 +64,8 @@ INSTALLED_APPS = [
 # patient safety, account rights, rollback and old deployments are qualified.
 # Only the exact explicit legacy mode preserves current behavior.
 IAMINA_D1_HTTP_MODE = os.environ.get('IAMINA_D1_HTTP_MODE', 'legacy')
+# Exact immutable Web origin for the disabled-by-default admission transport.
+IAMINA_D1_WEB_ORIGIN = os.environ.get('IAMINA_D1_WEB_ORIGIN', '')
 
 MIDDLEWARE = [
     'core.middleware.d1_http_quarantine.D1HttpQuarantineMiddleware',
