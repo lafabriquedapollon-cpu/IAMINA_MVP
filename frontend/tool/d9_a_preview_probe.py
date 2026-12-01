@@ -6,7 +6,7 @@ import os
 import threading
 from functools import partial
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -38,12 +38,24 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
     def guard(route):
         req = route.request
         u = urlsplit(req.url)
-        allowed = req.url.startswith(origin + "/") and req.method == "GET"
-        static = u.path == "/" or (ROOT / u.path.lstrip("/")).is_file()
-        if (allowed and static) or req.url.startswith(("data:", "blob:")):
+        local = (u.scheme, u.netloc) == (urlsplit(origin).scheme, urlsplit(origin).netloc)
+        # Resolve encoded asset names exactly as the static HTTP handler does.
+        # Never permit a path outside the built fixture, even through a symlink.
+        target = (ROOT / unquote(u.path).lstrip("/")).resolve()
+        static = target.is_relative_to(ROOT) and (target == ROOT or target.is_file())
+        if (local and req.method == "GET" and static) or req.url.startswith(("data:", "blob:")):
             route.continue_()
         else:
-            blocked.append("denied")
+            host = u.hostname or ""
+            blocked.append({
+                "method": req.method,
+                "resourceType": req.resource_type,
+                "origin": "local" if local else "external",
+                "hostClass": host if host in ("fonts.gstatic.com", "fonts.googleapis.com", "www.gstatic.com") else hashlib.sha256(host.encode()).hexdigest(),
+                "pathDigest": hashlib.sha256(u.path.encode()).hexdigest(),
+                "queryPresent": bool(u.query),
+                "localStatic": static if local else False,
+            })
             route.abort()
     ctx.route("**/*", guard)
     page = ctx.new_page()
@@ -273,7 +285,8 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
         final=storage()
         receipt['storageBefore']=initial
         receipt['storageAfter']=final
-        assert final==initial and not blocked and not errors and not downloads
+        assert final==initial, (initial,final)
+        assert not blocked and not errors and not downloads, (blocked,errors,downloads)
         receipt['verdict']='PASS'
     finally:
         if receipt['verdict']!='PASS':

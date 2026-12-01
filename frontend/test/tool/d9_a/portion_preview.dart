@@ -161,8 +161,7 @@ class _PreviewState extends State<Preview> {
             onPressed: action, child: Text(selected ? '✓ $label' : label)));
 
   Widget heading(String key, String value) => Text(value, key: ValueKey(key),
-    style: Theme.of(context).textTheme.titleMedium ??
-      const TextStyle(fontWeight: FontWeight.w600));
+    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600));
 
   String observedLabel(ObservedPortion p) {
     if (p.unit == ObservedUnit.natural) {
