@@ -82,12 +82,12 @@ def exercise(browser, origin, lang, w, h, large, scenario, before):
             viewport = ui()["scroll"]
             top = max(0, viewport["y"])
             bottom = min(h, viewport["y"]+viewport["h"])
-            if top+8 < y < bottom-8:
+            if top+8 <= r['y'] and r['y']+r['h'] <= bottom-8:
                 break
             page.mouse.move(w/2,(top+bottom)/2)
             page.mouse.wheel(0, max(-400,min(400,y-(top+bottom)/2)))
             page.wait_for_timeout(150)
-        assert 0 < x < w and top+8 < y < bottom-8, (key,r)
+        assert 0 < x < w and top+8 <= r['y'] and r['y']+r['h'] <= bottom-8, (key,r)
         return x, y
     def click(key):
         x, y = reveal(key)

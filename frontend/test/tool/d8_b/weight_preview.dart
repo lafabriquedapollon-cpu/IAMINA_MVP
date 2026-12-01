@@ -112,7 +112,7 @@ class _PreviewState extends State<Preview> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(copy('Paramètres', 'الإعدادات'))),
-    body: SafeArea(child: Center(child: ConstrainedBox(
+    body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
       child: SingleChildScrollView(key: const ValueKey('scroll'),
         padding: const EdgeInsets.all(20),
