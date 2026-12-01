@@ -55,6 +55,10 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         assert state["errors"] == 0
         assert state["direction"] == ("rtl" if expected_lang == "ar" else "ltr")
         assert state["scale"] == (2 if large else 1)
+        for k in ('open','cat-usability','cat-bug','cat-suggestion','cat-other',
+                  'review','confirm','modify','exit','back'):
+            if k in state:
+                assert state[k]['h']>=48 and state[k]['w']>=48, (k,state[k])
         for t in state["texts"]:
             assert not t["exceeded"], t
             assert t["x"] >= -1 and t["x"] + t["w"] <= w + 1, t
@@ -178,6 +182,8 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         if scenario!="before":
             open_form(keyboard=w>=600 and not large and scenario=="main")
             shot("editing")
+            reveal("exit")
+            shot("editing-actions")
             if scenario=="category-only":
                 click("cat-bug")
                 click("review")
@@ -223,6 +229,12 @@ def exercise(browser, origin, lang, w, h, large, scenario):
                     type_fixture(native_fill=True)
                     reveal("comment")
                     shot("reopened-typed")
+                    # Real keyboard editing of the reopened native field.
+                    page.keyboard.press('End')
+                    page.keyboard.press('Space')
+                    page.keyboard.press('x')
+                    page.wait_for_function('()=>{const s=JSON.parse(d8cRead());return s.exactExtendedDraftFixture&&s.exactExtendedInputFixture;}')
+                    shot('reopened-keyboard-edited')
                     click("exit")
                     wait("home")
                     cleared()

@@ -16,6 +16,48 @@ SemanticsHandle? semantics;
 int errors = 0;
 const fixtureText = 'Navigation simple — اقتراح';
 
+class CommentEditor extends StatefulWidget {
+  const CommentEditor({super.key, required this.initial, required this.label,
+    required this.onChanged});
+  final String initial;
+  final String label;
+  final ValueChanged<String> onChanged;
+  @override
+  State<CommentEditor> createState() => _CommentEditorState();
+}
+
+class _CommentEditorState extends State<CommentEditor> {
+  late final TextEditingController controller;
+  final focus = FocusNode(debugLabel: 'feedback-comment');
+
+  @override
+  void initState() {
+    super.initState();
+    controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    focus.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: widget.label,
+    child: TextField(
+      key: const ValueKey('comment'), controller: controller, focusNode: focus,
+      textInputAction: TextInputAction.newline,
+      autocorrect: false, enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
+      minLines: 2, maxLines: 4,
+      decoration: const InputDecoration(border: OutlineInputBorder()),
+      onChanged: widget.onChanged,
+    ),
+  );
+}
+
 class Preview extends StatefulWidget {
   const Preview({super.key, required this.before, required this.large,
     required this.initialLanguage});
@@ -30,9 +72,8 @@ class Preview extends StatefulWidget {
 class _PreviewState extends State<Preview> {
   late FeedbackContext scope;
   late FeedbackFlow flow;
-  final controller = TextEditingController();
+  int editorRevision = 0;
   final openFocus = FocusNode(debugLabel: 'feedback-open');
-  final commentFocus = FocusNode(debugLabel: 'feedback-comment');
   final scroll = ScrollController();
   bool opened = false;
   bool invalid = false;
@@ -56,7 +97,7 @@ class _PreviewState extends State<Preview> {
           scope.epoch + 1,
         );
         flow.changeContext(scope);
-        controller.clear();
+        editorRevision++;
         invalid = false;
         top();
       });
@@ -66,10 +107,7 @@ class _PreviewState extends State<Preview> {
   @override
   void dispose() {
     flow.retire();
-    controller.clear();
-    controller.dispose();
     openFocus.dispose();
-    commentFocus.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -81,7 +119,7 @@ class _PreviewState extends State<Preview> {
 
   void leave() {
     flow.discard();
-    controller.clear();
+    editorRevision++;
     invalid = false;
     opened = false;
     top();
@@ -89,7 +127,7 @@ class _PreviewState extends State<Preview> {
 
   void update(FeedbackCategory? category, String comment) {
     invalid = !flow.edit(category: category, comment: comment);
-    if (invalid) controller.clear();
+    if (invalid) editorRevision++;
   }
 
   String label(FeedbackCategory category) => switch (category) {
@@ -102,12 +140,28 @@ class _PreviewState extends State<Preview> {
   Widget heading(String key, String value) => Text(value, key: ValueKey(key),
       style: const TextStyle(fontWeight: FontWeight.w600));
 
-  Widget action(String key, String value, VoidCallback? onPressed,
-      {bool primary = false}) => primary
-    ? FilledButton(key: ValueKey(key), onPressed: onPressed, child: Text(value))
-    : OutlinedButton(key: ValueKey(key), onPressed: onPressed, child: Text(value));
+  static final outlinedStyle = OutlinedButton.styleFrom(
+    minimumSize: const Size(48, 48), visualDensity: VisualDensity.standard,
+    tapTargetSize: MaterialTapTargetSize.padded,
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10));
+  static final filledStyle = FilledButton.styleFrom(
+    minimumSize: const Size(48, 48), visualDensity: VisualDensity.standard,
+    tapTargetSize: MaterialTapTargetSize.padded,
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10));
 
-  List<Widget> editView() => [
+  Widget action(String key, String value, VoidCallback? onPressed,
+      {bool primary = false}) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: primary
+      ? FilledButton(key: ValueKey(key), style: filledStyle,
+          onPressed: onPressed, child: Text(value))
+      : OutlinedButton(key: ValueKey(key), style: outlinedStyle,
+          onPressed: onPressed, child: Text(value)));
+
+  List<Widget> editView() {
+    final boundScope = scope;
+    final revision = editorRevision;
+    return [
     heading('edit', copy('Votre avis sur l’application', 'رأيك في التطبيق')),
     const SizedBox(height: 12),
     Text(copy('Facultatif. Ne saisissez ni données de santé ni informations personnelles.',
@@ -117,22 +171,21 @@ class _PreviewState extends State<Preview> {
     for (final category in FeedbackCategory.values)
       Padding(padding: const EdgeInsets.only(top: 6),
         child: OutlinedButton(
-          key: ValueKey('cat-${category.name}'),
-          onPressed: () => setState(() => update(category, controller.text)),
+          key: ValueKey('cat-${category.name}'), style: outlinedStyle,
+          onPressed: () => setState(() => update(category, flow.comment)),
           child: Text(flow.category == category
             ? '✓ ${label(category)}' : label(category)))),
     const SizedBox(height: 16),
     heading('comment-label', copy('Commentaire (facultatif)', 'تعليق (اختياري)')),
     const SizedBox(height: 6),
-    TextField(
-      key: const ValueKey('comment'), controller: controller,
-      focusNode: commentFocus,
-      textInputAction: TextInputAction.newline,
-      autocorrect: false, enableSuggestions: false,
-      enableIMEPersonalizedLearning: false,
-      minLines: 2, maxLines: 4,
-      decoration: const InputDecoration(border: OutlineInputBorder()),
-      onChanged: (value) => setState(() => update(flow.category, value)),
+    CommentEditor(
+      key: ValueKey<int>(revision), initial: flow.comment,
+      label: copy('Commentaire (facultatif)', 'تعليق (اختياري)'),
+      onChanged: (value) {
+        if (!mounted || !opened || flow.stage != FeedbackStage.editing ||
+            !identical(scope, boundScope) || editorRevision != revision) return;
+        setState(() => update(flow.category, value));
+      },
     ),
     const SizedBox(height: 6),
     Text(copy('500 caractères Unicode maximum', '500 حرف Unicode كحد أقصى'),
@@ -145,7 +198,8 @@ class _PreviewState extends State<Preview> {
       primary: true),
     action('exit', copy('Quitter sans conserver', 'الخروج دون حفظ'),
       () => setState(leave)),
-  ];
+    ];
+  }
 
   List<Widget> reviewView() {
     final snapshot = flow.pending!;
@@ -171,8 +225,7 @@ class _PreviewState extends State<Preview> {
       const SizedBox(height: 12),
       action('confirm', copy('Confirmer la simulation', 'تأكيد المحاكاة'), () {
         setState(() {
-          final result = flow.confirm(snapshot, currentContext: scope, explicitlyConfirmed: true);
-          if (result == Confirmation.simulated) controller.clear();
+          flow.confirm(snapshot, currentContext: scope, explicitlyConfirmed: true);
           top();
         });
       }, primary: true),
@@ -216,6 +269,7 @@ class _PreviewState extends State<Preview> {
                     if (!widget.before) ...[
                       const SizedBox(height: 12),
                       OutlinedButton(key: const ValueKey('open'), focusNode: openFocus,
+                        style: outlinedStyle,
                         onPressed: () => setState(() { opened = true; top(); }),
                         child: Text(copy('Donner mon avis', 'إبداء رأيي'))),
                     ],
@@ -253,10 +307,12 @@ Map<String, Object?> inspect() {
         'stage': state.flow.stage.name,
         'category': state.flow.category?.name,
         'draftLength': state.flow.comment.runes.length,
-        'inputLength': state.controller.text.runes.length,
+        'inputLength': 0,
         'exactDraftFixture': state.flow.comment == fixtureText,
-        'exactInputFixture': state.controller.text == fixtureText,
-        'commentFocused': state.commentFocus.hasFocus,
+        'exactInputFixture': false,
+        'exactExtendedDraftFixture': state.flow.comment == '$fixtureText x',
+        'exactExtendedInputFixture': false,
+        'commentFocused': false,
         'pending': state.flow.pending != null,
         'exactFixture': state.flow.pending?.comment == fixtureText,
         'owner': state.scope.owner.name,
@@ -285,6 +341,10 @@ Map<String, Object?> inspect() {
         }
         if (w is EditableText) {
           out['editor'] = {...bounds, 'focused': w.focusNode.hasFocus};
+          out['inputLength'] = w.controller.text.runes.length;
+          out['exactInputFixture'] = w.controller.text == fixtureText;
+          out['exactExtendedInputFixture'] = w.controller.text == '$fixtureText x';
+          out['commentFocused'] = w.focusNode.hasFocus;
         }
         if (w is Text && r is RenderParagraph) {
           texts.add({...bounds, 'exceeded': r.didExceedMaxLines,
