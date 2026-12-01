@@ -3002,7 +3002,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 1e5d78f316375e2846b4c9c978c714d34223d1f4 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_b/meal_draft.dart' ':!frontend/test/tool/d9_b_meal_draft_test.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/tool/d9_b_before_probe.py'
+          git diff --exit-code 1e5d78f316375e2846b4c9c978c714d34223d1f4 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_b/meal_draft.dart' ':!frontend/test/tool/d9_b_meal_draft_test.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/tool/d9_b_before_probe.py' ':!frontend/tool/d9_b_prepare_fonts.py'
           test "$(git hash-object frontend/lib/core/data/nutrition_catalog.dart)" = 0ec4a881f530f75b4c837a27699142043a4ca366
           test "$(git hash-object frontend/test/tool/d8_c/feedback_flow.dart)" = 549338b8ffda999f4a351d0ec89e32b67cd58769
           test "$(git hash-object frontend/test/tool/d9_a/portion_observation.dart)" = 30e2b5529729b00a1024d9748d4c496e1e352407
@@ -3054,7 +3054,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 1e5d78f316375e2846b4c9c978c714d34223d1f4 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_b/meal_draft.dart' ':!frontend/test/tool/d9_b_meal_draft_test.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/tool/d9_b_before_probe.py'
+          git diff --exit-code 1e5d78f316375e2846b4c9c978c714d34223d1f4 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_b/meal_draft.dart' ':!frontend/test/tool/d9_b_meal_draft_test.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/tool/d9_b_before_probe.py' ':!frontend/tool/d9_b_prepare_fonts.py'
           test "$(git hash-object frontend/test/tool/d9_a/portion_observation.dart)" = 30e2b5529729b00a1024d9748d4c496e1e352407
           test "$(git hash-object frontend/lib/core/data/nutrition_catalog.dart)" = 0ec4a881f530f75b4c837a27699142043a4ca366
           test "$(git hash-object frontend/lib/features/journal/widgets/meal_capture_panel.dart)" = 97b94efab15deaa8b3ef34fbc29ab64d1a99a865
@@ -3076,7 +3076,7 @@ jobs:
           flutter analyze --no-pub test/tool/d9_b/meal_before.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=test/tool/d9_b/meal_before.dart --output="$RUNNER_TEMP/d9-a-web"
       - name: Prepare attested local fallback font in ephemeral QA build
-        run: python3 frontend/tool/d9_a_prepare_fonts.py
+        run: python3 frontend/tool/d9_b_prepare_fonts.py
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
