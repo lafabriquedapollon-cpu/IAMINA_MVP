@@ -112,7 +112,17 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         cleared()
         assert not ui()["review"]["enabled"]
     def type_fixture(text=FIXTURE):
-        click("comment")
+        # Wait for actual editable geometry/focus and native Web input attachment.
+        # No programmatic assignment to the controller or input value.
+        wait("editor")
+        page.wait_for_timeout(250)
+        click("editor")
+        page.wait_for_function("JSON.parse(d8cRead()).commentFocused===true")
+        page.wait_for_function("""() => {
+          let el=document.activeElement;
+          while(el?.shadowRoot?.activeElement) el=el.shadowRoot.activeElement;
+          return !!el && (el.tagName==='TEXTAREA'||el.tagName==='INPUT'||el.isContentEditable);
+        }""")
         page.keyboard.insert_text(text)
         if len(text)<=500:
             page.wait_for_function("n=>JSON.parse(d8cRead()).draftLength===n",arg=len(text))
@@ -227,6 +237,11 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         assert not blocked and not errors and not downloads
         receipt["verdict"]="PASS"
     finally:
+        if receipt['verdict'] != 'PASS':
+            try:
+                receipt['failureState']=ui()
+            except Exception:
+                receipt['failureStateUnavailable']=True
         receipt.update(blocked=blocked,pageErrors=errors,downloads=downloads)
         records.append(receipt)
         (PROOF/"matrix.json").write_text(json.dumps(records,ensure_ascii=False,indent=2))

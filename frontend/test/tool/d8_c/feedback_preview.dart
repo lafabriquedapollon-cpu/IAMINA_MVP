@@ -32,6 +32,7 @@ class _PreviewState extends State<Preview> {
   late FeedbackFlow flow;
   final controller = TextEditingController();
   final openFocus = FocusNode(debugLabel: 'feedback-open');
+  final commentFocus = FocusNode(debugLabel: 'feedback-comment');
   final scroll = ScrollController();
   bool opened = false;
   bool invalid = false;
@@ -68,6 +69,7 @@ class _PreviewState extends State<Preview> {
     controller.clear();
     controller.dispose();
     openFocus.dispose();
+    commentFocus.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -120,18 +122,21 @@ class _PreviewState extends State<Preview> {
           child: Text(flow.category == category
             ? '✓ ${label(category)}' : label(category)))),
     const SizedBox(height: 16),
+    heading('comment-label', copy('Commentaire (facultatif)', 'تعليق (اختياري)')),
+    const SizedBox(height: 6),
     TextField(
       key: const ValueKey('comment'), controller: controller,
+      focusNode: commentFocus,
+      textInputAction: TextInputAction.newline,
       autocorrect: false, enableSuggestions: false,
       enableIMEPersonalizedLearning: false,
       minLines: 2, maxLines: 4,
-      decoration: InputDecoration(
-        labelText: copy('Commentaire (facultatif)', 'تعليق (اختياري)'),
-        border: const OutlineInputBorder(),
-        helperText: copy('500 caractères Unicode maximum', '500 حرف Unicode كحد أقصى'),
-        helperMaxLines: 3),
+      decoration: const InputDecoration(border: OutlineInputBorder()),
       onChanged: (value) => setState(() => update(flow.category, value)),
     ),
+    const SizedBox(height: 6),
+    Text(copy('500 caractères Unicode maximum', '500 حرف Unicode كحد أقصى'),
+      key: const ValueKey('comment-limit')),
     if (invalid) Text(copy('Texte refusé. Saisissez à nouveau un commentaire autorisé.',
       'تم رفض النص. أدخل تعليقاً مسموحاً من جديد.'), key: const ValueKey('invalid')),
     const SizedBox(height: 16),
@@ -249,6 +254,7 @@ Map<String, Object?> inspect() {
         'category': state.flow.category?.name,
         'draftLength': state.flow.comment.runes.length,
         'inputLength': state.controller.text.runes.length,
+        'commentFocused': state.commentFocus.hasFocus,
         'pending': state.flow.pending != null,
         'exactFixture': state.flow.pending?.comment == fixtureText,
         'owner': state.scope.owner.name,
@@ -275,8 +281,12 @@ Map<String, Object?> inspect() {
             out['scale'] = MediaQuery.textScalerOf(e).scale(16) / 16;
           }
         }
+        if (w is EditableText) {
+          out['editor'] = {...bounds, 'focused': w.focusNode.hasFocus};
+        }
         if (w is Text && r is RenderParagraph) {
-          texts.add({...bounds, 'exceeded': r.didExceedMaxLines});
+          texts.add({...bounds, 'exceeded': r.didExceedMaxLines,
+            'key': w.key is ValueKey<String> ? (w.key as ValueKey<String>).value : null});
         }
       }
     }
