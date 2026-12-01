@@ -19,16 +19,22 @@ import 'package:go_router/go_router.dart';
 @JS('d8Change') external set _change(JSFunction f);
 @JS('d8Release') external set _release(JSFunction f);
 @JS('d8FailNext') external set _fail(JSFunction f);
+@JS('d8Swap') external set _swap(JSFunction f);
+@JS('d8ReleaseMutation') external set _releaseMutation(JSFunction f);
 
 final errors = <String>[];
 late Fixture gateway;
 late ValueNotifier<String> locale;
+late ValueNotifier<int> rebuild;
 SemanticsHandle? semantics;
 
 class Fixture implements D2NotificationGateway {
   Fixture(this.hold, this.fail);
   final bool hold;
   bool fail;
+  bool holdMutation = false;
+  Completer<D2InboxState>? mutation;
+  D2InboxState? frozenMutation;
   bool enabled = false;
   bool deleted = false;
   bool read = false;
@@ -80,7 +86,12 @@ class Fixture implements D2NotificationGateway {
   Future<D2InboxState> enable(D2InboxState accepted) async {
     actions.add('enable:$owner:${accepted.locale}');
     enabled = true;
-    return snapshot(accepted.locale);
+    final state = snapshot(accepted.locale);
+    if (!holdMutation) return state;
+    final c = Completer<D2InboxState>();
+    mutation = c;
+    frozenMutation = state;
+    return c.future;
   }
   @override
   Future<D2InboxState> disable(String lang) async {
@@ -106,7 +117,7 @@ Map<String,Object?> inspect() {
   final out=<String,Object?>{'errors':List.of(errors),'calls':gateway.calls,
     'actions':List.of(gateway.actions),'owner':gateway.owner,
     'pending':gateway.pending.keys.toList(),'enabled':gateway.enabled,
-    'locale':locale.value};
+    'locale':locale.value,'mutationPending':gateway.mutation!=null};
   final paragraphs=<Map<String,Object?>>[];
   out['paragraphs']=paragraphs;
   void visit(Element e) {
@@ -154,12 +165,15 @@ Map<String,Object?> inspect() {
 
 void mount(String lang,String mode,bool large) {
   gateway=Fixture(mode=='race',mode=='outage');
+  gateway.holdMutation=mode=='adversarial-mutation';
   locale=ValueNotifier(lang);
+  rebuild=ValueNotifier(0);
   semantics=SemanticsBinding.instance.ensureSemantics();
   final router=GoRouter(initialLocation:'/notifications',routes:[
     GoRoute(path:'/notifications',builder:(_,__) => mode=='shell'
       ? const D2NotificationsScreen()
-      : D2LiveNotificationsScreen(gateway:gateway)),
+      : ValueListenableBuilder<int>(valueListenable:rebuild,
+          builder:(_,__,___)=>D2LiveNotificationsScreen(gateway:gateway))),
     GoRoute(path:'/dashboard',builder:(_,__) => const Scaffold(body:Center(child:Text('Fixture home',key:Key('d8-home'))))),
   ]);
   final base=AminaVisualLanguage.harmonize(AminaTheme.light);
@@ -185,6 +199,23 @@ void main() {
   _change=((JSString lang,JSBoolean swap){
     if(swap.toDart){AuthEpoch.advance();gateway.owner=2;}
     locale.value=lang.toDart;
+  }).toJS;
+  _swap=((JSBoolean notify){
+    AuthEpoch.advance();
+    gateway.owner=gateway.owner==1?2:1;
+    gateway.enabled=false;
+    gateway.deleted=false;
+    gateway.read=false;
+    gateway.proactiveRead=false;
+    if(notify.toDart) rebuild.value++;
+  }).toJS;
+  _releaseMutation=(() {
+    final c=gateway.mutation;
+    final snapshot=gateway.frozenMutation;
+    if(c==null || snapshot==null) throw StateError('missing delayed mutation');
+    gateway.mutation=null;
+    gateway.frozenMutation=null;
+    c.complete(snapshot);
   }).toJS;
   _release=((JSNumber id)=>gateway.release(id.toDartInt)).toJS;
   _fail=(()=>gateway.fail=true).toJS;

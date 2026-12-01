@@ -104,6 +104,57 @@ def exercise(browser,origin,lang,w,h,mode,large=False):
                 tap(cancel);wait("dialog",False)
             assert not any(a.startswith(("enable:","disable:")) for a in ui()["actions"])
             result["observation"]="STALE" if result.get("staleOwnerVisible") or result.get("staleConsentVisible") else "FRESH"
+        elif mode.startswith("adversarial-"):
+            wait("d2-notice-8");shot("initial-a")
+            toggle="d2-proactivity-toggle"
+            other="ar" if lang=="fr" else "fr"
+            assert ui()[toggle]["value"] is False
+            if mode in ("adversarial-dialog-locale","adversarial-dialog-owner"):
+                tap(toggle);wait("dialog");shot("open-consent-a")
+                if mode.endswith("locale"):
+                    page.evaluate("l=>d8Change(l,false)",other)
+                    ready(2)
+                else:
+                    page.evaluate("d8Swap(true)")
+                    ready(2);wait("d2-notice-18")
+                shot("changed-context")
+                # If the modal survives, try its real confirmation button.
+                state=ui()
+                if "dialog" in state:
+                    confirm=next(k for k in ("button:Activer","button:تفعيل") if k in state)
+                    tap(confirm);wait("dialog",False)
+                shot("old-dialog-refused")
+                assert not any(a.startswith("enable:") for a in ui()["actions"]),ui()["actions"]
+                assert ui()[toggle]["value"] is False
+                if mode.endswith("owner"):
+                    assert "d2-notice-8" not in ui() and "d2-notice-18" in ui()
+            elif mode=="adversarial-mutation":
+                tap(toggle);wait("dialog")
+                tap("button:Activer" if lang=="fr" else "button:تفعيل")
+                page.wait_for_function("JSON.parse(d8Read()).mutationPending")
+                shot("pending-mutation-a")
+                page.evaluate("d8Swap(true)")
+                ready(2);wait("d2-notice-18");shot("new-owner-b")
+                page.evaluate("d8ReleaseMutation()")
+                page.wait_for_timeout(450);shot("old-mutation-return")
+                state=ui()
+                assert state[toggle]["value"] is False and "d2-notice-8" not in state and "d2-notice-9" not in state and "d2-notice-18" in state
+                assert state["actions"].count(f"enable:1:{lang}")==1 and not any(a.startswith("enable:2:") for a in state["actions"])
+            elif mode=="adversarial-same-locale":
+                page.evaluate("d8Swap(true)")
+                ready(2);wait("d2-notice-18");shot("owner-b")
+                assert "d2-notice-8" not in ui() and ui()["locale"]==lang
+                page.evaluate("d8Swap(true)")
+                ready(3);wait("d2-notice-8");shot("owner-a-again")
+                assert "d2-notice-18" not in ui() and ui()[toggle]["value"] is False
+            elif mode=="adversarial-epoch-only":
+                # Deliberately omit the host rebuild: diagnostic, not product admission proof.
+                page.evaluate("d8Swap(false)")
+                page.wait_for_timeout(450);shot("epoch-no-host-rebuild")
+                result["epochWithoutRebuild"]="VISIBLE" if "d2-notice-8" in ui() else "HIDDEN"
+                assert not any(a.startswith(("enable:","disable:")) for a in ui()["actions"])
+            else: raise AssertionError(mode)
+            result["adversarial"]="OBSERVATION" if mode.endswith("epoch-only") else "PASS"
         else:
             if mode=="outage":
                 wait("d2-live-unavailable");shot("outage")
@@ -156,17 +207,20 @@ def main():
                     results.append(exercise(browser,origin,lang,390,844,"outage"))
                     results.append(exercise(browser,origin,lang,390,844,"shell"))
                     results.append(exercise(browser,origin,lang,390,844,"nominal",True))
-                    for mode in ("race-locale","race-owner"):
+                    for mode in ("race-locale","race-owner","adversarial-dialog-locale","adversarial-dialog-owner","adversarial-mutation","adversarial-same-locale","adversarial-epoch-only"):
                         results.append(exercise(browser,origin,lang,390,844,mode))
         finally:browser.close()
     (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-    assert len(results)==18
+    assert len(results)==28
     for r in results:
-        print("D8_CASE",r["case"],r["result"],r.get("observation",""),r.get("error",""),flush=True)
+        print("D8_CASE",r["case"],r["result"],r.get("observation",""),r.get("adversarial",""),r.get("epochWithoutRebuild",""),r.get("error",""),flush=True)
         for f in r["frames"]:
             assert hashlib.sha256((PROOF/f["file"]).read_bytes()).hexdigest()==f["sha256"]
     print(f"D8_OBSERVATIONS source={SOURCE} product={PRODUCT} engine={ENGINE} cases={len(results)} completed={sum(r['result']=='PASS' for r in results)} stale={sum(r.get('observation')=='STALE' for r in results)} frames={sum(len(r['frames']) for r in results)}",flush=True)
     assert all(r["result"]=="PASS" for r in results),[(r["case"],r.get("error")) for r in results if r["result"]!="PASS"]
     assert sum(r.get("observation")=="FRESH" for r in results)==4, [(r["case"],r.get("observation")) for r in results if r["mode"].startswith("race")]
     print(f"D8_FRESHNESS_GATE_PASS source={SOURCE} engine={ENGINE} races=4/4",flush=True)
+    assert sum(r.get("adversarial")=="PASS" for r in results)==8
+    assert sum(r.get("adversarial")=="OBSERVATION" for r in results)==2
+    print(f"D8_ADVERSARIAL_PASS source={SOURCE} engine={ENGINE} cases=8/8 epoch_only_observations=2",flush=True)
 if __name__=="__main__":main()
