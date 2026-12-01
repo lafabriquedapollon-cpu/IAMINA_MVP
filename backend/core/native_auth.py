@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
+import secrets
 
 from django.conf import settings
 from django.core import signing
@@ -23,6 +25,7 @@ class NativeTokenError(Exception):
 class NativeTokenIdentity:
     user_id: int
     version: int
+    session_id: str | None = None
 
 
 def issue_native_token(user) -> str:
@@ -30,14 +33,14 @@ def issue_native_token(user) -> str:
     profile, _ = BasePatientProfile.objects.get_or_create(patient=user)
     signer = signing.TimestampSigner(salt=_TOKEN_SALT)
     signed = signer.sign_object(
-        {"uid": user.pk, "v": profile.auth_token_version},
+        {"uid": user.pk, "v": profile.auth_token_version, "sid": secrets.token_hex(32)},
         compress=True,
     )
     return _TOKEN_PREFIX + signed
 
 
-def verify_native_token(token: str):
-    """Resolve one active IAMINA bearer or fail closed."""
+def decode_native_identity(token: str, *, require_session: bool = False) -> NativeTokenIdentity:
+    """Validate signature/age and claims only; not a database authorization."""
     if not isinstance(token, str) or not token.startswith(_TOKEN_PREFIX):
         raise NativeTokenError("invalid_native_token")
 
@@ -56,13 +59,23 @@ def verify_native_token(token: str):
         raise NativeTokenError("invalid_native_token")
     user_id = payload.get("uid")
     version = payload.get("v")
-    if not isinstance(user_id, int) or not isinstance(version, int):
+    if type(user_id) is not int or user_id <= 0 or type(version) is not int or version < 0:
         raise NativeTokenError("invalid_native_token")
+    sid = payload.get("sid")
+    if "sid" in payload and (type(sid) is not str or re.fullmatch(r"[0-9a-f]{64}", sid) is None):
+        raise NativeTokenError("invalid_native_token")
+    if require_session and sid is None:
+        raise NativeTokenError("invalid_native_token")
+    return NativeTokenIdentity(user_id, version, sid)
 
+
+def verify_native_token(token: str):
+    """Resolve one active IAMINA bearer or fail closed; legacy tokens still work."""
+    identity = decode_native_identity(token)
     try:
         profile = BasePatientProfile.objects.select_related("patient").get(
-            patient_id=user_id,
-            auth_token_version=version,
+            patient_id=identity.user_id,
+            auth_token_version=identity.version,
             patient__is_active=True,
         )
     except BasePatientProfile.DoesNotExist as exc:

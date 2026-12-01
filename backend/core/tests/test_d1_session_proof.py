@@ -14,9 +14,11 @@ from django.utils import timezone
 from core.d1_session_proof import (
     SessionProofRefused, begin_session_proof, verify_session_proof,
     begin_vault_hold, execute_vault_hold,
+    begin_native_session_proof, verify_native_session_proof,
+    begin_native_vault_hold, execute_native_vault_hold,
 )
 from core.models import BasePatientProfile, D1SessionChallenge, D1VaultInventory
-from core.native_auth import revoke_native_tokens
+from core.native_auth import issue_native_token, revoke_native_tokens, verify_native_token
 
 pytestmark = pytest.mark.django_db(transaction=True)
 PASSWORD = "synthetic-session-proof-2026!"
@@ -295,7 +297,8 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
     previous = ("core", "0023_d1_session_challenge")
     current = ("core", "0024_d1_session_identity_invalidation")
     scoped = ("core", "0025_d1_session_operation_scope")
-    assert scoped in MigrationRecorder(connection).applied_migrations()
+    bound = ("core", "0026_d1_native_session_binding")
+    assert bound in MigrationRecorder(connection).applied_migrations()
 
     def move(target, changed, backwards):
         executor = MigrationExecutor(connection)
@@ -355,6 +358,11 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
             model.objects.create(**{**row, "public_key": bytes(row["public_key"])})
 
     try:
+        at_25 = move(scoped, bound, backwards=True)
+        assert not at_25.objects.exists()
+        assert trigger_state() == enabled
+        assert snapshot() == baseline
+        seed_legacy(at_25)
         at_24 = move(current, scoped, backwards=True)
         assert trigger_state() == enabled
         assert not at_24.objects.exists()
@@ -391,9 +399,17 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
         assert snapshot() == baseline
         with pytest.raises(SessionProofRefused):
             finish(owner, key, old_a)
-        fresh_a = begin(owner, key)
+        seed_legacy(at_25)
+        at_26 = move(bound, bound, backwards=False)
+        assert not at_26.objects.exists()
+        assert snapshot() == baseline
+        fresh_token = issue_native_token(owner)
+        fresh_a = begin_native_session_proof(fresh_token, PASSWORD, public(key))
+        assert D1SessionChallenge.objects.get(owner=owner).session_digest
         assert finish(other, key, begin(other, key))
 
+        at_25 = move(scoped, bound, backwards=True)
+        assert not at_25.objects.exists()
         at_24 = move(current, scoped, backwards=True)
         assert not at_24.objects.exists()
         assert trigger_state() == enabled
@@ -413,21 +429,25 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
         assert trigger_state() == enabled
         assert not at_25.objects.exists()
         assert snapshot() == baseline
+        at_26 = move(bound, bound, backwards=False)
+        assert not at_26.objects.exists()
+        assert snapshot() == baseline
         with pytest.raises(SessionProofRefused):
-            finish(owner, key, fresh_a)
+            verify_native_session_proof(fresh_token, fresh_a["nonce"], sign(key, fresh_a["message"]))
         assert finish(owner, key, begin(owner, key))
         assert finish(other, key, begin(other, key))
         assert snapshot() == baseline
     finally:
         # Always restore the exact suite schema after an assertion failure.
-        if scoped not in MigrationRecorder(connection).applied_migrations():
+        if bound not in MigrationRecorder(connection).applied_migrations():
             executor = MigrationExecutor(connection)
-            plan = executor.migration_plan([scoped])
+            plan = executor.migration_plan([bound])
             assert [(m.app_label, m.name, reverse) for m, reverse in plan] in (
-                [(*scoped, False)],
-                [(*current, False), (*scoped, False)],
+                [(*bound, False)],
+                [(*scoped, False), (*bound, False)],
+                [(*current, False), (*scoped, False), (*bound, False)],
             )
-            executor.migrate([scoped], plan=plan)
+            executor.migrate([bound], plan=plan)
 
 
 
@@ -554,3 +574,134 @@ def test_scope_constraint_and_outer_transaction_fail_closed(owner, key):
     assert not D1VaultInventory.objects.filter(owner=owner).exists()
     assert not D1SessionChallenge.objects.get(owner=owner).consumed
     assert hold(owner, key, challenge) == "held"
+
+
+
+def test_native_session_bound_exact_bearer(owner, key):
+    import hashlib
+    import json
+
+    a, b = issue_native_token(owner), issue_native_token(owner)
+    assert a != b
+    assert verify_native_token(a).pk == verify_native_token(b).pk == owner.pk
+    challenge = begin_native_session_proof(a, PASSWORD, public(key))
+    fields = json.loads(challenge["message"])
+    assert fields[0] == "IAMINA-D1-NATIVE-SESSION-PROOF-V3"
+    assert fields[-1] == hashlib.sha256(a.encode("ascii")).hexdigest()
+    signature = sign(key, challenge["message"])
+    row = D1SessionChallenge.objects.get(owner=owner)
+    assert row.session_digest == fields[-1]
+    with pytest.raises(SessionProofRefused):
+        verify_native_session_proof(b, challenge["nonce"], signature)
+    with pytest.raises(SessionProofRefused):
+        verify_session_proof(owner.pk, challenge["nonce"], signature)
+    assert not D1SessionChallenge.objects.get(owner=owner).consumed
+    assert verify_native_session_proof(a, challenge["nonce"], signature)
+    with pytest.raises(SessionProofRefused):
+        verify_native_session_proof(a, challenge["nonce"], signature)
+    assert not D1VaultInventory.objects.exists()
+
+
+def test_legacy_bearer_remains_compatible_but_not_bound(owner, key):
+    from django.core import signing
+    token = "iamina." + signing.TimestampSigner(salt="iamina.native-auth.v1").sign_object(
+        {"uid": owner.pk, "v": 0}, compress=True)
+    assert verify_native_token(token).pk == owner.pk
+    with pytest.raises(SessionProofRefused):
+        begin_native_session_proof(token, PASSWORD, public(key))
+    assert not D1SessionChallenge.objects.exists()
+
+
+def test_native_session_refuses_foreign_and_revoked(owner, key):
+    token = issue_native_token(owner)
+    other = account("native-bound-other")
+    foreign = issue_native_token(other)
+    challenge = begin_native_vault_hold(token, PASSWORD, public(key))
+    signature = sign(key, challenge["message"])
+    with pytest.raises(SessionProofRefused):
+        execute_native_vault_hold(foreign, challenge["nonce"], signature)
+    with pytest.raises(SessionProofRefused):
+        verify_native_session_proof(token, challenge["nonce"], signature)
+    revoke_native_tokens(owner)
+    with pytest.raises(SessionProofRefused):
+        execute_native_vault_hold(token, challenge["nonce"], signature)
+    with pytest.raises(SessionProofRefused):
+        begin_native_vault_hold(token, PASSWORD, public(key))
+    assert not D1VaultInventory.objects.exists()
+
+
+def test_native_hold_never_grants_admission(owner, key):
+    token = issue_native_token(owner)
+    challenge = begin_native_vault_hold(token, PASSWORD, public(key))
+    signature = sign(key, challenge["message"])
+    with pytest.raises(SessionProofRefused):
+        execute_vault_hold(owner.pk, challenge["nonce"], signature)
+    assert execute_native_vault_hold(token, challenge["nonce"], signature) == "held"
+    assert D1VaultInventory.objects.get(owner=owner).state == "held"
+    with pytest.raises(SessionProofRefused):
+        execute_native_vault_hold(token, challenge["nonce"], signature)
+
+
+def test_native_cannot_consume_unbound_proof(owner, key):
+    token = issue_native_token(owner)
+    challenge = begin(owner, key)
+    with pytest.raises(SessionProofRefused):
+        verify_native_session_proof(token, challenge["nonce"], sign(key, challenge["message"]))
+    assert finish(owner, key, challenge)
+
+
+def test_native_expired_bearer_refused(owner, key, settings, monkeypatch):
+    from django.core import signing
+    import time
+    token = issue_native_token(owner)
+    challenge = begin_native_session_proof(token, PASSWORD, public(key))
+    settings.NATIVE_AUTH_TOKEN_MAX_AGE_SECONDS = 10
+    future = time.time() + 20
+    monkeypatch.setattr(signing.time, "time", lambda: future)
+    with pytest.raises(SessionProofRefused):
+        verify_native_session_proof(token, challenge["nonce"], sign(key, challenge["message"]))
+    assert not D1SessionChallenge.objects.get(owner=owner).consumed
+
+def test_native_hold_concurrent_consumption_exactly_one_winner(owner, key):
+    token = issue_native_token(owner)
+    challenge = begin_native_vault_hold(token, PASSWORD, public(key))
+    signature = sign(key, challenge["message"])
+    start = Barrier(2)
+    def worker():
+        try:
+            start.wait(timeout=5)
+            return execute_native_vault_hold(token, challenge["nonce"], signature)
+        except SessionProofRefused:
+            return "refused"
+        finally:
+            connections.close_all()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(worker) for _ in range(2)]
+        assert sorted(f.result(timeout=15) for f in results) == ["held", "refused"]
+    assert D1VaultInventory.objects.filter(owner=owner, state="held").count() == 1
+
+
+@pytest.mark.parametrize("failure_model", [D1VaultInventory, D1SessionChallenge])
+def test_native_hold_rollback_is_atomic(owner, key, monkeypatch, failure_model):
+    D1VaultInventory.objects.create(owner=owner, state="legacy")
+    token = issue_native_token(owner)
+    challenge = begin_native_vault_hold(token, PASSWORD, public(key))
+    signature = sign(key, challenge["message"])
+    original = failure_model.save
+    def fail_after_write(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raise OperationalError("synthetic failure")
+    with monkeypatch.context() as m:
+        m.setattr(failure_model, "save", fail_after_write)
+        with pytest.raises(SessionProofRefused):
+            execute_native_vault_hold(token, challenge["nonce"], signature)
+    assert D1VaultInventory.objects.get(owner=owner).state == "legacy"
+    assert not D1SessionChallenge.objects.get(owner=owner).consumed
+    assert execute_native_vault_hold(token, challenge["nonce"], signature) == "held"
+
+
+def test_native_invalid_digest_refused_at_schema(owner, key):
+    token = issue_native_token(owner)
+    begin_native_session_proof(token, PASSWORD, public(key))
+    with pytest.raises(IntegrityError), transaction.atomic():
+        D1SessionChallenge.objects.filter(owner=owner).update(session_digest="bad")
