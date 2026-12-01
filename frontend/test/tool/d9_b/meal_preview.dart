@@ -59,8 +59,8 @@ class _MealPreviewState extends State<MealPreview> {
     QuantityKind.unknown => tr('Quantité inconnue','الكمية غير معروفة'),
     QuantityKind.natural => profile(r)!.portions.firstWhere(
       (p)=>p.id == r.portionId).label.forLocale(locale),
-    QuantityKind.grams => decimal(r.thousandths!) + ' g',
-    QuantityKind.millilitres => decimal(r.thousandths!) + ' mL',
+    QuantityKind.grams => '${decimal(r.thousandths!)} g',
+    QuantityKind.millilitres => '${decimal(r.thousandths!)} mL',
   };
 
   @override
@@ -137,7 +137,7 @@ class _MealPreviewState extends State<MealPreview> {
             visualDensity:VisualDensity.standard,
             tapTargetSize:MaterialTapTargetSize.padded,
             padding:const EdgeInsets.all(12)),
-          child:Text(selected ? '✓ '+label : label,textAlign:TextAlign.center))));
+          child:Text(selected ? '✓ $label' : label,textAlign:TextAlign.center))));
   }
   Widget title(String key,String label) => Text(label,key:ValueKey(key),
     style:const TextStyle(fontSize:17,fontWeight:FontWeight.w700));
@@ -177,14 +177,14 @@ class _MealPreviewState extends State<MealPreview> {
         'أضف ما تناولته. لا نقترح كمية تلقائيا.')),
       if (items.isEmpty) note(tr('Aucun aliment ajouté.','لم تضف أي طعام.')),
       for (final row in items) group([
-        title('line-'+row.id.toString(),name(row)),value(row),
+        title('line-${row.id}',name(row)),value(row),
         const SizedBox(height:8),
-        btn('edit-'+row.id.toString(),tr('Modifier la quantité','تعديل الكمية'),
+        btn('edit-${row.id}',tr('Modifier la quantité','تعديل الكمية'),
           row.foodId==null && row.unknownName==null ? null : ()=>edit(row)),
-        if (row.foodId==null) btn('rename-'+row.id.toString(),
+        if (row.foodId==null) btn('rename-${row.id}',
           tr('Modifier le nom','تعديل الاسم'),
           ()=>go('unknown',line:row.id,initial:row.unknownName??'')),
-        btn('remove-'+row.id.toString(),tr('Retirer cet aliment','إزالة هذا الطعام'),
+        btn('remove-${row.id}',tr('Retirer cet aliment','إزالة هذا الطعام'),
           () {lab.remove(s,row.id);}),
       ]),
       btn('add-food',tr('Ajouter un aliment','إضافة طعام'),()=>go('browse'),
@@ -195,9 +195,9 @@ class _MealPreviewState extends State<MealPreview> {
         title('favorites',tr('Mes favoris','المفضلة')),
         for (final id in fav) group([
           Text(food(id)),
-          btn('favorite-add-'+id,tr('Ajouter au repas','إضافة إلى الوجبة'),
+          btn('favorite-add-$id',tr('Ajouter au repas','إضافة إلى الوجبة'),
             items.any((r)=>r.foodId==id) ? null : () {lab.addKnown(s,id);}),
-          btn('favorite-remove-'+id,tr('Retirer des favoris','إزالة من المفضلة'),
+          btn('favorite-remove-$id',tr('Retirer des favoris','إزالة من المفضلة'),
             () {lab.setFavorite(s,id,false);}),
         ]),
       ],
@@ -223,12 +223,12 @@ class _MealPreviewState extends State<MealPreview> {
       if (items.isEmpty) note(tr('Aucun résultat. Ajoutez un aliment inconnu.',
         'لا توجد نتائج. أضف طعاما غير موجود.')),
       for (final item in items) group([
-        title('result-'+item.id,food(item.id)),
-        btn('add-'+item.id,tr('Ajouter au repas','إضافة إلى الوجبة'),
+        title('result-${item.id}',food(item.id)),
+        btn('add-${item.id}',tr('Ajouter au repas','إضافة إلى الوجبة'),
           rows.any((r)=>r.foodId==item.id) ? null : () {
             if (lab.addKnown(s,item.id)!=null) go('home');
           },primary:true),
-        btn('fav-'+item.id,favorites.contains(item.id) ?
+        btn('fav-${item.id}',favorites.contains(item.id) ?
           tr('Retirer des favoris','إزالة من المفضلة') :
           tr('Ajouter aux favoris','إضافة إلى المفضلة'),
           () {lab.setFavorite(s,item.id,!favorites.contains(item.id));},
@@ -275,7 +275,7 @@ class _MealPreviewState extends State<MealPreview> {
           ()=>choose(row,QuantityKind.millilitres),selected:mode==QuantityKind.millilitres),
       if(mode==QuantityKind.natural)
         for(final p in options)
-          btn('portion-'+p.id,p.label.forLocale(locale),
+          btn('portion-${p.id}',p.label.forLocale(locale),
             () {lab.setQuantity(s,row.id,QuantityKind.natural,portionId:p.id);},
             selected:row.portionId==p.id),
       if(mode==QuantityKind.grams || mode==QuantityKind.millilitres) ...[
