@@ -21,7 +21,7 @@ void main() {
   }
 
   test('invalid fixture epoch rejected', () {
-    expect(() => FeedbackFlow(const FeedbackContext(FixtureOwner.a, FixtureLanguage.fr, 0)),
+    expect(() => FeedbackFlow(FeedbackContext(FixtureOwner.a, FixtureLanguage.fr, 0)),
       throwsArgumentError);
   });
   test('default empty and no review', () {
@@ -99,7 +99,7 @@ void main() {
   });
   test('A to B to A never restores earlier draft', () {
     final p=prepare();
-    flow.changeContext(const FeedbackContext(FixtureOwner.b,FixtureLanguage.fr,2));
+    flow.changeContext(FeedbackContext(FixtureOwner.b,FixtureLanguage.fr,2));
     final a2=FeedbackContext(FixtureOwner.a,FixtureLanguage.fr,3);
     flow.changeContext(a2);
     cleared();
@@ -122,14 +122,14 @@ void main() {
   });
   test('stale context transition retires flow', () {
     prepare();
-    flow.changeContext(const FeedbackContext(FixtureOwner.b,FixtureLanguage.fr,2));
+    flow.changeContext(FeedbackContext(FixtureOwner.b,FixtureLanguage.fr,2));
     flow.changeContext(a);
     expect(flow.stage,FeedbackStage.retired);
     cleared();
   });
   test('old confirmation in new context fails closed', () {
     final p=prepare();
-    flow.changeContext(const FeedbackContext(FixtureOwner.b,FixtureLanguage.fr,2));
+    flow.changeContext(FeedbackContext(FixtureOwner.b,FixtureLanguage.fr,2));
     expect(confirm(p),Confirmation.denied);
     expect(flow.stage,FeedbackStage.retired);
     cleared();
@@ -164,7 +164,7 @@ void main() {
     flow.retire();
     cleared();
     flow.discard();
-    flow.changeContext(const FeedbackContext(FixtureOwner.b,FixtureLanguage.ar,2));
+    flow.changeContext(FeedbackContext(FixtureOwner.b,FixtureLanguage.ar,2));
     expect(flow.edit(category:FeedbackCategory.other,comment:'x'),isFalse);
     expect(confirm(p),Confirmation.denied);
     expect(flow.stage,FeedbackStage.retired);

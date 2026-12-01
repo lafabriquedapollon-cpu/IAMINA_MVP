@@ -8,7 +8,7 @@ enum FixtureOwner { a, b }
 enum FixtureLanguage { fr, ar }
 
 final class FeedbackContext {
-  const FeedbackContext(this.owner, this.language, this.epoch);
+  FeedbackContext(this.owner, this.language, this.epoch);
   final FixtureOwner owner;
   final FixtureLanguage language;
   final int epoch;
