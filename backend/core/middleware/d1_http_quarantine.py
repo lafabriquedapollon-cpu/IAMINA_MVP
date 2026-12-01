@@ -25,6 +25,13 @@ _ADMISSION = _ALLOWED | frozenset({
 })
 
 
+_WEBAUTHN = frozenset({
+    ("POST", "/api/v1/d1/webauthn/enroll/begin"),
+    ("POST", "/api/v1/d1/webauthn/enroll/finish"),
+    ("POST", "/api/v1/d1/webauthn/assert/begin"),
+    ("POST", "/api/v1/d1/webauthn/assert/finish"),
+})
+
 class D1HttpQuarantineMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -41,7 +48,9 @@ class D1HttpQuarantineMiddleware:
             return self.get_response(request)
         if (mode == "admission"
                 and request.path == request.path_info
-                and (request.method, request.path_info) in _ADMISSION):
+                and ((request.method, request.path_info) in _ADMISSION
+                     or (getattr(settings, "IAMINA_D1_WEBAUTHN_HTTP_ENABLED", False) is True
+                         and (request.method, request.path_info) in _WEBAUTHN))):
             response = self.get_response(request)
             response["Cache-Control"] = "no-store"
             response["X-Content-Type-Options"] = "nosniff"

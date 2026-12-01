@@ -151,3 +151,35 @@ test('Origin is not forwarded on legacy paths even when D1 configured', async ()
   }});
   assert.equal(res.statusCode,200);
 });
+
+
+test('WebAuthn proof paths require explicit opt-in, exact origin and actual bounded bytes', async () => {
+  const env={...D1_ENV,IAMINA_D1_WEBAUTHN_HTTP_ENABLED:'1'};
+  const paths=['d1/webauthn/enroll/begin','d1/webauthn/enroll/finish',
+               'd1/webauthn/assert/begin','d1/webauthn/assert/finish'];
+  for (const path of paths) {
+    const r=response();
+    await proxy(d1req(path),r,{env:D1_ENV,fetchImpl:()=>assert.fail('disabled path fetched')});
+    assert.equal(r.statusCode,403);
+    const data='x'.repeat(path.endsWith('/finish')?90000:100);
+    const ok=response();
+    await proxy(d1req(path,data),ok,{env,fetchImpl:async(url,opts)=>{
+      assert.equal(url,env.IAMINA_REVIEW_PREVIEW_API_BASE_URL+'/api/v1/'+path);
+      assert.equal(opts.headers.get('origin'),env.IAMINA_D1_WEB_ORIGIN);
+      assert.equal(opts.headers.get('cookie'),null);
+      assert.equal(opts.body.length,data.length);
+      assert.equal(opts.headers.get('content-length'),String(data.length));
+      return new Response('{"admissionAuthorized":false}',{status:200});
+    }});
+    assert.equal(ok.statusCode,200);
+    const tooLarge=response();
+    await proxy(d1req(path,'x'.repeat(path.endsWith('/finish')?98305:4097)),tooLarge,
+        {env,fetchImpl:()=>assert.fail('oversize fetched')});
+    assert.equal(tooLarge.statusCode,413);
+  }
+  for (const path of ['d1/./webauthn/enroll/begin','d1/webauthn/./assert/finish']) {
+    const r=response();
+    await proxy(d1req(path),r,{env,fetchImpl:()=>assert.fail('alias fetched')});
+    assert.equal(r.statusCode,403);
+  }
+});

@@ -9,6 +9,9 @@ const API_URL_PATTERN = /^https:\/\/iamina-certified-[a-z0-9-]+-achraf-benmoussa
 const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
 const D1_MAX_BODY = 4096;
 const D1_PROOF_PATHS = new Set(['d1/session/begin', 'd1/session/finish']);
+const D1_WEBAUTHN_PATHS = new Set(['d1/webauthn/enroll/begin', 'd1/webauthn/enroll/finish',
+  'd1/webauthn/assert/begin', 'd1/webauthn/assert/finish']);
+const D1_WEBAUTHN_MAX_FINISH = 98304;
 const D1_WEB_URL = /^iamina-review-[a-z0-9]{9}(?:-achraf-benmoussa-s-projects)?\.vercel\.app$/;
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
 const REQUEST_HEADERS = [
@@ -76,8 +79,12 @@ async function proxy(req, res, options = {}) {
   requested.searchParams.delete('forward');
   target.search = requested.searchParams.toString();
 
-  const proof = D1_PROOF_PATHS.has(relativePath);
-  if (!proof && D1_PROOF_PATHS.has(target.pathname.slice('/api/v1/'.length))) {
+  const webauthn = D1_WEBAUTHN_PATHS.has(relativePath);
+  const proof = D1_PROOF_PATHS.has(relativePath) || webauthn;
+  const normalized = target.pathname.slice('/api/v1/'.length);
+  const maxBody = webauthn && relativePath.endsWith('/finish') ? D1_WEBAUTHN_MAX_FINISH : D1_MAX_BODY;
+  if ((!proof && (D1_PROOF_PATHS.has(normalized) || D1_WEBAUTHN_PATHS.has(normalized))) ||
+      (webauthn && env.IAMINA_D1_WEBAUTHN_HTTP_ENABLED !== '1')) {
     fail(res, 403, 'D1 session transport refused');
     return;
   }
@@ -114,7 +121,7 @@ async function proxy(req, res, options = {}) {
   const hasBody = !['GET', 'HEAD'].includes(method);
   const opts = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(20000) };
   if (proof) {
-    // Only these two requests are buffered, with a hard byte limit. This
+    // Only the exact proof requests are buffered, with a hard byte limit. This
     // gives Django an exact body length rather than an unbounded stream.
     const chunks = [];
     let size = 0;
@@ -122,7 +129,7 @@ async function proxy(req, res, options = {}) {
       for await (const value of req) {
         const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
         size += chunk.length;
-        if (size > D1_MAX_BODY) {
+        if (size > maxBody) {
           fail(res, 413, 'D1 session request too large');
           return;
         }

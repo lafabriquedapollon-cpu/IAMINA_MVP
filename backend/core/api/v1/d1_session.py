@@ -79,11 +79,11 @@ def _no_duplicates(pairs):
     return result
 
 
-def _payload(request, keys):
+def _payload(request, keys, *, maximum=_MAX_BODY):
     _require(request.META.get("CONTENT_TYPE") == "application/json")
     length = request.META.get("CONTENT_LENGTH", "")
-    _require(type(length) is str and re.fullmatch(r"[1-9][0-9]{0,3}", length) is not None
-             and int(length) <= _MAX_BODY)
+    _require(type(length) is str and re.fullmatch(r"[1-9][0-9]{0,4}", length) is not None
+             and int(length) <= maximum)
     raw = request.read(int(length) + 1)
     _require(len(raw) == int(length))
     try:
