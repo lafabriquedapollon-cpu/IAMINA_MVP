@@ -77,6 +77,10 @@ async function proxy(req, res, options = {}) {
   target.search = requested.searchParams.toString();
 
   const proof = D1_PROOF_PATHS.has(relativePath);
+  if (!proof && D1_PROOF_PATHS.has(target.pathname.slice('/api/v1/'.length))) {
+    fail(res, 403, 'D1 session transport refused');
+    return;
+  }
   if (proof) {
     // The server owns the immutable Web origin. No client-selected host,
     // origin wildcard, query parameters or alternate proof method.

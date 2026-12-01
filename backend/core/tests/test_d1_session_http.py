@@ -226,3 +226,17 @@ def test_erasure_remains_available_without_probe(identity, key):
     assert not get_user_model().objects.filter(pk=user_id).exists()
     assert not D1SessionChallenge.objects.filter(owner_id=user_id).exists()
     assert complete(token, key, challenge).status_code == 403
+
+def test_fallback_signing_key_is_not_d1_authority(identity, key):
+    from core.native_auth import verify_native_token
+    old = "synthetic-old-signing-domain-" + "a" * 48
+    new = "synthetic-new-signing-domain-" + "b" * 48
+    with override_settings(SECRET_KEY=old, SECRET_KEY_FALLBACKS=[]):
+        token = issue_native_token(identity)
+    with override_settings(SECRET_KEY=new, SECRET_KEY_FALLBACKS=[old]):
+        # Compatibility for the legacy verifier does not confer D1 authority.
+        assert verify_native_token(token).pk == identity.pk
+        assert post(BEGIN, {"password": PASSWORD, "publicKey": pub(key)}, token).status_code == 403
+        assert not D1SessionChallenge.objects.exists()
+        fresh = issue_native_token(identity)
+        assert begin(fresh, key)["admissionAuthorized"] is False

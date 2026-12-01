@@ -115,6 +115,7 @@ test('D1 proof forwards only exact immutable origin and measured body length', a
 test('D1 proof refuses missing configuration, alternate origin/method/query and bearer', async () => {
   const cases = [
     [d1req(), ENV],
+    [d1req('d1/./session/begin'), D1_ENV],
     [d1req(), {...D1_ENV, VERCEL_URL:'iamina-review.vercel.app'}],
     [d1req(), {...D1_ENV, IAMINA_D1_WEB_ORIGIN:'https://evil.example.invalid'}],
   ];

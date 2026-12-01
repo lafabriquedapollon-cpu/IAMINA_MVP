@@ -44,7 +44,10 @@ def decode_native_identity(token: str, *, require_session: bool = False) -> Nati
     if not isinstance(token, str) or not token.startswith(_TOKEN_PREFIX):
         raise NativeTokenError("invalid_native_token")
 
-    signer = signing.TimestampSigner(salt=_TOKEN_SALT)
+    # D1 must not inherit a previous signing domain through key fallbacks.
+    # Ordinary legacy authentication retains its existing compatibility policy.
+    signer = signing.TimestampSigner(salt=_TOKEN_SALT,
+                                     fallback_keys=[] if require_session else None)
     max_age = getattr(
         settings,
         "NATIVE_AUTH_TOKEN_MAX_AGE_SECONDS",
