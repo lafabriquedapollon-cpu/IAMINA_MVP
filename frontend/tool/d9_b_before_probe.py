@@ -34,11 +34,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
     assert font_receipt["source_sha"] == SOURCE
     expected_fonts = {"/" + item["local_path"]: item["font_sha256"] for item in font_receipt["fonts"]}
     assert len(expected_fonts) == 6
-    assert sum(item["digest_pinned"] for item in font_receipt["fonts"]) == 4
-    assert {item["observed_path_sha256"] for item in font_receipt["fonts"] if not item["digest_pinned"]} == {
-        "433e5fdd5ffd993a78ce7b5895118216e5dcc4c2825d69bceac1b4166a86d17e",
-        "67e864200c640522db7faa639756473c84566ad2ffe6208b414ba5e9ec817e3e",
-    }
+    assert all(item["digest_pinned"] for item in font_receipt["fonts"])
     for path, digest in expected_fonts.items():
         assert hashlib.sha256((ROOT / path.lstrip('/')).read_bytes()).hexdigest() == digest
     def guard(route):

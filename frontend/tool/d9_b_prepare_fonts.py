@@ -24,8 +24,10 @@ EXPECTED = (
      "e4b7e47d39dc977a198121b39c448c698a5ccb33f14a48d945e25d122f6904e8"),
     ("/qa-font-fallback/", "c0a7d556f8a9ac7c7380827a94a9d5dde570837ad046e98e4a20094836b881c6",
      "53251baf8845f9b2c35517a8d157b76aa80ab871fa9848ff2374c7f5f0e4ef97"),
-    ("/qa-font-fallback/", "433e5fdd5ffd993a78ce7b5895118216e5dcc4c2825d69bceac1b4166a86d17e", None),
-    ("/qa-font-fallback/", "67e864200c640522db7faa639756473c84566ad2ffe6208b414ba5e9ec817e3e", None),
+    ("/qa-font-fallback/", "433e5fdd5ffd993a78ce7b5895118216e5dcc4c2825d69bceac1b4166a86d17e",
+     "928e12b560823ba9fe0de01abbdbf35c40fb4c4f27700d4b27b884240df84e1a"),
+    ("/qa-font-fallback/", "67e864200c640522db7faa639756473c84566ad2ffe6208b414ba5e9ec817e3e",
+     "ff36706720fd0d853059b1025d7d0928fa71d9eba8fd2a4afe86191fc3657eef"),
 )
 LIMIT = 8 * 1024 * 1024
 registry_bytes = REGISTRY.read_bytes()
@@ -67,13 +69,7 @@ for family, suffix, prefix, path_digest, pinned in resolved:
     else:
         assert data[:4] in (b"\x00\x01\x00\x00", b"OTTO")
     digest = hashlib.sha256(data).hexdigest()
-    if pinned is not None:
-        assert digest == pinned, ("font integrity mismatch", family)
-    else:
-        assert path_digest in {
-            "433e5fdd5ffd993a78ce7b5895118216e5dcc4c2825d69bceac1b4166a86d17e",
-            "67e864200c640522db7faa639756473c84566ad2ffe6208b414ba5e9ec817e3e",
-        }
+    assert pinned is not None and digest == pinned, ("font integrity mismatch", family)
     out = ROOT / "qa-font-fallback" / suffix
     assert out.resolve().is_relative_to(ROOT.resolve())
     out.parent.mkdir(parents=True, exist_ok=True)
