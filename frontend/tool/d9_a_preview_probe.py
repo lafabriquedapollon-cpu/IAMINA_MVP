@@ -38,7 +38,7 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
     font_receipt = json.loads((PROOF / "font-preparation.json").read_text())
     assert font_receipt["source_sha"] == SOURCE
     expected_fonts = {"/" + item["local_path"]: item["font_sha256"] for item in font_receipt["fonts"]}
-    assert len(expected_fonts) == 3
+    assert len(expected_fonts) == 4
     for path, digest in expected_fonts.items():
         assert hashlib.sha256((ROOT / path.lstrip('/')).read_bytes()).hexdigest() == digest
     def guard(route):
@@ -246,9 +246,15 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
                 wait('editor')
                 observe_exact()
                 click('mode-natural')
+                # The model clears synchronously; the old EditableText is
+                # removed on the following Flutter frame. Observe the actual
+                # transition before checking the empty form.
+                wait('editor',False)
+                wait('options')
                 empty()
                 click('mode-measured')
                 wait('editor')
+                wait('options',False)
                 empty()
                 fill(raw)
                 observe_exact()

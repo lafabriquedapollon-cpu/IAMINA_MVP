@@ -1,4 +1,4 @@
-"""Stage three attested static fallback resources for isolated QA only.
+"""Stage four attested static fallback resources for isolated QA only.
 Resolve only observed path digests against the pinned SDK registry.
 No patient input, browser egress, or production bootstrap changes.
 """
@@ -18,8 +18,11 @@ REGISTRY_SHA = "943175bcbce99ea2655d021008fa75dbcced31e5ee207203bada3d133e46e887
 EXPECTED = (
     ("/s/", "ecf64eb5fc71b541c9cd1d82fa2ba3086a57464162d3c47d2c4fab58c2bfbb22",
      "1880e91255718a7d7b4587a5525bc46b2e37b32d788850f09cc1bdf2ffd74851"),
-    ("/qa-font-fallback/", "084b51064b5864d53467a6c88915a9af29da79514ab7f034b3d318e655a22b48", None),
-    ("/qa-font-fallback/", "015a7409a30a4b7b9652c1653287223b7338eb9c9db21468e22c1f9f8b82692a", None),
+    ("/qa-font-fallback/", "084b51064b5864d53467a6c88915a9af29da79514ab7f034b3d318e655a22b48",
+     "08202e258ea583254c036cff46a7077bb5af4f82c41a6c0a6775f6e44d99f1aa"),
+    ("/qa-font-fallback/", "015a7409a30a4b7b9652c1653287223b7338eb9c9db21468e22c1f9f8b82692a",
+     "e4b7e47d39dc977a198121b39c448c698a5ccb33f14a48d945e25d122f6904e8"),
+    ("/qa-font-fallback/", "c0a7d556f8a9ac7c7380827a94a9d5dde570837ad046e98e4a20094836b881c6", None),
 )
 LIMIT = 8 * 1024 * 1024
 registry_bytes = REGISTRY.read_bytes()
@@ -54,7 +57,7 @@ for family, suffix, prefix, path_digest, pinned in resolved:
         data = response.read(LIMIT + 1)
     assert 12 < len(data) <= LIMIT
     total += len(data)
-    assert total <= 3 * LIMIT
+    assert total <= len(EXPECTED) * LIMIT
     if suffix.endswith(".woff2"):
         assert data[:4] == b"wOF2"
         assert struct.unpack_from(">I", data, 8)[0] == len(data)
