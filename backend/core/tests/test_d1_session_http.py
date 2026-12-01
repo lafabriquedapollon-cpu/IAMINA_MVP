@@ -2,6 +2,8 @@
 import base64
 import hashlib
 import json
+from fnmatch import fnmatchcase
+from unittest.mock import Mock
 
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
@@ -212,20 +214,69 @@ def test_legacy_routes_still_fenced_and_withdrawal_available(identity):
     assert not D1VaultInventory.objects.exists()
 
 
-def test_erasure_remains_available_without_probe(identity, key):
+def test_erasure_remains_available_without_probe(identity, key, monkeypatch):
+    from django.core.cache import cache
+    from media.documents import pending_cache
+
     token = login(identity)
     challenge = begin(token, key)
-    # Erasure is an explicit account right, not a positive vault operation.
-    # This generated native identity has no Firebase linkage.
+    # Erasure is an account right, not a positive vault operation. The
+    # PostgreSQL-only job has no Redis service; exercise real purge logic
+    # against an explicit synthetic Redis connection at its I/O boundary.
     user_id = identity.pk
+    other = account("d1-http-erasure-other")
+    own_key = cache.make_key(f"pulper:pending:{user_id}:synthetic").encode("ascii")
+    other_key = cache.make_key(f"pulper:pending:{other.pk}:synthetic").encode("ascii")
+    keys = {own_key, other_key}
+    redis = Mock()
+    redis.scan_iter.side_effect = lambda *, match, count: iter(
+        sorted(k for k in keys if fnmatchcase(k.decode("ascii"), match)))
+
+    def delete(*selected):
+        count = len(keys.intersection(selected))
+        keys.difference_update(selected)
+        return count
+
+    redis.delete.side_effect = delete
+    get_connection = Mock(return_value=redis)
+    monkeypatch.setattr(pending_cache, "get_redis_connection", get_connection)
+    assert not D1SessionChallenge.objects.get(owner_id=user_id).consumed
     response = Client().delete("/api/v1/account",
         data=json.dumps({"confirm": "DELETE MY ACCOUNT"}),
         content_type="application/json", HTTP_AUTHORIZATION="Bearer " + token,
         secure=True)
     assert response.status_code == 200, response.content
+    get_connection.assert_called_once_with("default")
+    redis.scan_iter.assert_called_once_with(
+        match=cache.make_key(f"pulper:pending:{user_id}:*"), count=100)
+    redis.delete.assert_called_once_with(own_key)
+    assert keys == {other_key}
+    assert get_user_model().objects.filter(pk=other.pk).exists()
     assert not get_user_model().objects.filter(pk=user_id).exists()
     assert not D1SessionChallenge.objects.filter(owner_id=user_id).exists()
     assert complete(token, key, challenge).status_code == 403
+
+
+def test_erasure_cleanup_failure_preserves_account_and_challenge(identity, key, monkeypatch):
+    from media.documents import pending_cache
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+
+    token = login(identity)
+    challenge = begin(token, key)
+    user_id = identity.pk
+    redis = Mock()
+    redis.scan_iter.side_effect = RedisTimeoutError("synthetic cache unavailable")
+    monkeypatch.setattr(pending_cache, "get_redis_connection", Mock(return_value=redis))
+    response = Client().delete("/api/v1/account",
+        data=json.dumps({"confirm": "DELETE MY ACCOUNT"}),
+        content_type="application/json", HTTP_AUTHORIZATION="Bearer " + token,
+        secure=True)
+    assert response.status_code == 500
+    assert get_user_model().objects.filter(pk=user_id).exists()
+    stored = D1SessionChallenge.objects.get(owner_id=user_id)
+    assert stored.nonce == challenge["nonce"] and not stored.consumed
+    redis.delete.assert_not_called()
+
 
 def test_fallback_signing_key_is_not_d1_authority(identity, key):
     from core.native_auth import verify_native_token
