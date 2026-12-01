@@ -115,6 +115,7 @@ Map<String,Object?> inspect() {
     final key=w.key;
     if (key is ValueKey<String> && (key.value.startsWith('d2-') || key.value=='amina-page-exit' || key.value=='d8-home')) name=key.value;
     if (w is AlertDialog) name='dialog';
+    if (w is ListView) name='scrollViewport';
     if (w is FilledButton && w.child is Text) name='button:${(w.child as Text).data}';
     if (w is TextButton && w.child is Text && name==null) name='button:${(w.child as Text).data}';
     if (w is OutlinedButton && w.child is Text) name='button:${(w.child as Text).data}';

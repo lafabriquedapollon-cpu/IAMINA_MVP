@@ -53,9 +53,12 @@ def exercise(browser,origin,lang,w,h,mode,large=False):
         wait(key)
         for _ in range(12):
             r=ui()[key];x=r["x"]+r["w"]/2;y=r["y"]+r["h"]/2
-            if 1<x<w-1 and 1<y<h-1:break
-            page.mouse.move(w/2,h/2);page.mouse.wheel(0, max(-450,min(450,y-h/2)));page.wait_for_timeout(200)
-        assert 1<x<w-1 and 1<y<h-1,(key,r)
+            view=ui().get("scrollViewport") if key not in ("amina-page-exit",) and not key.startswith("button:") else None
+            top=max(0,view["y"]) if view else 0
+            bottom=min(h,view["y"]+view["h"]) if view else h
+            if 1<x<w-1 and top+8<y<bottom-8:break
+            page.mouse.move(w/2,(top+bottom)/2);page.mouse.wheel(0,max(-450,min(450,y-(top+bottom)/2)));page.wait_for_timeout(250)
+        assert 1<x<w-1 and top+8<y<bottom-8,(key,r,view)
         assert r.get("enabled") is not False,(key,r)
         if w<600:page.touchscreen.tap(x,y)
         else:page.mouse.click(x,y)
@@ -164,5 +167,6 @@ def main():
             assert hashlib.sha256((PROOF/f["file"]).read_bytes()).hexdigest()==f["sha256"]
     print(f"D8_OBSERVATIONS source={SOURCE} product={PRODUCT} engine={ENGINE} cases={len(results)} completed={sum(r['result']=='PASS' for r in results)} stale={sum(r.get('observation')=='STALE' for r in results)} frames={sum(len(r['frames']) for r in results)}",flush=True)
     assert all(r["result"]=="PASS" for r in results),[(r["case"],r.get("error")) for r in results if r["result"]!="PASS"]
-    # Baseline only: stale race outcomes are recorded, never certification.
+    assert sum(r.get("observation")=="FRESH" for r in results)==4, [(r["case"],r.get("observation")) for r in results if r["mode"].startswith("race")]
+    print(f"D8_FRESHNESS_GATE_PASS source={SOURCE} engine={ENGINE} races=4/4",flush=True)
 if __name__=="__main__":main()
