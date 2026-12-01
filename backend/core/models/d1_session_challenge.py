@@ -1,4 +1,4 @@
-"""One current, non-authorizing D1 session proof challenge per owner."""
+"""One current, operation-scoped D1 challenge per owner."""
 from django.conf import settings
 from django.db import models
 
@@ -11,6 +11,13 @@ class D1SessionChallenge(models.Model):
     auth_version = models.PositiveIntegerField()
     expires_at = models.DateTimeField()
     consumed = models.BooleanField(default=False)
+    scope = models.CharField(max_length=16, default="probe")
 
     class Meta:
         app_label = "core"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(scope__in=("probe", "vault_hold")),
+                name="core_d1_session_scope_valid",
+            ),
+        ]

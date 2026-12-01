@@ -17,6 +17,21 @@ class InventoryRefused(Exception):
     pass
 
 
+def _record_negative_locked(owner_id: int, state: str) -> str:
+    """Internal shared mutation; caller must hold the owner row lock."""
+    if not connection.in_atomic_block or state not in _RANK:
+        raise InventoryRefused("D1_INVENTORY_REFUSED")
+    row, _ = D1VaultInventory.objects.select_for_update().get_or_create(
+        owner_id=owner_id, defaults={"state": state},
+    )
+    if row.state not in _RANK:
+        raise InventoryRefused("D1_INVENTORY_REFUSED")
+    if _RANK[state] > _RANK[row.state]:
+        row.state = state
+        row.save(update_fields=["state", "updated_at"])
+    return row.state
+
+
 def record_negative_observation(owner_id: int, state: str) -> str:
     """Record an internal observation, never downgrade it; return after commit."""
     if (type(owner_id) is not int or owner_id <= 0
@@ -34,15 +49,7 @@ def record_negative_observation(owner_id: int, state: str) -> str:
                 cursor.execute("SET LOCAL statement_timeout = '4s'")
             # Serialize creation even when the inventory row is absent.
             user_model.objects.select_for_update().only("pk").get(pk=owner_id)
-            row, _ = D1VaultInventory.objects.select_for_update().get_or_create(
-                owner_id=owner_id, defaults={"state": state},
-            )
-            if row.state not in _RANK:
-                raise InventoryRefused("D1_INVENTORY_REFUSED")
-            if _RANK[state] > _RANK[row.state]:
-                row.state = state
-                row.save(update_fields=["state", "updated_at"])
-            result = row.state
+            result = _record_negative_locked(owner_id, state)
         return result
     except (DatabaseError, user_model.DoesNotExist):
         raise InventoryRefused("D1_INVENTORY_REFUSED") from None

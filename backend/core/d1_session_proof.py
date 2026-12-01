@@ -1,9 +1,10 @@
-"""Internal proof experiment; no route, bearer, WebAuthn or vault authority.
+"""Internal operation-scoped possession proof; no HTTP or positive admission.
 
-The caller must not expose these functions until origin binding, request
-limits, reauthentication UX, rate limiting, cleanup and release review
-are implemented. Only native credentials and an ephemeral session public
-key are accepted. A successful verification authorizes NOTHING.
+The probe consumes a challenge without granting authority. The only bound
+operation is the restrictive transition of the existing negative inventory to
+held. This is not a vault lease, a WebAuthn attestation, or a patient grant.
+Do not expose until origin binding, request limits, reauthentication UX, rate
+limiting, cleanup, confinement of legacy paths and release review are complete.
 """
 import hashlib
 import json
@@ -19,9 +20,12 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
 from django.db import DatabaseError, connection, transaction
 
+from core.d1_vault_inventory import InventoryRefused, _record_negative_locked
 from core.models import BasePatientProfile, D1SessionChallenge
 
-_PURPOSE = "IAMINA-D1-SESSION-PROOF-EXPERIMENT-V1"
+_PURPOSE = "IAMINA-D1-OPERATION-PROOF-V2"
+_PROBE = "probe"
+_HOLD = "vault_hold"
 _NONCE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -94,13 +98,14 @@ def _now():
 
 def _message(row):
     # Exact canonical bytes, reconstructed by server on consumption.
-    return json.dumps([_PURPOSE, row.owner_id, row.auth_version, row.nonce,
+    return json.dumps([_PURPOSE, row.scope, row.owner_id, row.auth_version, row.nonce,
                        hashlib.sha256(bytes(row.public_key)).hexdigest()],
                       separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def begin_session_proof(owner_id, password, public_key):
-    """Recheck current native password; replace any previous challenge."""
+def _begin(owner_id, password, public_key, scope):
+    """Recheck native password and persist the exact permitted scope."""
+    _require(scope in (_PROBE, _HOLD))
     _require(type(password) is str and 0 < len(password) <= 1024)
     _public_key(public_key)
 
@@ -112,20 +117,32 @@ def begin_session_proof(owner_id, password, public_key):
             defaults={"nonce": secrets.token_hex(32), "public_key": public_key,
                       "auth_version": profile.auth_token_version,
                       "expires_at": _now() + timedelta(seconds=60),
-                      "consumed": False},
+                      "consumed": False, "scope": scope},
         )
         return {"nonce": row.nonce, "message": _message(row)}
     return _locked(owner_id, work)
 
 
-def verify_session_proof(owner_id, nonce, signature):
-    """Consume a proof once, after durable commit; never return a credential."""
+def begin_session_proof(owner_id, password, public_key):
+    """Issue a non-authorizing probe only."""
+    return _begin(owner_id, password, public_key, _PROBE)
+
+
+def begin_vault_hold(owner_id, password, public_key):
+    """Issue a proof solely for the irreversible negative inventory hold."""
+    return _begin(owner_id, password, public_key, _HOLD)
+
+
+def _consume(owner_id, nonce, signature, scope):
+    """Consume the exact scope and its fixed effect in one durable transaction."""
+    _require(scope in (_PROBE, _HOLD))
     _require(type(nonce) is str and _NONCE.fullmatch(nonce) is not None)
     _require(type(signature) is bytes and len(signature) == 64)
 
     def work(user, profile):
         row = D1SessionChallenge.objects.select_for_update().get(owner_id=user.pk)
-        _require(not row.consumed and secrets.compare_digest(row.nonce, nonce)
+        _require(row.scope == scope and not row.consumed
+                 and secrets.compare_digest(row.nonce, nonce)
                  and row.auth_version == profile.auth_token_version
                  and _now() < row.expires_at)
         key = _public_key(bytes(row.public_key))
@@ -136,7 +153,29 @@ def verify_session_proof(owner_id, nonce, signature):
         except (InvalidSignature, ValueError):
             raise SessionProofRefused("D1_SESSION_PROOF_REFUSED") from None
         _require(_now() < row.expires_at)
+        result = True
+        if scope == _HOLD:
+            # No arbitrary callback or caller-selected state. Identity, profile
+            # and challenge are locked; this shares the same owner lock as
+            # the existing internal observation writer.
+            try:
+                result = _record_negative_locked(user.pk, "held")
+            except InventoryRefused:
+                raise SessionProofRefused("D1_SESSION_PROOF_REFUSED") from None
+            _require(result == "held")
+        _require(_now() < row.expires_at)
         row.consumed = True
         row.save(update_fields=["consumed"])
-        return True
+        _require(_now() < row.expires_at)
+        return result
     return _locked(owner_id, work)
+
+
+def verify_session_proof(owner_id, nonce, signature):
+    """Consume only a non-authorizing probe; never return a credential."""
+    return _consume(owner_id, nonce, signature, _PROBE)
+
+
+def execute_vault_hold(owner_id, nonce, signature):
+    """Commit a restrictive hold; never mint positive admission or a lease."""
+    return _consume(owner_id, nonce, signature, _HOLD)
