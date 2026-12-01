@@ -83,10 +83,34 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
     require(await refuse(b.read()),'retired lifecycle');
     live=true;
     require(await refuse(journal.open({owner:2345,credential,operationId:op,isPending:()=>true,isSession:()=>true})),'wrong owner denied');
-    const c=await open();require((await c.read())[0].unit==='mmol/L','unchanged journal');await c.retire();
-    return {signedReceipt:true,prf:true,empty:true,mutation:true,reopen:true,negativeCases:7,counter:true};
+    const c=await open();require((await c.read())[0].unit==='mmol/L','unchanged journal');
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    require(await refuse(c.read()),'BFCache return cannot resurrect old lease');
+    await c.retire();
+    const d=await open();
+    document.dispatchEvent(new Event('freeze'));
+    document.dispatchEvent(new Event('resume'));
+    require(await refuse(d.read()),'resume cannot resurrect frozen lease');
+    await d.retire();
+    const e=await open();
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    try{document.dispatchEvent(new Event('visibilitychange'));}
+    finally{delete document.visibilityState;}
+    require(document.visibilityState==='visible','restored visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    require(await refuse(e.read()),'hidden then visible must retire old lease');
+    await e.retire();
+    const aborted=journal.open({owner,credential,operationId:op,isPending:()=>true,isSession:()=>true});
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    require(await refuse(aborted),'page suspension cancels pending acquisition');
+    require(await refuse(journal.open({owner,credential,operationId:op,isPending:()=>true,isSession:()=>false})),'inactive session cannot acquire');
+    const fresh=await open();
+    require((await fresh.read())[0].unit==='mmol/L','fresh acquisition remains possible');
+    await fresh.retire();
+    return {signedReceipt:true,prf:true,empty:true,mutation:true,reopen:true,negativeCases:12,counter:true};
   });
-  assert.deepEqual(result,{signedReceipt:true,prf:true,empty:true,mutation:true,reopen:true,negativeCases:7,counter:true});
+  assert.deepEqual(result,{signedReceipt:true,prf:true,empty:true,mutation:true,reopen:true,negativeCases:12,counter:true});
   assert.deepEqual(unexpected,[]);
   console.log('D1_QUALIFICATION_PRF_JOURNAL_PASS signed qualification receipt / actual virtual PRF / durable counter / empty encrypted journal / mutation / reopen / refusals / zero egress');
  }finally{await browser.close();}

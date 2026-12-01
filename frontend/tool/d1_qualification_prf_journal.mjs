@@ -52,14 +52,14 @@ export function createQualificationPrfJournal({verificationKey}){
     verificationKey.usages.includes('verify'));
   const store=createQualificationJournalStore(),used=new Set();
   const live=fn=>typeof fn==='function'&&fn()===true&&document.visibilityState==='visible';
-  const pending=fn=>require(live(fn));
   function ctx(owner,credential,operationId){
     require(pos(owner)&&hex(operationId));
     return Object.freeze({owner,binding:binding(credential),operationId});
   }
   async function initialize({owner,credential,token,reservation,redemption,isPending}){
+    const gate=lifecycle();
     try{
-      pending(isPending);
+      require(gate.current(isPending));
       require(typeof token==='string'&&token.length<=4096&&/^iamina\.[A-Za-z0-9_.:-]+$/.test(token));
       const c=credentialSnapshot(credential);
       require(keys(reservation,['operationId','ticket','signature'])&&
@@ -76,7 +76,7 @@ export function createQualificationPrfJournal({verificationKey}){
         pos(r[11])&&r[11]>=t[9]&&r[11]<r[12]&&r[12]===t[10]);
       const start=Date.now(),mono=performance.now();
       require(start>=r[11]&&start<t[10]);
-      const fresh=()=>live(isPending)&&Date.now()>=start&&Date.now()<t[10]&&
+      const fresh=()=>gate.current(isPending)&&Date.now()>=start&&Date.now()<t[10]&&
         performance.now()-mono<t[10]-start;
       const sessionDigest=await sha(enc.encode(JSON.stringify(['IAMINA-D1-HTTP-SESSION-V1',ORIGIN,token])));
       const digest=await credentialDigest(c);
@@ -93,18 +93,55 @@ export function createQualificationPrfJournal({verificationKey}){
       key=null;require(fresh());
       return Object.freeze({operationId:op,qualificationInitialized:true,admissionAuthorized:false});
     }catch(_){throw fail();}
+    finally{await gate.close();}
+  }
+  // A page suspension is terminal for this acquisition, even if visibility
+  // becomes visible again before the next read. No restoration of a lease
+  // from BFCache, and no reliance on asynchronous unload completing.
+  function lifecycle(){
+    let stopped=false,lease=null;
+    const detach=()=>{
+      document.removeEventListener('visibilitychange',visibility);
+      document.removeEventListener('freeze',stop);
+      window.removeEventListener('pagehide',stop);
+    };
+    const stop=()=>{
+      stopped=true;
+      detach();
+      if(lease)void lease.retire().catch(()=>{});
+    };
+    const visibility=()=>{if(document.visibilityState!=='visible')stop();};
+    document.addEventListener('visibilitychange',visibility);
+    document.addEventListener('freeze',stop);
+    window.addEventListener('pagehide',stop);
+    return {
+      current:fn=>!stopped&&live(fn),
+      attach:value=>{lease=value;if(stopped)stop();},
+      close:async()=>{stopped=true;detach();if(lease)await lease.retire();},
+    };
   }
   async function open({owner,credential,operationId,isPending,isSession}){
+    const gate=lifecycle();
     try{
-      pending(isPending);
+      const waiting=()=>gate.current(isPending)&&gate.current(isSession);
+      require(waiting());
       const c=credentialSnapshot(credential),context=ctx(owner,c,operationId);
-      let key=await derivePrfWithDurableCounter({credential:c,owner,isPending:()=>live(isPending)});
-      pending(isPending);
-      const lease=await store.open(key,context,()=>live(isPending),()=>live(isSession));
+      let key=await derivePrfWithDurableCounter({credential:c,owner,isPending:waiting});
+      require(waiting());
+      const lease=await store.open(key,context,waiting,()=>gate.current(isSession));
       key=null;
-      if(!live(isPending)){await lease.retire();throw fail();}
-      return lease;
-    }catch(_){throw fail();}
+      gate.attach(lease);
+      require(waiting());
+      const use=async fn=>{
+        try{return await fn();}
+        catch(_){await gate.close();throw fail();}
+      };
+      return Object.freeze({
+        read:()=>use(lease.read),
+        mutate:op=>use(()=>lease.mutate(op)),
+        retire:()=>gate.close(),
+      });
+    }catch(_){await gate.close();throw fail();}
   }
   return Object.freeze({initialize,open});
 }
