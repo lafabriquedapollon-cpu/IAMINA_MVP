@@ -223,6 +223,46 @@ else:
         refused(req(HTTP_FORWARDED=hostile, HTTP_X_FORWARDED_HOST="attacker.invalid"), "BOUNDARY_FORWARDED_HOST")
         refused(req(HTTP_FORWARDED=hostile, HTTP_X_FORWARDED_PROTO="https,http"), "BOUNDARY_FORWARDED_PROTO")
     print("PHYSICAL_FORWARDED_POLICY_PASS 19")
+    # The standalone package has no product authentication or clinical routes.
+    # Generate an old-format signed bearer using an independent synthetic key.
+    # This is not a real product credential and never leaves the subprocess.
+    from django.core.signing import TimestampSigner
+    signer = TimestampSigner(key="synthetic-old-domain-" + "a"*48,
+                             salt="iamina.native-auth.v1", fallback_keys=[])
+    signed = signer.sign_object({"uid": 900001, "v": 0}, compress=True)
+    assert signer.unsign_object(signed, max_age=60) == {"uid": 900001, "v": 0}
+    old_headers = {"HTTP_AUTHORIZATION": "Bearer iamina." + signed,
+                   "HTTP_X_CLIENT_VERSION": "999.0.0",
+                   "HTTP_X_IAMINA_VAULT_VERSION": "2"}
+    count_legacy = 0
+    with patch.object(web, "lab", side_effect=AssertionError("legacy reached lab")) as forbidden:
+        for path, method in (
+            ("/api/v1/auth/login", "POST"),
+            ("/api/v1/logs", "GET"),
+            ("/api/v1/logs/batch", "POST"),
+            ("/api/v1/account/consent", "DELETE"),
+            ("/api/v1/account/ai-feature-intents", "GET"),
+        ):
+            result = client.generic(method, path, data=b"{}", content_type="application/json",
+                                    secure=True, **old_headers)
+            assert result.status_code == 404, (method, path, result.status_code)
+            count_legacy += 1
+        for action in ("enroll-begin", "begin", "finish", "provision"):
+            for site, request_origin in (
+                ("same-origin", origin), ("cross-site", "https://old.example.invalid"),
+                ("same-origin", "https://old.example.invalid"),
+            ):
+                result = client.post("/physical/" + action, data="{}",
+                                     content_type="application/json", secure=True,
+                                     HTTP_ORIGIN=request_origin, HTTP_SEC_FETCH_SITE=site,
+                                     **old_headers)
+                assert result.status_code == 403, (action, site, result.status_code)
+                assert result.json() == {"error": "D1_PHYSICAL_LAB_REFUSED"}
+                assert result["Cache-Control"] == "no-store"
+                count_legacy += 1
+        forbidden.assert_not_called()
+    assert count_legacy == 17
+    print("PHYSICAL_LEGACY_BOUNDARY_PASS 17")
 
     # Actual enroll-begin path, using only synthetic keys and fake DB cursors.
     # The package-level real DB connection veto above remains in force.
@@ -399,6 +439,9 @@ cases = {
     "production": {**base, "VERCEL_ENV": "production"},
     "wrong_db": {**base, "DATABASE_URL": "postgresql://owner:unused@wrong.test/other"},
     "missing_issuer": {k:v for k,v in base.items() if k != "IAMINA_PHYSICAL_ISSUER_PKCS8"},
+    "wrong_db_host_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace("ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech", "wrong.example.invalid")},
+    "wrong_db_role_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace("d1_physical_runtime:", "synthetic_old_runtime:")},
+    "wrong_db_name_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace("/iamina_physical_lab?", "/synthetic_old_database?")},
 }
 # Refuse weakened or caller-selected trust, even before the pinned override.
 for name, query in (
@@ -431,12 +474,13 @@ for name, config in cases.items():
     assert result.returncode == 0, (name, result.stderr)
     lines = result.stdout.strip().splitlines()
     if name == "valid":
-        assert len(lines) == 5 and lines[:4] == [
+        assert len(lines) == 6 and lines[:5] == [
             "PHYSICAL_ASSET_DIAGNOSTICS_PASS 13", "PHYSICAL_FORWARDED_POLICY_PASS 19",
+            "PHYSICAL_LEGACY_BOUNDARY_PASS 17",
             "PHYSICAL_DB_CONNECT_DIAGNOSTICS_PASS 17", "PHYSICAL_ENROLL_DIAGNOSTICS_PASS 28"
         ], (name, lines)
-        version = lines[4].removeprefix("ISOLATED ")
-        assert lines[4].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
+        version = lines[5].removeprefix("ISOLATED ")
+        assert lines[5].startswith("ISOLATED ") and version.isascii() and version.isdecimal() and int(version) >= 160000, (name, lines)
     else:
         assert lines == ["REFUSED"], (name, lines)
         expected = "D1_PHYSICAL_BOOT_REFUSED " + boot_expected[name] if name in boot_expected else ""
