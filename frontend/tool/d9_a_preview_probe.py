@@ -37,6 +37,10 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
     blocked, errors, downloads, local_fonts = [], [], [], []
     font_receipt = json.loads((PROOF / "font-preparation.json").read_text())
     assert font_receipt["source_sha"] == SOURCE
+    expected_fonts = {"/" + item["local_path"]: item["font_sha256"] for item in font_receipt["fonts"]}
+    assert len(expected_fonts) == 3
+    for path, digest in expected_fonts.items():
+        assert hashlib.sha256((ROOT / path.lstrip('/')).read_bytes()).hexdigest() == digest
     def guard(route):
         req = route.request
         u = urlsplit(req.url)
@@ -70,7 +74,8 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
             local_fonts.append({
                 "status": response.status,
                 "local": (u.scheme, u.netloc) == (urlsplit(origin).scheme, urlsplit(origin).netloc),
-                "expected": u.path == "/" + font_receipt["local_path"],
+                "expected": u.path in expected_fonts,
+                "pathDigest": hashlib.sha256(u.path.encode()).hexdigest(),
             })
     page.on("response", observe_font)
     def ui():
@@ -298,7 +303,7 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
         receipt['storageBefore']=initial
         receipt['storageAfter']=final
         assert final==initial, (initial,final)
-        assert not blocked and not errors and not downloads, (blocked,errors,downloads)
+        assert not blocked and not errors and not downloads, ('network/privacy gate', len(blocked), len(errors), len(downloads))
         assert all(x["status"] == 200 and x["local"] and x["expected"] for x in local_fonts), local_fonts
         receipt['verdict']='PASS'
     finally:
@@ -313,6 +318,23 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
         ctx.close()
         print('D9A_UI_CASE',label,receipt['verdict'],flush=True)
 
+def run_case(*args):
+    # Each failing case must emit its own receipt, never mask setup failures.
+    previous = len(records)
+    try:
+        exercise(*args)
+    except Exception as exc:
+        if len(records) != previous + 1 or records[-1]["verdict"] != "FAIL":
+            raise
+        records[-1]["failureType"] = type(exc).__name__
+        import traceback
+        frames = traceback.extract_tb(exc.__traceback__)
+        own = [x.lineno for x in frames if Path(x.filename).name == Path(__file__).name]
+        records[-1]["failureLine"] = own[-1] if own else None
+        (PROOF / "matrix.json").write_text(json.dumps(records, ensure_ascii=False, indent=2))
+        print("D9A_CASE_FAILURE", records[-1]["case"], type(exc).__name__,
+              records[-1]["failureLine"], flush=True)
+
 with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=str(ROOT))) as server:
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
@@ -326,17 +348,22 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=s
                                                     (1280,900,False),(390,844,True))):
                         for food in OPTIONS:
                             for scenario in ('before','natural'):
-                                exercise(browser,origin,lang,w,h,large,food,scenario)
+                                run_case(browser,origin,lang,w,h,large,food,scenario)
                         food=('mint_tea','rice','fries','mint_tea')[i]
-                        exercise(browser,origin,lang,w,h,large,food,'measured')
+                        run_case(browser,origin,lang,w,h,large,food,'measured')
                     for scenario,food in (('invalid','rice'),('scope','mint_tea'),('reload','fries')):
-                        exercise(browser,origin,lang,390,844,False,food,scenario)
-                    exercise(browser,origin,lang,1280,900,False,'rice','keyboard')
+                        run_case(browser,origin,lang,390,844,False,food,scenario)
+                    run_case(browser,origin,lang,1280,900,False,'rice','keyboard')
             finally:
                 browser.close()
     finally:
         server.shutdown()
         thread.join()
 assert len(records)==64
-assert all(r['verdict']=='PASS' for r in records)
+from collections import Counter
+refusals = Counter((x.get('origin'), x.get('pathDigest')) if isinstance(x, dict) else ('other', x)
+                   for r in records for x in r.get('blocked', []))
+print('D9A_BLOCKED_SUMMARY', json.dumps([{'origin': k[0], 'pathDigest': k[1], 'count': v}
+                                        for k,v in refusals.items()]), flush=True)
+assert all(r['verdict']=='PASS' for r in records), (sum(r['verdict']=='PASS' for r in records), len(records))
 print('D9A_UI_PASS',SOURCE,ENGINE,len(records),flush=True)
