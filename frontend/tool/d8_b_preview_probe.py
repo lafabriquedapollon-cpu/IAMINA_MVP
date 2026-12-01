@@ -74,7 +74,7 @@ def exercise(browser, origin, lang, w, h, large, scenario, before):
         receipt["frames"].append(dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                                        size=[w,h]))
         receipt["states"][stage] = state
-    def click(key):
+    def reveal(key):
         wait(key)
         for _ in range(16):
             r = ui()[key]
@@ -88,6 +88,9 @@ def exercise(browser, origin, lang, w, h, large, scenario, before):
             page.mouse.wheel(0, max(-400,min(400,y-(top+bottom)/2)))
             page.wait_for_timeout(150)
         assert 0 < x < w and top+8 < y < bottom-8, (key,r)
+        return x, y
+    def click(key):
+        x, y = reveal(key)
         if w < 600:
             page.touchscreen.tap(x,y)
         else:
@@ -128,6 +131,9 @@ def exercise(browser, origin, lang, w, h, large, scenario, before):
                        "Les mesures ne permettent pas une comparaison fiable.")
                 assert state["result-message"]["text"] == msg
             shot("detail")
+            if expected is not None:
+                reveal("delta")
+                shot("measured-delta")
             click("back")
             wait("home")
             wait("detail",False)

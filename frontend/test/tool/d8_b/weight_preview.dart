@@ -6,7 +6,6 @@ import 'package:amina/core/theme/app_theme.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/semantics.dart';
 import 'weight_change.dart';
 
 @JS('d8bRead')
@@ -115,8 +114,9 @@ class _PreviewState extends State<Preview> {
     appBar: AppBar(title: Text(copy('Paramètres', 'الإعدادات'))),
     body: SafeArea(child: Center(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
-      child: ListView(key: const ValueKey('scroll'), padding: const EdgeInsets.all(20),
-        children: [
+      child: SingleChildScrollView(key: const ValueKey('scroll'),
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(copy('Aperçu de test — données fictives',
             'معاينة اختبار — بيانات وهمية'), key: const ValueKey('fixture-label'),
             style: Theme.of(context).textTheme.titleMedium),
@@ -140,7 +140,7 @@ class _PreviewState extends State<Preview> {
               onPressed: () => setState(() => detail = false),
               child: Text(copy('Retour aux paramètres', 'العودة إلى الإعدادات'))),
           ],
-        ],
+        ]),
       ),
     ))),
   );
