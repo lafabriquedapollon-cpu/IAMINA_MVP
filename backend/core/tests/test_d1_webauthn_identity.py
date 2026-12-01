@@ -323,7 +323,7 @@ def test_migration_refuses_nonempty_rollback_and_roundtrips_empty(owner, key):
 
     bound = ("core", "0026_d1_native_session_binding")
     registered = ("core", "0027_d1_webauthn_identity")
-    birth = ("core", "0028_d1_account_birth")
+    provision = ("core", "0029_d1_provision_operation")
     token = login(owner)
     enroll(token, key)
     other = account("d1-wa-roundtrip-other")
@@ -336,7 +336,7 @@ def test_migration_refuses_nonempty_rollback_and_roundtrips_empty(owner, key):
         assert registered in MigrationRecorder(connection).applied_migrations()
         assert D1WebAuthnCredential.objects.filter(owner=owner).exists()
         assert D1WebAuthnCeremony.objects.filter(owner=owner).exists()
-        MigrationExecutor(connection).migrate([birth])
+        MigrationExecutor(connection).migrate([provision])
         owner.delete()
         MigrationExecutor(connection).migrate([registered])
         executor = MigrationExecutor(connection)
@@ -353,5 +353,5 @@ def test_migration_refuses_nonempty_rollback_and_roundtrips_empty(owner, key):
         assert not D1WebAuthnCeremony.objects.exists()
         assert list(BasePatientProfile.objects.filter(patient=other).values()) == before
     finally:
-        if birth not in MigrationRecorder(connection).applied_migrations():
-            MigrationExecutor(connection).migrate([birth])
+        if provision not in MigrationRecorder(connection).applied_migrations():
+            MigrationExecutor(connection).migrate([provision])

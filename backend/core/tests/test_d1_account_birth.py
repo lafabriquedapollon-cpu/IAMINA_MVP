@@ -203,22 +203,25 @@ def test_nonempty_rollback_refused_and_empty_roundtrip():
 
     previous = ("core", "0027_d1_webauthn_identity")
     current = ("core", "0028_d1_account_birth")
+    provision = ("core", "0029_d1_provision_operation")
     user = create()
     other = get_user_model().objects.create_user(username="existing", password=PASSWORD)
     profile = BasePatientProfile.objects.create(patient=other)
     snapshot = list(BasePatientProfile.objects.filter(pk=profile.pk).values())
     try:
+        MigrationExecutor(connection).migrate([current])
         with pytest.raises(RuntimeError, match="nonempty receipt state"):
             MigrationExecutor(connection).migrate([previous])
         assert current in MigrationRecorder(connection).applied_migrations()
+        MigrationExecutor(connection).migrate([provision])
         assert D1AccountBirth.objects.filter(owner=user).exists()
         user.delete()
         MigrationExecutor(connection).migrate([previous])
         assert current not in MigrationRecorder(connection).applied_migrations()
         assert list(BasePatientProfile.objects.filter(pk=profile.pk).values()) == snapshot
-        MigrationExecutor(connection).migrate([current])
+        MigrationExecutor(connection).migrate([provision])
         assert not D1AccountBirth.objects.exists()
         assert list(BasePatientProfile.objects.filter(pk=profile.pk).values()) == snapshot
     finally:
-        if current not in MigrationRecorder(connection).applied_migrations():
-            MigrationExecutor(connection).migrate([current])
+        if provision not in MigrationRecorder(connection).applied_migrations():
+            MigrationExecutor(connection).migrate([provision])

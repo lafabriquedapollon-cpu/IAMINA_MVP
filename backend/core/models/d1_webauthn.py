@@ -64,7 +64,7 @@ class D1WebAuthnCeremony(models.Model):
             models.CheckConstraint(
                 condition=(models.Q(purpose="enroll", create_challenge__isnull=False)
                            & Exact(Length("create_challenge"), 32))
-                | models.Q(purpose="assert", create_challenge__isnull=True),
+                | models.Q(purpose__in=("assert", "reserve", "redeem"), create_challenge__isnull=True),
                 name="d1_wa_ceremony_purpose_valid"),
             models.CheckConstraint(condition=Exact(Length("proof_challenge"), 32),
                                    name="d1_wa_ceremony_proof_size"),

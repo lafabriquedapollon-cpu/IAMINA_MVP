@@ -95,7 +95,7 @@ class CeremonyOptions:
     credential_id: bytes | None
 
 
-def _begin(token, password, origin, purpose):
+def _begin(token, password, origin, purpose, *, guard=None):
     _require(type(password) is str and 0 < len(password) <= 1024)
 
     def work(user, profile, digest):
@@ -109,11 +109,13 @@ def _begin(token, password, origin, purpose):
             _require(create != proof)
             cid = None
         else:
-            _require(purpose == _ASSERT and _current(credential, profile, origin))
+            _require(purpose in (_ASSERT, "reserve", "redeem") and _current(credential, profile, origin))
             handle = bytes(credential.user_handle)
             create = None
             proof = secrets.token_bytes(32)
             cid = bytes(credential.credential_id)
+        if guard is not None:
+            guard(user, profile, digest, credential)
         now = _now()
         old = D1WebAuthnCeremony.objects.select_for_update().filter(owner_id=user.pk).first()
         if old is not None:
@@ -139,7 +141,7 @@ def begin_assertion(token, password, *, origin):
     return _begin(token, password, origin, _ASSERT)
 
 
-def _finish(token, ceremony_id, origin, purpose, registration, assertion):
+def _finish(token, ceremony_id, origin, purpose, registration, assertion, *, after_verified=None):
     _require(type(ceremony_id) is str and _ID.fullmatch(ceremony_id) is not None)
 
     def work(user, profile, digest):
@@ -189,13 +191,15 @@ def _finish(token, ceremony_id, origin, purpose, registration, assertion):
         else:
             credential.sign_count = counter
             credential.save(update_fields=["sign_count"])
+        result = True if after_verified is None else after_verified(
+            user, profile, digest, credential, row.ceremony_id)
         _require(_now() < row.expires_at)
         _require(_session_digest(token, user, profile, origin=origin) == digest)
-        return True
+        return result
 
     result = _run(token, origin, work)
-    _require(result is True)
-    return True
+    _require(result is not False and result is not None)
+    return result
 
 
 def finish_enrollment(token, ceremony_id, registration, assertion, *, origin):

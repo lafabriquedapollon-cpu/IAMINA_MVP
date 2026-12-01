@@ -13,6 +13,7 @@ class D1AccountBirth(models.Model):
     birth_xid = models.CharField(max_length=20)
     born_at = models.DateTimeField()
     held = models.BooleanField(default=False)
+    provision_started = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         app_label = "core"
