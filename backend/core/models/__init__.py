@@ -10,11 +10,17 @@ from django.db import models as _models
 from core.models.ai_consent_receipt import AIConsentReceipt  # noqa: F401
 from core.models.ai_media_consent import AIMediaConsentGrant  # noqa: F401
 from core.models.auth_abuse import AuthAbuseBucket  # noqa: F401
+from core.models.d1_account_birth import D1AccountBirth  # noqa: F401
+from core.models.d1_provision import D1ProvisionOperation  # noqa: F401
+from core.models.d1_session_challenge import D1SessionChallenge  # noqa: F401
+from core.models.d1_vault_inventory import D1VaultInventory  # noqa: F401
+from core.models.d1_webauthn import D1WebAuthnCeremony, D1WebAuthnCredential  # noqa: F401
 from core.models.d2_notification import (  # noqa: F401
     D2Notification,
     D2NotificationPreference,
     D2ProactiveEmissionReceipt,
 )
+from core.models.d3_feature_intent import D3FeatureIntent  # noqa: F401
 from core.models.erasure_record import ErasureRecord  # noqa: F401
 from core.models.finops_budget import (  # noqa: F401
     AIBudgetAccount,

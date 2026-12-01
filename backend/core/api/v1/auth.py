@@ -28,6 +28,7 @@ from core.auth_migration import (
     migrate_new_firebase_identity,
     verify_firebase_token,
 )
+from core.d1_account_birth import BirthRefused, confirm_native_birth, prepare_native_birth
 from core.models import BasePatientProfile
 from core.native_auth import (
     NativeTokenError,
@@ -166,6 +167,10 @@ def register_native(request, data: NativeRegisterRequest):
     except ValidationError as exc:
         raise HttpError(400, "Password does not meet security requirements") from exc
 
+    try:
+        birth_nonce = prepare_native_birth(request)
+    except BirthRefused as exc:
+        raise HttpError(403, "Account registration refused") from exc
     user = User.objects.create_user(
         username=data.email,
         email=data.email,
@@ -173,7 +178,11 @@ def register_native(request, data: NativeRegisterRequest):
         first_name=data.first_name.strip()[:150],
         last_name=data.last_name.strip()[:150],
     )
-    BasePatientProfile.objects.create(patient=user)
+    profile = BasePatientProfile.objects.create(patient=user)
+    try:
+        confirm_native_birth(user, profile, birth_nonce)
+    except BirthRefused as exc:
+        raise HttpError(503, "Account registration refused") from exc
     _open_session(request, user, method="django_password_register")
     return _auth_response(user, "Account created")
 
