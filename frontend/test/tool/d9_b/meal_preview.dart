@@ -192,7 +192,7 @@ class _MealPreviewState extends State<MealPreview> {
       btn('add-unknown',tr('Ajouter un aliment inconnu','إضافة طعام غير موجود'),
         ()=>go('unknown')),
       if (fav.isNotEmpty) ...[
-        title('favorites',tr('Mes favoris','المفضلة')),
+        title('favorites-heading',tr('Mes favoris','المفضلة')),
         for (final id in fav) group([
           Text(food(id)),
           btn('favorite-add-$id',tr('Ajouter au repas','إضافة إلى الوجبة'),
@@ -352,7 +352,9 @@ class _MealPreviewState extends State<MealPreview> {
 Map<String,Object?> inspect() {
   final out=<String,Object?>{'errors':errors,'inputFocused':false};
   final texts=<Map<String,Object?>>[];
+  final collisions=<String>[];
   out['texts']=texts;
+  out['keyCollisions']=collisions;
   void visit(Element e) {
     final w=e.widget;
     if(e is StatefulElement && e.state is _MealPreviewState) {
@@ -367,6 +369,9 @@ Map<String,Object?> inspect() {
           'fixtureName':const ['Plat maison','طبق مغربي','Plat corrigé','طبق مصحح'].contains(r.unknownName),
         }).toList(),
         'fieldLength':s.field.text.runes.length,
+        'fieldFixture':const ['أرز','riz','1,000','١٢٥٫٢٥','125,25',
+          '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé']
+          .indexOf(s.field.text),
       });
     }
     final r=e.findRenderObject();
@@ -376,6 +381,13 @@ Map<String,Object?> inspect() {
         final rect=<String,Object?>{'x':p.dx,'y':p.dy,'w':r.size.width,'h':r.size.height};
         final k=w.key;
         if(k is ValueKey<String>) {
+          if (const {'errors','inputFocused','texts','keyCollisions','stage',
+            'owner','favorites','hasReview','rows','fieldLength','fieldFixture',
+            'direction','scale','editor'}.contains(k.value)) {
+            collisions.add(k.value);
+            e.visitChildren(visit);
+            return;
+          }
           out[k.value]={...rect,
             if(w is OutlinedButton) 'enabled':w.onPressed!=null,
             if(w is FilledButton) 'enabled':w.onPressed!=null,

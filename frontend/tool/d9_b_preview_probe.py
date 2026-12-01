@@ -85,6 +85,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         page.wait_for_load_state('networkidle')
         state=ui()
         assert state['errors']==0
+        assert state['keyCollisions']==[]
         assert state['direction']==('rtl' if lang=='ar' else 'ltr')
         assert state['scale']==(2 if large else 1)
         for key,r in state.items():
@@ -108,7 +109,11 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             top=max(0,viewport['y'])
             bottom=min(h,viewport['y']+viewport['h'])
             if top+8<=r['y'] and r['y']+r['h']<=bottom-8:
-                break
+                page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+                settled=ui().get(key)
+                if settled and all(abs(settled[k]-r[k])<0.5 for k in ('x','y','w','h')):
+                    break
+                continue
             page.mouse.move(w/2,(top+bottom)/2)
             page.mouse.wheel(0,max(-420,min(420,y-(top+bottom)/2)))
             page.wait_for_timeout(150)
@@ -127,6 +132,11 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         native=page.locator('textarea:focus, input:focus, [contenteditable="true"]:focus')
         assert native.count()==1
         native.fill(raw)
+        fixtures=['أرز','riz','1,000','١٢٥٫٢٥','125,25',
+                  '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé']
+        expected=fixtures.index(raw)
+        page.wait_for_function("i=>JSON.parse(d9bRead()).fieldFixture===i",arg=expected,timeout=20000)
+        page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     def empty(owner='a'):
         stage('home')
         s=ui()
@@ -213,6 +223,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             reveal('invalid')
             shot('unknown-rejected')
             fill('طبق مغربي' if lang=='ar' else 'Plat maison')
+            wait('invalid',False)
             click('unknown-apply')
             stage('home')
             u=next(x['id'] for x in ui()['rows'] if x['foodId'] is None)
