@@ -1676,6 +1676,7 @@ jobs:
           fi
           if [[ "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
             python -m pytest -q core/tests/test_d1_prf_authority_candidate.py core/tests/test_d1_http_quarantine.py core/tests/test_d1_vault_inventory.py core/tests/test_d1_session_proof.py
+            python ../scripts/check_cutover_lab_schema.py
             python -m pip install playwright==1.55.0
             python -m playwright install --with-deps chromium webkit
             python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
@@ -1699,6 +1700,11 @@ jobs:
           "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip install --only-binary=:all: --no-deps -r "$RUNNER_TEMP/physical-package/payload/requirements.txt"
           "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip check
           "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/physical-package"
+          python scripts/build_physical_lab_package.py --target cutover --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/cutover-package"
+          python scripts/build_physical_lab_package.py --target cutover --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/cutover-package-repeat"
+          cmp "$RUNNER_TEMP/cutover-package/physical-lab.zip" "$RUNNER_TEMP/cutover-package-repeat/physical-lab.zip"
+          cmp "$RUNNER_TEMP/cutover-package/manifest.json" "$RUNNER_TEMP/cutover-package-repeat/manifest.json"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/cutover-package"
       - name: Upload qualified standalone source and manifest
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1707,6 +1713,17 @@ jobs:
           path: |
             ${{ runner.temp }}/physical-package/physical-lab.zip
             ${{ runner.temp }}/physical-package/manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload qualified standalone cutover source and manifest
+        if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cutover-lab-source-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/cutover-package/physical-lab.zip
+            ${{ runner.temp }}/cutover-package/manifest.json
           if-no-files-found: error
           retention-days: 14
 

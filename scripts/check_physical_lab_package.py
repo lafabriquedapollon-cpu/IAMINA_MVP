@@ -46,6 +46,28 @@ base = {
     "DATABASE_URL": "postgresql://d1_physical_runtime:unused@ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech/iamina_physical_lab?sslmode=verify-full&sslrootcert=system",
     "DJANGO_SETTINGS_MODULE": "amina.vercel_settings",
 }
+# Independent expected pins, not imported from the builder.
+target = manifest.get("target", "physical")
+assert target in ("physical", "cutover")
+old_base = dict(base)
+if target == "cutover":
+    base.update({
+        "VERCEL_PROJECT_ID": "prj_O8FVBS6rzplqazW2y7QI8CtJbd5m",
+        "VERCEL_URL": "iamina-cutover-lab-20261201-84yi058tz.vercel.app",
+        "IAMINA_PHYSICAL_E2E": "cutover-synthetic-v1",
+        "IAMINA_D1_SAFARI_LAB_ONLY": "cutover-preview-v1",
+        "DATABASE_URL": "postgresql://cutover_lab_runtime:unused@ep-shy-base-bhh5d9fu.c-10.eu-central-1.aws.neon.tech/iamina_cutover_lab?sslmode=verify-full&sslrootcert=system",
+    })
+    assert {name for name, record in manifest["files"].items() if "transformation" in record} == {
+        "amina/physical_lab_settings.py", "core/d1_physical_lab_candidate.py"}
+    for name in ("amina/physical_lab_settings.py", "core/d1_physical_lab_candidate.py"):
+        content = (payload / name).read_text()
+        assert "ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech" not in content and "iamina_physical_lab" not in content
+        assert "ep-shy-base-bhh5d9fu.c-10.eu-central-1.aws.neon.tech" in content and "iamina_cutover_lab" in content
+    assert "prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP" not in (payload / "amina/physical_lab_settings.py").read_text()
+from urllib.parse import urlsplit
+db_url = urlsplit(base["DATABASE_URL"])
+
 program = """
 import json
 import sys
@@ -439,9 +461,9 @@ cases = {
     "production": {**base, "VERCEL_ENV": "production"},
     "wrong_db": {**base, "DATABASE_URL": "postgresql://owner:unused@wrong.test/other"},
     "missing_issuer": {k:v for k,v in base.items() if k != "IAMINA_PHYSICAL_ISSUER_PKCS8"},
-    "wrong_db_host_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace("ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech", "wrong.example.invalid")},
-    "wrong_db_role_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace("d1_physical_runtime:", "synthetic_old_runtime:")},
-    "wrong_db_name_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace("/iamina_physical_lab?", "/synthetic_old_database?")},
+    "wrong_db_host_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace(db_url.hostname, "wrong.example.invalid")},
+    "wrong_db_role_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace(db_url.username + ":", "synthetic_old_runtime:")},
+    "wrong_db_name_only": {**base, "DATABASE_URL": base["DATABASE_URL"].replace(db_url.path + "?", "/synthetic_old_database?")},
 }
 # Refuse weakened or caller-selected trust, even before the pinned override.
 for name, query in (
@@ -466,6 +488,13 @@ for field, code in boot_fields:
     cases[missing] = {k:v for k,v in base.items() if k != field}
     cases[wrong] = {**base, field:"SYNTHETIC_VALUE_MUST_NOT_APPEAR"}
     boot_expected[missing] = boot_expected[wrong] = code
+if target == "cutover":
+    for field in ("VERCEL_PROJECT_ID", "VERCEL_URL", "IAMINA_PHYSICAL_E2E",
+                  "IAMINA_D1_SAFARI_LAB_ONLY", "DATABASE_URL"):
+        name = "legacy_pin_" + field
+        cases[name] = {**base, field: old_base[field]}
+        if field in dict(boot_fields):
+            boot_expected[name] = dict(boot_fields)[field]
 for name, config in cases.items():
     env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","WINDIR") if k in os.environ}
     env.update(config)
@@ -595,3 +624,5 @@ print("PHYSICAL_TLS_LIBPQ_PASS 3")
 assert len(boot_fields) == 6
 print("PHYSICAL_BOOT_DIAGNOSTICS_PASS", 2 * len(boot_fields))
 print("PHYSICAL_PACKAGE_PASS", len(cases), manifest["source_sha"], manifest["archive_sha256"])
+if target == "cutover":
+    print("CUTOVER_PACKAGE_PASS", len(cases), manifest["source_sha"], manifest["archive_sha256"])

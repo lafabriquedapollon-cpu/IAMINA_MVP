@@ -73,7 +73,41 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build(sha, out):
+# Deliberately compile-time pins, not request/environment-selectable targets.
+# The historical package stays unchanged; the cutover package has its own
+# Vercel project, deployment namespace, DB host, name, role and flags.
+CUTOVER_REPLACEMENTS = {
+    "amina/physical_lab_settings.py": (
+        ("prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP", "prj_O8FVBS6rzplqazW2y7QI8CtJbd5m"),
+        ("iamina-d1-6-safari-django-preview-20261113-", "iamina-cutover-lab-20261201-"),
+        ("synthetic-preview-v1", "cutover-preview-v1"),
+        ('"synthetic-v1"', '"cutover-synthetic-v1"'),
+        ("ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech", "ep-shy-base-bhh5d9fu.c-10.eu-central-1.aws.neon.tech"),
+        ("iamina_physical_lab", "iamina_cutover_lab"),
+        ("d1_physical_runtime", "cutover_lab_runtime"),
+    ),
+    "core/d1_physical_lab_candidate.py": (
+        ("ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech", "ep-shy-base-bhh5d9fu.c-10.eu-central-1.aws.neon.tech"),
+        ("iamina_physical_lab", "iamina_cutover_lab"),
+        ("d1_physical_runtime", "cutover_lab_runtime"),
+    ),
+}
+
+
+def target_bytes(name, data, target):
+    if target == "physical" or name not in CUTOVER_REPLACEMENTS:
+        return data
+    for old, new in CUTOVER_REPLACEMENTS[name]:
+        old, new = old.encode(), new.encode()
+        if data.count(old) != 1:
+            raise ValueError("cutover source pin drift: " + name)
+        data = data.replace(old, new)
+    return data
+
+
+def build(sha, out, target="physical"):
+    if target not in ("physical", "cutover"):
+        raise ValueError("unknown package target")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("full source SHA required")
     if git("rev-parse", "HEAD").decode().strip() != sha:
@@ -96,7 +130,12 @@ def build(sha, out):
         if mode != "100644" or kind != "blob" or actual != source:
             raise ValueError("refused nonregular source")
         data = git("cat-file", "blob", blob)
+        original = data
+        data = target_bytes(name, data, target)
         records[name] = {"source": source, "git_blob": blob, "sha256": digest(data)}
+        if data != original:
+            records[name]["source_sha256"] = digest(original)
+            records[name]["transformation"] = "cutover-pins-v1"
         target = payload / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
@@ -115,6 +154,8 @@ def build(sha, out):
             z.writestr(info, (payload / name).read_bytes())
     manifest = {"source_sha": sha, "archive_sha256": digest(archive.read_bytes()),
                 "file_count": len(records), "files": records}
+    if target == "cutover":
+        manifest["target"] = "cutover"
     (out / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
     print("PHYSICAL_PACKAGE_BUILT", sha, len(records), manifest["archive_sha256"])
 
@@ -123,5 +164,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sha", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--target", choices=("physical", "cutover"), default="physical")
     args = parser.parse_args()
-    build(args.sha, args.out)
+    build(args.sha, args.out, args.target)
