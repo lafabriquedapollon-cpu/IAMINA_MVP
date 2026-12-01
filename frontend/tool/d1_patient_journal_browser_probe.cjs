@@ -61,6 +61,39 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
     check(await refuse(a.exportBackup(secret)),'superseded export refused');
     await b.retire();check(await refuse(b.read()),'retired read');
     check(await refuse(b.exportBackup(secret)),'retired export refused');
+    // Deterministically hold the backup KDF, not the authorization checks.
+    // Real WebCrypto still derives the key; only the test schedules its start.
+    const interruptedExport=async(action)=>{
+      const lease=await open();
+      const original=crypto.subtle.deriveKey;
+      let entered,release,timer;
+      const started=new Promise(r=>{entered=r;});
+      const gate=new Promise(r=>{release=r;});
+      crypto.subtle.deriveKey=async function(...args){
+        if(args[0]?.name==='PBKDF2'){entered();await gate;}
+        return original.apply(this,args);
+      };
+      const pending=refuse(lease.exportBackup(secret));
+      let successor;
+      try{
+        await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('backup KDF not reached')),10000);})]);
+        successor=await action(lease);
+        release();
+        check(await pending,'interrupted export returned archive');
+        if(successor){
+          check((await successor.read())[0].originalValue===142,'stale export retired successor');
+          await successor.retire();
+        }
+      }finally{
+        clearTimeout(timer);release();crypto.subtle.deriveKey=original;
+        await pending;
+        await lease.retire();
+        live=true;
+      }
+    };
+    await interruptedExport(async lease=>{await lease.retire();});
+    await interruptedExport(async()=>{live=false;});
+    await interruptedExport(async()=>open());
     const next=await open();
     check((await next.read())[0].originalValue===142,'reopened ciphertext');
     live=false;
