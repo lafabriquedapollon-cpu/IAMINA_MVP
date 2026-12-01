@@ -15,7 +15,12 @@ class _Api extends Mock implements ApiClient {}
 class _Auth extends Mock implements AuthService {}
 
 Map<String, dynamic> envelope({String locale = 'fr', bool altered = false}) {
-  const text = 'Synthetic nonmedical consent copy';
+  const texts = {
+    'fr': 'IAMINA peut proposer au maximum deux informations non medicales en sept jours, et une par jour. Desactivez cette option a tout moment. Aucun rappel de traitement ni notification push.',
+    'en': 'IAMINA may offer at most two non-medical updates in seven days, and one per day. You can turn this off at any time. No treatment reminders or push notifications.',
+    'ar': 'يمكن لإيامينا اقتراح إشعارين غير طبيين كحد أقصى خلال سبعة أيام، وإشعار واحد في اليوم. يمكنك إيقاف ذلك في أي وقت. دون تذكيرات علاجية أو إشعارات فورية.',
+  };
+  final text = texts[locale]!;
   return {
     'purpose': 'd2_in_app_notifications',
     'in_app_enabled': true,
@@ -124,6 +129,15 @@ void main() {
     await assertion;
     expect(requests, ['GET','PUT']);
   });
+  for (final locale in ['fr', 'en', 'ar']) {
+    test('D8 exact server consent text and UTF8 digest $locale', () async {
+      final gateway = fixture((req) async => response(envelope(locale: locale)));
+      final state = await gateway.inbox(locale);
+      expect(state.locale, locale);
+      expect(state.noticeText, (envelope(locale: locale)['consent'] as Map)['notice_text']);
+      expect(state.noticeDigest, sha256.convert(utf8.encode(state.noticeText)).toString());
+    });
+  }
   test('D8 consent response must match requested locale', () async {
     final gateway = fixture((req) async => response(envelope(locale: 'ar')));
     await expectLater(gateway.inbox('fr'), throwsStateError);

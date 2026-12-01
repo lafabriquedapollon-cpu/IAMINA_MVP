@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:amina/services/d2_notification_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,7 +16,7 @@ Map<String, dynamic> envelope({
   'consent': {
     'locale': 'fr',
     'notice_version': 'd2.inapp.proactivity.2026-11-08.v1',
-    'notice_digest': List.filled(64, 'a').join(),
+    'notice_digest': sha256.convert(utf8.encode('Deux informations non medicales max par semaine.')).toString(),
     'notice_text': 'Deux informations non medicales max par semaine.',
   },
   'items': items,

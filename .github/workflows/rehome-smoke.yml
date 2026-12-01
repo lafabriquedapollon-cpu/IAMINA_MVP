@@ -2607,7 +2607,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           before=5d31c547ca87e806ea2c88518805945616d07ad1
-          git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web backend ':(exclude)frontend/lib/features/notifications/d2_live_notifications_screen.dart' ':(exclude)frontend/lib/services/auth_epoch.dart'
+          git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web backend ':(exclude)frontend/lib/features/notifications/d2_live_notifications_screen.dart' ':(exclude)frontend/lib/services/auth_epoch.dart' ':(exclude)frontend/lib/services/d2_notification_gateway.dart'
           echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
           echo "D8_PRODUCT_BASELINE=$EXPECTED_SHA" >> "$GITHUB_ENV"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"

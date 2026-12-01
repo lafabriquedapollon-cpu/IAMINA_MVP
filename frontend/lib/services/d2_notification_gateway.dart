@@ -1,4 +1,7 @@
 /// D2: fail-closed account-scoped in-app inbox contract (NOT clinical advice).
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:amina/services/api_client.dart';
 import 'package:amina/services/auth_epoch.dart';
 
@@ -112,6 +115,11 @@ class D2InboxState {
         (notice['notice_text'] as String).trim().isEmpty) {
       throw StateError('Unverified D2 consent notice');
     }
+    // Validate the exact UTF-8 text displayed for the versioned consent.
+    final digest = sha256.convert(utf8.encode(notice['notice_text'] as String));
+    if (digest.toString() != notice['notice_digest']) {
+      throw StateError('D2 consent text digest mismatch');
+    }
     final ids = <int>{};
     final items = <D2NoticeItem>[];
     for (final row in (raw['items'] as List)) {
@@ -168,6 +176,9 @@ class D2ApiNotificationGateway implements D2NotificationGateway {
     requireCurrentAuthEpoch(epoch);
     if (!response.isSuccessful) throw StateError('D2 inbox unavailable');
     final state = D2InboxState.parse(response.body);
+    if (state.locale != locale) {
+      throw StateError('D2 consent locale mismatch');
+    }
     _csrfToken = state.csrfToken;
     return state;
   }
