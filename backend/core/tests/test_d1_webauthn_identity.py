@@ -323,18 +323,22 @@ def test_migration_refuses_nonempty_rollback_and_roundtrips_empty(owner, key):
 
     bound = ("core", "0026_d1_native_session_binding")
     registered = ("core", "0027_d1_webauthn_identity")
+    birth = ("core", "0028_d1_account_birth")
     token = login(owner)
     enroll(token, key)
     other = account("d1-wa-roundtrip-other")
     before = list(BasePatientProfile.objects.filter(patient=other).values())
     begin_assertion(token, PASSWORD, origin=ORIGIN)
     try:
+        MigrationExecutor(connection).migrate([registered])
         with pytest.raises(RuntimeError, match="nonempty identity state"):
             MigrationExecutor(connection).migrate([bound])
         assert registered in MigrationRecorder(connection).applied_migrations()
         assert D1WebAuthnCredential.objects.filter(owner=owner).exists()
         assert D1WebAuthnCeremony.objects.filter(owner=owner).exists()
+        MigrationExecutor(connection).migrate([birth])
         owner.delete()
+        MigrationExecutor(connection).migrate([registered])
         executor = MigrationExecutor(connection)
         assert [(m.app_label, m.name, rev) for m, rev in executor.migration_plan([bound])] == [
             (*registered, True)]
@@ -349,5 +353,5 @@ def test_migration_refuses_nonempty_rollback_and_roundtrips_empty(owner, key):
         assert not D1WebAuthnCeremony.objects.exists()
         assert list(BasePatientProfile.objects.filter(patient=other).values()) == before
     finally:
-        if registered not in MigrationRecorder(connection).applied_migrations():
-            MigrationExecutor(connection).migrate([registered])
+        if birth not in MigrationRecorder(connection).applied_migrations():
+            MigrationExecutor(connection).migrate([birth])

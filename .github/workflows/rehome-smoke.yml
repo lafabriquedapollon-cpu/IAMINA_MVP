@@ -1685,7 +1685,7 @@ jobs:
             python -m pytest -q core/tests/test_d1_test_access.py
           fi
           if [[ "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
-            IAMINA_D1_REAL_REDIS_CI=1 python -m pytest -v core/tests/test_d1_prf_authority_candidate.py core/tests/test_d1_http_quarantine.py core/tests/test_d1_vault_inventory.py core/tests/test_d1_session_proof.py core/tests/test_d1_session_http.py core/tests/test_d1_webauthn_verifier.py core/tests/test_d1_webauthn_identity.py
+            IAMINA_D1_REAL_REDIS_CI=1 python -m pytest -v core/tests/test_d1_prf_authority_candidate.py core/tests/test_d1_http_quarantine.py core/tests/test_d1_vault_inventory.py core/tests/test_d1_session_proof.py core/tests/test_d1_session_http.py core/tests/test_d1_webauthn_verifier.py core/tests/test_d1_webauthn_identity.py core/tests/test_d1_account_birth.py
             python ../scripts/check_cutover_lab_schema.py
             python -m pip install playwright==1.55.0
             python -m playwright install --with-deps chromium webkit
