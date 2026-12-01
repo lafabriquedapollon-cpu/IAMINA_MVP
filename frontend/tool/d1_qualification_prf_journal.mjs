@@ -139,6 +139,7 @@ export function createQualificationPrfJournal({verificationKey}){
       return Object.freeze({
         read:()=>use(lease.read),
         mutate:op=>use(()=>lease.mutate(op)),
+        exportBackup:secret=>use(()=>lease.exportBackup(secret)),
         retire:()=>gate.close(),
       });
     }catch(_){await gate.close();throw fail();}

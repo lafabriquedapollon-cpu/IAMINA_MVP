@@ -2,6 +2,7 @@
 // No authorization, key generation, persistence, migration, sync, or UI.
 // The trusted future lease coordinator owns the key, provenance and durable CAS.
 // Deliberately different from the read-only physical laboratory record format.
+import {sealArchive,openArchive} from './d1_archive_candidate.mjs';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const domain='IAMINA-D1-PATIENT-JOURNAL-SNAPSHOT-V1';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -85,6 +86,40 @@ function snapshot(s){
   }
   require(rows.length===live.size&&rows.every(r=>live.has(r.uuid)));
   return {version:1,revision:s.revision,rows,operations};
+}
+// Portable backup of the existing journal format. The independently resolved
+// native owner is mandatory. Parsing a backup is not authority to restore it;
+// no storage write, admission, recovery of PRF keys or anti-rollback claim.
+const backupDomain='IAMINA-D1-JOURNAL-BACKUP-V1';
+const backupScope=owner=>{
+  require(own(owner));
+  return 'amina_vault_v1_native_'+owner;
+};
+export async function sealJournalBackup(s,secret,owner){
+  let plain;
+  try{
+    const scope=backupScope(owner);
+    plain=enc.encode(canonical([backupDomain,owner,snapshot(s)]));
+    require(plain.length<=maxBytes);
+    return await sealArchive(plain,secret,scope);
+  }catch(_){throw fail();}
+  finally{plain?.fill(0);}
+}
+export async function openJournalBackup(archive,secret,owner){
+  let plain;
+  try{
+    const scope=backupScope(owner);
+    // The archive header+tag has 52 bytes. Apply the smaller journal limit
+    // before PBKDF or allocation.
+    require(archive instanceof Uint8Array&&archive.length>52&&archive.length<=maxBytes+52);
+    plain=await openArchive(archive,secret,scope);
+    const text=dec.decode(plain),value=JSON.parse(text);
+    require(Array.isArray(value)&&value.length===3&&value[0]===backupDomain&&value[1]===owner);
+    const s=snapshot(value[2]);
+    require(canonical([backupDomain,owner,s])===text);
+    return s;
+  }catch(_){throw fail();}
+  finally{plain?.fill(0);}
 }
 export function emptyJournalSnapshot(){
   return {version:1,revision:1,rows:[],operations:[]};

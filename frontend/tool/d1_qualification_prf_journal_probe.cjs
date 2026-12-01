@@ -7,7 +7,7 @@ const path=require('node:path');
 const {chromium}=require(process.env.D1_PLAYWRIGHT_MODULE||'playwright');
 const origin='https://iamina-web.example.invalid';
 const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patient_journal_store.mjs',
- 'd1_prf_counter_candidate.mjs','d1_prf_possession_candidate.mjs','d1_qualification_prf_journal.mjs'];
+ 'd1_prf_counter_candidate.mjs','d1_prf_possession_candidate.mjs','d1_qualification_prf_journal.mjs','d1_archive_candidate.mjs'];
 (async()=>{
  const browser=await chromium.launch({headless:true,
   ...(process.env.D1_CHROME?{executablePath:process.env.D1_CHROME}:{}),
@@ -74,7 +74,13 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
     require((await a.read()).length===0,'empty after real PRF');
     const row={uuid:'01234567-1234-4abc-8def-000000000001',originalValue:7.83,unit:'mmol/L',provenance:'userEntered',recordedAt:'2026-12-01T12:00:00.000Z'};
     require((await a.mutate({kind:'insert',id:'01234567-1234-4abc-8def-000000000002',uuid:row.uuid,reading:row})).revision===2,'insert');
+    const {openJournalBackup}=await import('/d1_patient_journal_codec.mjs');
+    const secret='synthetic-recovery-phrase-not-a-patient-secret';
+    const archive=await a.exportBackup(secret);
+    const restored=await openJournalBackup(archive,secret,owner);
+    require(restored.revision===2&&restored.rows[0].originalValue===7.83,'PRF lease backup exact');
     await a.retire();
+    require(await refuse(a.exportBackup(secret)),'retired PRF backup refused');
     const b=await open();
     require((await b.read())[0].originalValue===7.83,'PRF reopen');
     const second=await readPrfCounter(credential,()=>true);

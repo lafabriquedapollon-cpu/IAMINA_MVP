@@ -7,7 +7,7 @@ const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {chromium}=require(process.env.D1_PLAYWRIGHT_MODULE||'playwright');
 const origin='https://iamina-web.example.invalid';
-const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patient_journal_store.mjs'];
+const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patient_journal_store.mjs','d1_archive_candidate.mjs'];
 (async()=>{
  const browser=await chromium.launch({headless:true,
   ...(process.env.D1_CHROME?{executablePath:process.env.D1_CHROME}:{}),
@@ -52,7 +52,15 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
     check((await b.read())[0].unit==='mmol/L','successor not retired');
     const edit={kind:'edit',id:id(102),uuid:id(1),reading:{...row,originalValue:142,unit:'mg/dL'}};
     check((await b.mutate(edit)).revision===3,'edit');
+    const {openJournalBackup}=await import('/d1_patient_journal_codec.mjs');
+    const secret='synthetic-recovery-phrase-not-a-patient-secret';
+    const archive=await b.exportBackup(secret);
+    const recovered=await openJournalBackup(archive,secret,c.owner);
+    check(recovered.revision===3&&recovered.rows[0].originalValue===142&&recovered.rows[0].unit==='mg/dL','backup exact snapshot');
+    check(await refuse(openJournalBackup(archive,secret,c.owner+1)),'wrong owner backup');
+    check(await refuse(a.exportBackup(secret)),'superseded export refused');
     await b.retire();check(await refuse(b.read()),'retired read');
+    check(await refuse(b.exportBackup(secret)),'retired export refused');
     const next=await open();
     check((await next.read())[0].originalValue===142,'reopened ciphertext');
     live=false;

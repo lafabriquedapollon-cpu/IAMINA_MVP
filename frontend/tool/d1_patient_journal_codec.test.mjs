@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot}
+import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup,openJournalBackup}
   from './d1_patient_journal_codec.mjs';
 
 const context={owner:1234,binding:JSON.stringify(['AQ','Ag','patient.example.invalid','https://patient.example.invalid']),operationId:'a'.repeat(64)};
@@ -95,4 +95,25 @@ test('asynchronous operation snapshots caller input before digest',async()=>{
   op.reading.originalValue=100;prior.rows.push(row(2));
   const {snapshot:s}=await result;
   assert.deepEqual(s.rows,[row()]);
+});
+
+test('portable backup preserves revision, raw units, idempotency and deletion history',async()=>{
+  const secret='synthetic-recovery-phrase-not-a-patient-secret';
+  let s=(await applyJournalOperation(emptyJournalSnapshot(),insert())).snapshot;
+  s=(await applyJournalOperation(s,insert(2,101))).snapshot;
+  s=(await applyJournalOperation(s,{kind:'delete',id:id(102),uuid:id(1)})).snapshot;
+  const archive=await sealJournalBackup(s,secret,context.owner);
+  const other=await sealJournalBackup(s,secret,context.owner);
+  assert.notDeepEqual(archive,other);
+  assert.equal(new TextDecoder().decode(archive).includes('originalValue'),false);
+  const restored=await openJournalBackup(archive,secret,context.owner);
+  assert.deepEqual(restored,s);
+  assert.equal((await applyJournalOperation(restored,insert())).replay,true);
+  await refused(applyJournalOperation(restored,insert(1,103)));
+  await refused(openJournalBackup(archive,secret,context.owner+1));
+  await refused(openJournalBackup(archive,secret+'-wrong',context.owner));
+  const tampered=archive.slice();tampered[tampered.length-1]^=1;
+  await refused(openJournalBackup(tampered,secret,context.owner));
+  await refused(openJournalBackup(new Uint8Array(4*1024*1024+53),secret,context.owner));
+  await refused(sealJournalBackup({...s,revision:99},secret,context.owner));
 });

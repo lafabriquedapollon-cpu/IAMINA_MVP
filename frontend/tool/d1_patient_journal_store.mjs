@@ -3,7 +3,7 @@
 // The first-write permit is deliberately NOT implemented here: the port only
 // accepts a sealed candidate in the qualification composition.
 import {createAdmissionStore} from './d1_admission_store.mjs';
-import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot}
+import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup}
   from './d1_patient_journal_codec.mjs';
 
 const DB='iamina-d1-admission-patient-journal-qualification-v1';
@@ -147,7 +147,22 @@ export function createQualificationJournalStore(){
       }catch(_){await retire();throw fail();}
       finally{busy=false;}
     };
-    return Object.freeze({read,mutate,retire});
+    // Export only encrypted bytes from this lease. No plaintext snapshot,
+    // wrapped data key, PRF output or restore capability crosses the boundary.
+    const exportBackup=async(secret)=>{
+      require(!busy);busy=true;
+      let archive;
+      try{
+        const r=await current(),s=await openJournalSnapshot(key,c,r);
+        active();
+        archive=await sealJournalBackup(s,secret,c.owner);
+        active();
+        require(sameRecord(await current(),r));active();
+        return archive;
+      }catch(_){archive?.fill(0);await retire();throw fail();}
+      finally{busy=false;}
+    };
+    return Object.freeze({read,mutate,exportBackup,retire});
   }
   return Object.freeze({initializeForQualification,open});
 }
