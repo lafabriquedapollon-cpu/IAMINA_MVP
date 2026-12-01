@@ -22,7 +22,8 @@ EXPECTED = (
      "08202e258ea583254c036cff46a7077bb5af4f82c41a6c0a6775f6e44d99f1aa"),
     ("/qa-font-fallback/", "015a7409a30a4b7b9652c1653287223b7338eb9c9db21468e22c1f9f8b82692a",
      "e4b7e47d39dc977a198121b39c448c698a5ccb33f14a48d945e25d122f6904e8"),
-    ("/qa-font-fallback/", "c0a7d556f8a9ac7c7380827a94a9d5dde570837ad046e98e4a20094836b881c6", None),
+    ("/qa-font-fallback/", "c0a7d556f8a9ac7c7380827a94a9d5dde570837ad046e98e4a20094836b881c6",
+     "53251baf8845f9b2c35517a8d157b76aa80ab871fa9848ff2374c7f5f0e4ef97"),
 )
 LIMIT = 8 * 1024 * 1024
 registry_bytes = REGISTRY.read_bytes()
@@ -64,8 +65,7 @@ for family, suffix, prefix, path_digest, pinned in resolved:
     else:
         assert data[:4] in (b"\x00\x01\x00\x00", b"OTTO")
     digest = hashlib.sha256(data).hexdigest()
-    if pinned is not None:
-        assert digest == pinned, ("font integrity mismatch", family)
+    assert pinned is not None and digest == pinned, ("font integrity mismatch", family)
     out = ROOT / "qa-font-fallback" / suffix
     assert out.resolve().is_relative_to(ROOT.resolve())
     out.parent.mkdir(parents=True, exist_ok=True)

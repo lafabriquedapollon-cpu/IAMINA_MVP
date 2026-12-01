@@ -39,6 +39,7 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
     assert font_receipt["source_sha"] == SOURCE
     expected_fonts = {"/" + item["local_path"]: item["font_sha256"] for item in font_receipt["fonts"]}
     assert len(expected_fonts) == 4
+    assert all(item["digest_pinned"] for item in font_receipt["fonts"])
     for path, digest in expected_fonts.items():
         assert hashlib.sha256((ROOT / path.lstrip('/')).read_bytes()).hexdigest() == digest
     def guard(route):
@@ -189,11 +190,15 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
             wait('before')
             assert 'mode-natural' not in ui() and 'confirm' not in ui()
             shot('existing')
+            page.wait_for_load_state('networkidle')
+            shot('existing-settled')
         else:
             wait('edit')
             empty()
             assert ui()['food']==food
             shot('initial')
+            page.wait_for_load_state('networkidle')
+            shot('initial-settled')
             if scenario=='natural':
                 assert all('portion-'+option in ui() for option in OPTIONS[food])
                 reveal('options')
