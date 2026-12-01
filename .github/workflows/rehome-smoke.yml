@@ -3129,7 +3129,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 1e5d78f316375e2846b4c9c978c714d34223d1f4 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_b/meal_draft.dart' ':!frontend/test/tool/d9_b_meal_draft_test.dart' ':!frontend/test/tool/d9_b/meal_preview.dart' ':!frontend/tool/d9_b_preview_probe.py' ':!frontend/tool/d9_b_prepare_fonts.py' ':!frontend/test/tool/d9_b/meal_preview.dart' ':!frontend/tool/d9_b_preview_probe.py'
+          git diff --exit-code 1e5d78f316375e2846b4c9c978c714d34223d1f4 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_b/meal_draft.dart' ':!frontend/test/tool/d9_b_meal_draft_test.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/tool/d9_b_before_probe.py' ':!frontend/tool/d9_b_prepare_fonts.py' ':!frontend/test/tool/d9_b/meal_preview.dart' ':!frontend/tool/d9_b_preview_probe.py'
           test "$(git hash-object frontend/test/tool/d9_a/portion_observation.dart)" = 30e2b5529729b00a1024d9748d4c496e1e352407
           test "$(git hash-object frontend/lib/core/data/nutrition_catalog.dart)" = 0ec4a881f530f75b4c837a27699142043a4ca366
           test "$(git hash-object frontend/lib/features/journal/widgets/meal_capture_panel.dart)" = 97b94efab15deaa8b3ef34fbc29ab64d1a99a865
@@ -3166,7 +3166,7 @@ jobs:
         env:
           D9A_WEB: ${{ runner.temp }}/d9-a-web
         run: |
-          "$RUNNER_TEMP/d9-a-venv/bin/python" frontend/tool/d9_b_before_probe.py
+          "$RUNNER_TEMP/d9-a-venv/bin/python" frontend/tool/d9_b_preview_probe.py
       - name: Preserve synthetic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
