@@ -298,7 +298,8 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
     current = ("core", "0024_d1_session_identity_invalidation")
     scoped = ("core", "0025_d1_session_operation_scope")
     bound = ("core", "0026_d1_native_session_binding")
-    assert bound in MigrationRecorder(connection).applied_migrations()
+    registered = ("core", "0027_d1_webauthn_identity")
+    assert registered in MigrationRecorder(connection).applied_migrations()
 
     def move(target, changed, backwards):
         executor = MigrationExecutor(connection)
@@ -358,6 +359,9 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
             model.objects.create(**{**row, "public_key": bytes(row["public_key"])})
 
     try:
+        at_26 = move(bound, registered, backwards=True)
+        assert at_26.objects.count() == 2
+        assert snapshot() == baseline
         at_25 = move(scoped, bound, backwards=True)
         assert not at_25.objects.exists()
         assert trigger_state() == enabled
@@ -439,17 +443,16 @@ def test_identity_invalidation_migration_roundtrip(owner, key):
         assert snapshot() == baseline
     finally:
         # Always restore the exact suite schema after an assertion failure.
-        if bound not in MigrationRecorder(connection).applied_migrations():
+        if registered not in MigrationRecorder(connection).applied_migrations():
             executor = MigrationExecutor(connection)
-            plan = executor.migration_plan([bound])
+            plan = executor.migration_plan([registered])
             assert [(m.app_label, m.name, reverse) for m, reverse in plan] in (
-                [(*bound, False)],
-                [(*scoped, False), (*bound, False)],
-                [(*current, False), (*scoped, False), (*bound, False)],
+                [(*registered, False)],
+                [(*bound, False), (*registered, False)],
+                [(*scoped, False), (*bound, False), (*registered, False)],
+                [(*current, False), (*scoped, False), (*bound, False), (*registered, False)],
             )
-            executor.migrate([bound], plan=plan)
-
-
+            executor.migrate([registered], plan=plan)
 
 def issue_hold(owner, key):
     return begin_vault_hold(owner.pk, PASSWORD, public(key))
