@@ -38,6 +38,7 @@ PROBE = (
     "assert s.DATABASES['default']['NAME'] == 'w01_synthetic'; "
     "assert s.DEBUG is False; "
     "assert s.SECURE_SSL_REDIRECT is True; "
+    "print('D1_MODE=' + s.IAMINA_D1_HTTP_MODE); "
     "print('W01-B Vercel settings import OK')"
 )
 
@@ -49,6 +50,7 @@ def _check_settings(overrides: dict[str, str] | None = None) -> subprocess.Compl
         "IAMINA_ENV", "IAMINA_EXPECTED_DB_HOST", "IAMINA_EXPECTED_DB_NAME",
         "IAMINA_EXPECTED_DB_ROLE",
         "VERCEL_ENV", "VERCEL", "DATABASE_URL",
+        "IAMINA_D1_HTTP_MODE",
         "DEBUG", "SECRET_KEY", "ALLOWED_HOSTS", "CORS_ALLOWED_ORIGINS",
         "CSRF_TRUSTED_ORIGINS", "EMAIL_BACKEND", "EMAIL_HOST",
         "EMAIL_PORT", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD",
@@ -277,3 +279,28 @@ def test_db_url_rejects_authentication_override_parameters(override: str):
 def test_development_production_target_does_not_require_preview_role_marker():
     result = _check_settings({"IAMINA_EXPECTED_DB_ROLE": ""})
     assert result.returncode == 0, result.stderr
+
+
+def test_preview_defaults_to_quarantine():
+    result = _check_settings({"VERCEL_ENV": "preview"})
+    assert result.returncode == 0, result.stderr
+    assert "D1_MODE=quarantine" in result.stdout
+
+
+def test_preview_explicit_quarantine_is_allowed():
+    result = _check_settings({"VERCEL_ENV": "preview", "IAMINA_D1_HTTP_MODE": "quarantine"})
+    assert result.returncode == 0, result.stderr
+    assert "D1_MODE=quarantine" in result.stdout
+
+
+@pytest.mark.parametrize("mode", ["legacy", "admission", "", "unknown", "QUARANTINE"])
+def test_preview_refuses_non_quarantine_mode(mode):
+    result = _check_settings({"VERCEL_ENV": "preview", "IAMINA_D1_HTTP_MODE": mode})
+    assert result.returncode != 0
+    assert "Vercel Preview requires D1 quarantine" in result.stderr
+
+
+def test_non_preview_retains_existing_default():
+    result = _check_settings()
+    assert result.returncode == 0, result.stderr
+    assert "D1_MODE=legacy" in result.stdout

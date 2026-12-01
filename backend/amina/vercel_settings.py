@@ -23,6 +23,14 @@ if _database_scheme not in {"postgres", "postgresql"}:
 
 validate_vercel_database_identity(_database_url)
 
+# E1 confinement candidate: a Vercel Preview is not a release authority.
+# Preserve existing non-Preview policy; never expose product routes by default
+# on a newly built Preview. No admission or legacy opt-out in this artifact.
+if os.environ.get("VERCEL_ENV", "").strip().lower() == "preview":
+    if os.environ.get("IAMINA_D1_HTTP_MODE", "quarantine") != "quarantine":
+        raise ValueError("Vercel Preview requires D1 quarantine")
+    IAMINA_D1_HTTP_MODE = "quarantine"
+
 DATABASES = {  # noqa: F405
     "default": dj_database_url.parse(
         _database_url,
