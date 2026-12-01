@@ -3,7 +3,7 @@ name: IAMINA Rehome Smoke
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence, phase3/d4-a-save-once, phase3/d4-c-navigation, phase3/d7-settings]
+    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence, phase3/d4-a-save-once, phase3/d4-c-navigation, phase3/d7-settings, phase3/d6-personal-export]
     paths:
       - '.github/workflows/rehome-smoke.yml'
       - 'backend/**'
@@ -2510,3 +2510,144 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  phase4-d8-backend:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase3/d6-personal-export' && github.head_ref == 'phase4/d8-notifications' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-phase1-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Attest exact source and isolated phase branch
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: D8 existing isolated PostgreSQL tests
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci'
+          test ! -e ../.env
+          python -m pip install -r requirements.txt
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_phase1_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000"
+          python manage.py check
+          python manage.py migrate --noinput
+          python -m pytest -q core/tests/test_d2_notifications.py
+          echo "D8_BACKEND_PASS source=$EXPECTED_SHA"
+
+  phase4-d8-browser:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase3/d6-personal-export' && github.head_ref == 'phase4/d8-notifications' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      D8_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest exact candidate and pinned SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          before=5d31c547ca87e806ea2c88518805945616d07ad1
+          git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web backend
+          echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
+          echo "D8_PRODUCT_BASELINE=$before" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Compile isolated synthetic UI
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          if [[ "$D8_ENGINE" == chromium ]]; then
+            flutter test --no-pub --reporter expanded test/services/d2_notification_gateway_test.dart test/features/notifications/d2_live_notifications_screen_test.dart test/features/dashboard/d2_notification_center_web_test.dart test/features/dashboard_my_reminders_card_test.dart test/features/reminders_truthfulness_contract_test.dart test/features/navigation/d2_guest_shell_test.dart
+            echo "D8_WIDGET_PASS source=$EXPECTED_SHA"
+          fi
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d8_a_browser_probe.dart --output="$RUNNER_TEMP/d8-a"
+      - name: Install pinned browser harness
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d8-a-venv"
+          "$RUNNER_TEMP/d8-a-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          if [[ "$D8_ENGINE" = chromium ]]; then
+            "$RUNNER_TEMP/d8-a-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/d8-a-venv/bin/python" -m playwright install webkit
+          fi
+      - name: Exercise existing notifications and delayed responses
+        env:
+          D8_WEB: ${{ runner.temp }}/d8-a
+        run: |
+          "$RUNNER_TEMP/d8-a-venv/bin/python" frontend/tool/d8_a_browser_probe.py
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d8-a-${{ matrix.engine }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/d8-a-proof/
+          if-no-files-found: error
+          retention-days: 14
