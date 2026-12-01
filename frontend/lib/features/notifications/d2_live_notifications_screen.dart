@@ -52,6 +52,44 @@ class _D2LiveNotificationsScreenState extends State<D2LiveNotificationsScreen> {
   bool _unavailable = false;
 
   bool get _sameEpoch => AuthEpoch.value == _epoch;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    AuthEpoch.changes.addListener(_retireOnEpochChange);
+  }
+
+  void _retireOnEpochChange() {
+    if (!mounted || _sameEpoch) return;
+    // Retirement never authorizes a fresh read from the old host context.
+    ++_request;
+    setState(() {
+      _state = null;
+      _busy = false;
+      _unavailable = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    AuthEpoch.changes.removeListener(_retireOnEpochChange);
+    super.dispose();
+  }
+
+  bool _current(int request, int epoch, String locale,
+      D2NotificationGateway gateway) => mounted &&
+      request == _request && epoch == AuthEpoch.value && epoch == _epoch &&
+      locale == _locale && identical(gateway, widget.gateway);
+
+  @override
+  void didUpdateWidget(covariant D2LiveNotificationsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.gateway, widget.gateway) || !_sameEpoch) {
+      _epoch = AuthEpoch.value;
+      _load();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -61,7 +99,7 @@ class _D2LiveNotificationsScreenState extends State<D2LiveNotificationsScreen> {
       'en' => 'en',
       _ => 'fr',
     };
-    if (_locale == locale) return;
+    if (_locale == locale && _sameEpoch) return;
     _locale = locale;
     _epoch = AuthEpoch.value;
     _load();
@@ -69,49 +107,63 @@ class _D2LiveNotificationsScreenState extends State<D2LiveNotificationsScreen> {
 
   Future<void> _load() async {
     if (!_sameEpoch || _locale == null) return;
+    final request = ++_request;
+    final epoch = _epoch;
+    final locale = _locale!;
+    final gateway = widget.gateway;
+    bool current() => _current(request, epoch, locale, gateway);
     setState(() {
       _busy = true;
       _state = null;
       _unavailable = false;
     });
     try {
-      final state = await widget.gateway.inbox(_locale!);
-      if (!mounted || !_sameEpoch) return;
+      final state = await gateway.inbox(locale);
+      if (!current()) return;
       setState(() => _state = state);
     } catch (_) {
-      if (!mounted || !_sameEpoch) return;
+      if (!current()) return;
       setState(() {
         _unavailable = true;
         _state = null;
       });
     } finally {
-      if (mounted && _sameEpoch) setState(() => _busy = false);
+      if (current()) setState(() => _busy = false);
     }
   }
 
   Future<void> _run(Future<D2InboxState> Function() action) async {
-    if (_busy || !_sameEpoch) return;
+    if (_busy || !_sameEpoch || _locale == null) return;
+    final request = ++_request;
+    final epoch = _epoch;
+    final locale = _locale!;
+    final gateway = widget.gateway;
+    bool current() => _current(request, epoch, locale, gateway);
     setState(() => _busy = true);
     try {
       final state = await action();
-      if (!mounted || !_sameEpoch) return;
+      if (!current()) return;
       setState(() {
         _state = state;
         _unavailable = false;
       });
     } catch (_) {
-      if (!mounted || !_sameEpoch) return;
+      if (!current()) return;
       setState(() {
         _state = null; // fail closed on stale/failed consent or ownership
         _unavailable = true;
       });
     } finally {
-      if (mounted && _sameEpoch) setState(() => _busy = false);
+      if (current()) setState(() => _busy = false);
     }
   }
 
   Future<void> _confirmOptIn(D2InboxState data) async {
-    if (_busy || !_sameEpoch || data.proactivityEnabled) return;
+    if (_busy || !_sameEpoch || _locale == null || data.proactivityEnabled) return;
+    final request = _request;
+    final epoch = _epoch;
+    final locale = _locale!;
+    final gateway = widget.gateway;
     final approved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -130,8 +182,9 @@ class _D2LiveNotificationsScreenState extends State<D2LiveNotificationsScreen> {
         ],
       ),
     );
-    if (approved == true && mounted && _sameEpoch) {
-      await _run(() => widget.gateway.enable(data));
+    if (approved == true && _current(request, epoch, locale, gateway) &&
+        identical(data, _state)) {
+      await _run(() => gateway.enable(data));
     }
   }
 
