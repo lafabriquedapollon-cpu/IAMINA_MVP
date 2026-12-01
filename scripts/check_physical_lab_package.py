@@ -47,8 +47,18 @@ base = {
     "DJANGO_SETTINGS_MODULE": "amina.vercel_settings",
 }
 # Independent expected pins, not imported from the builder.
-target = manifest.get("target", "physical")
+assert len(sys.argv) == 3, "explicit expected package target required"
+target = sys.argv[2]
 assert target in ("physical", "cutover")
+assert manifest.get("target", "physical") == target, "manifest target mismatch"
+if target == "physical":
+    assert not any("transformation" in record for record in manifest["files"].values())
+    for name in ("amina/physical_lab_settings.py", "core/d1_physical_lab_candidate.py"):
+        content = (payload / name).read_text()
+        assert "ep-misty-mode-bg8cgp32.c-9.eu-central-1.aws.neon.tech" in content
+        assert "iamina_physical_lab" in content and "d1_physical_runtime" in content
+        assert "ep-shy-base-bhh5d9fu.c-10.eu-central-1.aws.neon.tech" not in content
+    assert "prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP" in (payload / "amina/physical_lab_settings.py").read_text()
 old_base = dict(base)
 if target == "cutover":
     base.update({
@@ -98,6 +108,11 @@ else:
     from psycopg2.extensions import libpq_version, parse_dsn
     assert callable(app) and settings.SETTINGS_MODULE == "amina.physical_lab_settings"
     assert settings.ROOT_URLCONF == "core.d1_physical_lab_web" and not settings.INSTALLED_APPS
+    from core import d1_physical_lab_candidate as pinned_db
+    db_config = settings.DATABASES["default"]
+    assert (db_config["HOST"], db_config["NAME"], db_config["USER"]) == (
+        pinned_db.LAB_HOST, pinned_db.LAB_DB, pinned_db.LAB_ROLE
+    ), "settings/runtime database pins diverge"
     assert "amina.settings" not in sys.modules and "amina.vercel_settings" not in sys.modules
     assert libpq_version() >= 160000
     assert parse_dsn("sslmode=verify-full sslrootcert=system")["sslrootcert"] == "system"

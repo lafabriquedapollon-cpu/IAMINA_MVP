@@ -1699,12 +1699,12 @@ jobs:
           python -m venv "$RUNNER_TEMP/physical-package-venv"
           "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip install --only-binary=:all: --no-deps -r "$RUNNER_TEMP/physical-package/payload/requirements.txt"
           "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip check
-          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/physical-package"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/physical-package" physical
           python scripts/build_physical_lab_package.py --target cutover --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/cutover-package"
           python scripts/build_physical_lab_package.py --target cutover --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/cutover-package-repeat"
           cmp "$RUNNER_TEMP/cutover-package/physical-lab.zip" "$RUNNER_TEMP/cutover-package-repeat/physical-lab.zip"
           cmp "$RUNNER_TEMP/cutover-package/manifest.json" "$RUNNER_TEMP/cutover-package-repeat/manifest.json"
-          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/cutover-package"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/cutover-package" cutover
       - name: Upload qualified standalone source and manifest
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
