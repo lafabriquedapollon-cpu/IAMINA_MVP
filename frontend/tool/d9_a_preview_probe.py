@@ -34,7 +34,9 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
                    case=label, frames=[], states={}, verdict="FAIL")
     ctx = browser.new_context(viewport={"width": w, "height": h},
         device_scale_factor=1, locale=lang, has_touch=w < 600, service_workers="block")
-    blocked, errors, downloads = [], [], []
+    blocked, errors, downloads, local_fonts = [], [], [], []
+    font_receipt = json.loads((PROOF / "font-preparation.json").read_text())
+    assert font_receipt["source_sha"] == SOURCE
     def guard(route):
         req = route.request
         u = urlsplit(req.url)
@@ -62,6 +64,15 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
     page.on("pageerror", lambda _: errors.append("pageerror"))
     page.on("download", lambda _: downloads.append("download"))
     page.on("websocket", lambda _: blocked.append("websocket"))
+    def observe_font(response):
+        u = urlsplit(response.url)
+        if u.path.startswith("/qa-font-fallback/"):
+            local_fonts.append({
+                "status": response.status,
+                "local": (u.scheme, u.netloc) == (urlsplit(origin).scheme, urlsplit(origin).netloc),
+                "expected": u.path == "/" + font_receipt["local_path"],
+            })
+    page.on("response", observe_font)
     def ui():
         return page.evaluate("JSON.parse(d9aRead())")
     def wait(key, present=True):
@@ -282,11 +293,13 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
                 shot('abandoned')
             else:
                 raise AssertionError(scenario)
+        page.wait_for_load_state("networkidle")
         final=storage()
         receipt['storageBefore']=initial
         receipt['storageAfter']=final
         assert final==initial, (initial,final)
         assert not blocked and not errors and not downloads, (blocked,errors,downloads)
+        assert all(x["status"] == 200 and x["local"] and x["expected"] for x in local_fonts), local_fonts
         receipt['verdict']='PASS'
     finally:
         if receipt['verdict']!='PASS':
@@ -294,7 +307,7 @@ def exercise(browser, origin, lang, w, h, large, food, scenario):
                 receipt['failureState']=ui()
             except Exception:
                 receipt['failureStateUnavailable']=True
-        receipt.update(blocked=blocked,pageErrors=errors,downloads=downloads)
+        receipt.update(blocked=blocked,pageErrors=errors,downloads=downloads,localFonts=local_fonts)
         records.append(receipt)
         (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
         ctx.close()
