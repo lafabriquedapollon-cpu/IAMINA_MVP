@@ -183,7 +183,9 @@ class _PreviewState extends State<Preview> {
       label: copy('Commentaire (facultatif)', 'تعليق (اختياري)'),
       onChanged: (value) {
         if (!mounted || !opened || flow.stage != FeedbackStage.editing ||
-            !identical(scope, boundScope) || editorRevision != revision) return;
+            !identical(scope, boundScope) || editorRevision != revision) {
+          return;
+        }
         setState(() => update(flow.category, value));
       },
     ),
