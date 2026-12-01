@@ -110,7 +110,9 @@ final class MealLab {
   int? addKnown(MealSession session, String foodId) {
     if (!_allowed(session) || _rows.length >= maxLines ||
         mealFoodById(foodId) == null ||
-        _rows.any((r) => r.foodId == foodId)) return null;
+        _rows.any((r) => r.foodId == foodId)) {
+      return null;
+    }
     _review = null;
     final id = ++_nextId;
     _rows.add(MealLine._(id, foodId, null, QuantityKind.unset, null, null));
@@ -182,7 +184,9 @@ final class MealLab {
         // Preserve the D9-A explicit unit boundary for its three foods.
         if (line.foodId == 'mint_tea' && kind != QuantityKind.millilitres) return false;
         if ((line.foodId == 'rice' || line.foodId == 'fries') &&
-            kind != QuantityKind.grams) return false;
+            kind != QuantityKind.grams) {
+          return false;
+        }
         amount = explicitMealMeasure(raw, kind);
         if (amount == null) return false;
     }
@@ -207,7 +211,9 @@ final class MealLab {
   MealReview? confirm(MealSession session, MealReview snapshot,
       {required bool explicitlyConfirmed}) {
     if (!_allowed(session) || !explicitlyConfirmed ||
-        !identical(snapshot, _review)) return null;
+        !identical(snapshot, _review)) {
+      return null;
+    }
     _rows.clear();
     _review = null;
     return snapshot; // Synthetic receipt, never journal persistence.
