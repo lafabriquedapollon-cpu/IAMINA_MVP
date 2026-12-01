@@ -81,9 +81,31 @@ def test_terminal_roundtrip_and_no_product_grant(authority, account):
     assert D1AccountBirth.objects.get(owner=user).provision_started
     row = D1ProvisionOperation.objects.get(owner=user)
     assert not row.redeemed and row.operation_id == envelope["operationId"]
-    assert redeem(authority, token, key, envelope) == {
-        "operationId": row.operation_id, "qualificationRedeemed": True,
-        "admissionAuthorized": False}
+    result = redeem(authority, token, key, envelope)
+    assert set(result) == {"operationId", "qualificationRedeemed", "admissionAuthorized",
+                           "receipt", "receiptSignature"}
+    assert result["operationId"] == row.operation_id
+    assert result["qualificationRedeemed"] is True and result["admissionAuthorized"] is False
+    import hashlib
+    import json
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    fields = json.loads(result["receipt"])
+    ticket = json.loads(envelope["ticket"])
+    credential = D1WebAuthnCredential.objects.get(owner=user)
+    raw = bytes(credential.credential_id)
+    spki = key.public_key().public_bytes(serialization.Encoding.DER,
+                                        serialization.PublicFormat.SubjectPublicKeyInfo)
+    assert fields[:6] == ["IAMINA-D1-NATIVE-PROVISION-QUALIFICATION-REDEEMED-V2", *ticket[1:6]]
+    assert fields[6] == hashlib.sha256(len(raw).to_bytes(4,"big") + raw + spki).hexdigest()
+    assert fields[7:10] == [ticket[6], row.operation_id, hashlib.sha256(envelope["ticket"].encode("ascii")).hexdigest()]
+    assert fields[10] != ticket[7] and len(fields[10]) == 64
+    assert ticket[9] <= fields[11] < fields[12] == ticket[10]
+    sig = result["receiptSignature"]
+    assert len(sig) == 64
+    authority._key.public_key().verify(
+        encode_dss_signature(int.from_bytes(sig[:32],"big"), int.from_bytes(sig[32:],"big")),
+        result["receipt"].encode("ascii"), ec.ECDSA(hashes.SHA256()))
     row.refresh_from_db()
     assert row.redeemed and D1WebAuthnCredential.objects.get(owner=user).sign_count == 3
     for begin in (authority.begin_reserve, authority.begin_redeem):
@@ -230,3 +252,25 @@ def test_nonempty_rollback_refused_and_account_erasure(authority, account):
     finally:
         if current not in MigrationRecorder(connection).applied_migrations():
             MigrationExecutor(connection).migrate([current])
+
+
+
+def test_receipt_signature_failure_rolls_back_redemption(authority, account, monkeypatch):
+    user, token, key = account
+    envelope = reserve(authority, token, key)
+    opts = authority.begin_redeem(token, PASSWORD)
+    assertion = wire.assertion(key, opts, count=3)
+    def fail(*args, **kwargs):
+        raise OperationalError("synthetic signing failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(authority, "_receipt", fail)
+        with pytest.raises(WebAuthnRefused):
+            authority.redeem(token, opts.ceremony_id, assertion,
+                             ticket=envelope["ticket"], signature=envelope["signature"])
+    assert not D1ProvisionOperation.objects.get(owner=user).redeemed
+    assert D1WebAuthnCredential.objects.get(owner=user).sign_count == 2
+    assert D1WebAuthnCeremony.objects.filter(owner=user).exists()
+    result = authority.redeem(token, opts.ceremony_id, assertion,
+                              ticket=envelope["ticket"], signature=envelope["signature"])
+    assert result["qualificationRedeemed"] and not result["admissionAuthorized"]
+    assert len(result["receiptSignature"]) == 64

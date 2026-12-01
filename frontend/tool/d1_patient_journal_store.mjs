@@ -33,7 +33,7 @@ const unwrap=(wrappingKey,wrapped)=>crypto.subtle.unwrapKey('raw',wrapped,wrappi
 export function createQualificationJournalStore(){
   // This port is confined to the isolated synthetic test origin. Moving it to
   // an actual patient origin requires a separately reviewed release composer.
-  require(isSecureContext===true&&location.origin==='https://patient-journal.example.invalid');
+  require(isSecureContext===true&&location.origin==='https://iamina-web.example.invalid');
   const store=createAdmissionStore(DB);
   const check=fn=>require(typeof fn==='function'&&fn()===true);
   const bound=(c)=>Object.freeze({owner:c.owner,binding:c.binding,operationId:c.operationId});

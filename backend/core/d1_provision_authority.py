@@ -9,7 +9,7 @@ import json
 import secrets
 from datetime import timedelta
 
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 from django.conf import settings
@@ -18,7 +18,7 @@ from django.db import connection
 
 from core.d1_session_proof import _now
 from core.d1_webauthn_identity import _begin, _finish, _require
-from core.d1_webauthn_verifier import WebAuthnRefused
+from core.d1_webauthn_verifier import WebAuthnRefused, _cose, _one_cbor
 from core.models import (
     BasePatientProfile, D1AccountBirth, D1ProvisionOperation,
     D1VaultInventory, D1WebAuthnCredential,
@@ -131,6 +131,33 @@ class QualificationAuthority:
                  and row.credential_digest == _digest(credential))
         return row
 
+    def _receipt(self, row, credential, proof_id):
+        # The authenticated COSE key is normalized to the same DER SPKI used
+        # by the browser. The original ticket still binds its exact COSE bytes.
+        cose = _one_cbor(bytes(credential.public_key))
+        _cose(cose)
+        key = ec.EllipticCurvePublicNumbers(
+            int.from_bytes(cose[-2], "big"), int.from_bytes(cose[-3], "big"),
+            ec.SECP256R1(),
+        ).public_key()
+        spki = key.public_bytes(serialization.Encoding.DER,
+                                serialization.PublicFormat.SubjectPublicKeyInfo)
+        raw = bytes(credential.credential_id)
+        binding_digest = hashlib.sha256(len(raw).to_bytes(4, "big") + raw + spki).hexdigest()
+        now = int(_now().timestamp()*1000)
+        expires = int(row.expires_at.timestamp()*1000)
+        _require(now < expires)
+        receipt = _canonical([
+            "IAMINA-D1-NATIVE-PROVISION-QUALIFICATION-REDEEMED-V2",
+            row.owner_id, row.profile_anchor, row.origin, row.session_digest,
+            row.credential_digest, binding_digest, row.birth_nonce,
+            row.operation_id, hashlib.sha256(row.ticket.encode("ascii")).hexdigest(),
+            proof_id, now, expires,
+        ])
+        der = self._key.sign(receipt.encode("ascii"), ec.ECDSA(hashes.SHA256()))
+        r, s = decode_dss_signature(der)
+        return receipt, r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
     def begin_redeem(self, token, password):
         self._check()
         return _begin(token, password, self._origin, "redeem", guard=self._pending)
@@ -151,8 +178,10 @@ class QualificationAuthority:
                 raise WebAuthnRefused("D1_WEBAUTHN_REFUSED") from None
             row.redeemed = True
             row.save(update_fields=["redeemed"])
+            receipt, receipt_signature = self._receipt(row, credential, proof_id)
             return {"operationId": row.operation_id, "qualificationRedeemed": True,
-                    "admissionAuthorized": False}
+                    "admissionAuthorized": False, "receipt": receipt,
+                    "receiptSignature": receipt_signature}
 
         return _finish(token, ceremony_id, self._origin, "redeem", None, assertion,
                        after_verified=consume)
