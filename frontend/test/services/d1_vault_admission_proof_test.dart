@@ -11,6 +11,9 @@ import 'package:amina/services/d1_admission_guard_adapter.dart';
 import 'package:amina/services/auth_service.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:amina/l10n/app_localizations.dart';
+import 'package:amina/features/navigation/d1_admitted_web_candidate.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -1177,6 +1180,42 @@ void main() {
     expect(view.active, isFalse);
     expect(view.display, isNull);
     expect(backend.last!.reads, 0);
+  });
+
+  testWidgets('C2 replacing admission composition clears evidence and retires the old lease', (tester) async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final first = _RuntimeBackend()..takePrf = true;
+    final second = _RuntimeBackend()..takePrf = true;
+    final a = D1RuntimeAdmission(f.auth, f.lock, first, prf: prf);
+    final b = D1RuntimeAdmission(f.auth, f.lock, second, prf: prf);
+    Widget host(D1RuntimeAdmission admission) => MaterialApp(
+      locale: const Locale('fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: D1AdmittedWebCandidate(auth: f.auth, lock: f.lock, admission: admission),
+    );
+    await tester.pumpWidget(host(a));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ouvrir le coffre'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('mg/dL'));
+    await tester.pumpAndSettle();
+    expect(find.text('141 mg/dL'), findsOneWidget);
+    final old = first.last!;
+    await tester.pumpWidget(host(b));
+    await tester.pumpAndSettle();
+    expect(find.text('141 mg/dL'), findsNothing);
+    expect(find.text('Ouvrir le coffre'), findsOneWidget);
+    expect(old.current, isFalse);
+    expect(second.calls, 0);
+    await tester.tap(find.text('Ouvrir le coffre'));
+    await tester.pumpAndSettle();
+    expect(second.calls, 1);
+    expect(find.text('141 mg/dL'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
   });
 
 }

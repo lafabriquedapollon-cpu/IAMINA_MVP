@@ -44,6 +44,23 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
     widget.auth.addListener(_identityChanged);
   }
 
+  @override
+  void didUpdateWidget(covariant D1AdmittedWebCandidate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.auth, widget.auth) &&
+        identical(oldWidget.lock, widget.lock) &&
+        identical(oldWidget.admission, widget.admission)) return;
+    // A composition replacement is not a continuation of the old session.
+    // Detach old listeners before retiring; never inherit displayed evidence.
+    oldWidget.auth.removeAdmissionTransitionListener(_identityChanged);
+    oldWidget.auth.removeListener(_identityChanged);
+    _clear();
+    oldWidget.lock.lock();
+    if (!identical(oldWidget.lock, widget.lock)) widget.lock.lock();
+    widget.auth.addAdmissionTransitionListener(_identityChanged);
+    widget.auth.addListener(_identityChanged);
+  }
+
   void _clear() {
     _generation++;
     final previous = _session;
@@ -85,9 +102,10 @@ class _D1AdmittedWebCandidateState extends State<D1AdmittedWebCandidate>
         !{'a@example.invalid', 'b@example.invalid'}.contains(email.trim().toLowerCase())) {
       return false;
     }
+    final auth = widget.auth;
     try {
-      await widget.auth.signInWithEmail(email, password);
-      return _owner != null;
+      await auth.signInWithEmail(email, password);
+      return mounted && identical(auth, widget.auth) && _owner != null;
     } catch (_) { return false; }
   }
 
