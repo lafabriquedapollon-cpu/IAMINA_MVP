@@ -56,7 +56,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         assert state["direction"] == ("rtl" if expected_lang == "ar" else "ltr")
         assert state["scale"] == (2 if large else 1)
         for k in ('open','cat-usability','cat-bug','cat-suggestion','cat-other',
-                  'review','confirm','modify','exit','back'):
+                  'review','confirm','modify','exit','back','retry'):
             if k in state:
                 assert state[k]['h']>=48 and state[k]['w']>=48, (k,state[k])
         for t in state["texts"]:
@@ -153,9 +153,18 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             }""",arg=len(text))
             if text==FIXTURE:
                 assert ui()["exactDraftFixture"] and ui()["exactInputFixture"]
-    def review_fixture():
+    def review_fixture(*, recovery=False):
         click("cat-suggestion")
-        type_fixture()
+        type_fixture(native_fill=recovery)
+        if recovery:
+            page.keyboard.press('End')
+            page.keyboard.press('Space')
+            page.keyboard.press('x')
+            page.wait_for_function('()=>{const s=JSON.parse(d8cRead());return s.exactExtendedDraftFixture&&s.exactExtendedInputFixture;}')
+            shot('recovery-keyboard-edited')
+            page.keyboard.press('Backspace')
+            page.keyboard.press('Backspace')
+            page.wait_for_function('()=>{const s=JSON.parse(d8cRead());return s.exactDraftFixture&&s.exactInputFixture;}')
         click("review")
         wait("reviewing")
         state=ui()
@@ -199,10 +208,17 @@ def exercise(browser, origin, lang, w, h, large, scenario):
                 type_fixture("x"*501)
                 wait("invalid")
                 cleared()
-                assert not ui()["review"]["enabled"]
+                assert all(k not in ui() for k in ('review','editor','comment','cat-other'))
                 reveal("invalid")
                 shot("rejected")
-                review_fixture()
+                click('retry')
+                wait('edit')
+                wait('invalid',False)
+                wait('editor')
+                cleared()
+                assert not ui()['review']['enabled']
+                shot('retry-empty')
+                review_fixture(recovery=True)
                 click("exit")
                 wait("home")
                 cleared()

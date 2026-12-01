@@ -127,7 +127,10 @@ class _PreviewState extends State<Preview> {
 
   void update(FeedbackCategory? category, String comment) {
     invalid = !flow.edit(category: category, comment: comment);
-    if (invalid) editorRevision++;
+    if (invalid) {
+      editorRevision++;
+      top();
+    }
   }
 
   String label(FeedbackCategory category) => switch (category) {
@@ -157,6 +160,24 @@ class _PreviewState extends State<Preview> {
           onPressed: onPressed, child: Text(value))
       : OutlinedButton(key: ValueKey(key), style: outlinedStyle,
           onPressed: onPressed, child: Text(value)));
+
+  List<Widget> rejectionView() => [
+    heading('invalid', copy('Commentaire refusé', 'تم رفض التعليق')),
+    const SizedBox(height: 12),
+    Text(copy('Le texte et la catégorie ont été effacés. Vous pouvez recommencer sans conserver le texte refusé.',
+      'تم مسح النص والفئة. يمكنك البدء من جديد دون حفظ النص المرفوض.')),
+    const SizedBox(height: 16),
+    action('retry', copy('Réessayer', 'إعادة المحاولة'), () {
+      setState(() {
+        flow.discard();
+        editorRevision++;
+        invalid = false;
+        top();
+      });
+    }, primary: true),
+    action('exit', copy('Quitter sans conserver', 'الخروج دون حفظ'),
+      () => setState(leave)),
+  ];
 
   List<Widget> editView() {
     final boundScope = scope;
@@ -192,11 +213,13 @@ class _PreviewState extends State<Preview> {
     const SizedBox(height: 6),
     Text(copy('500 caractères Unicode maximum', '500 حرف Unicode كحد أقصى'),
       key: const ValueKey('comment-limit')),
-    if (invalid) Text(copy('Texte refusé. Saisissez à nouveau un commentaire autorisé.',
-      'تم رفض النص. أدخل تعليقاً مسموحاً من جديد.'), key: const ValueKey('invalid')),
     const SizedBox(height: 16),
     action('review', copy('Relire mon avis', 'مراجعة رأيي'),
-      flow.canReview ? () => setState(() { flow.review(); top(); }) : null,
+      flow.canReview ? () => setState(() {
+        flow.review();
+        editorRevision++;
+        top();
+      }) : null,
       primary: true),
     action('exit', copy('Quitter sans conserver', 'الخروج دون حفظ'),
       () => setState(leave)),
@@ -275,7 +298,8 @@ class _PreviewState extends State<Preview> {
                         onPressed: () => setState(() { opened = true; top(); }),
                         child: Text(copy('Donner mon avis', 'إبداء رأيي'))),
                     ],
-                  ] else if (flow.stage == FeedbackStage.editing) ...editView()
+                  ] else if (invalid && flow.stage == FeedbackStage.editing) ...rejectionView()
+                  else if (flow.stage == FeedbackStage.editing) ...editView()
                   else if (flow.stage == FeedbackStage.reviewing) ...reviewView()
                   else if (flow.stage == FeedbackStage.simulated) ...[
                     heading('done', copy('Simulation terminée — aucun envoi',
