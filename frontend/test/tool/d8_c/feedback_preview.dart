@@ -254,6 +254,8 @@ Map<String, Object?> inspect() {
         'category': state.flow.category?.name,
         'draftLength': state.flow.comment.runes.length,
         'inputLength': state.controller.text.runes.length,
+        'exactDraftFixture': state.flow.comment == fixtureText,
+        'exactInputFixture': state.controller.text == fixtureText,
         'commentFocused': state.commentFocus.hasFocus,
         'pending': state.flow.pending != null,
         'exactFixture': state.flow.pending?.comment == fixtureText,

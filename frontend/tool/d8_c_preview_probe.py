@@ -111,7 +111,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         wait("edit")
         cleared()
         assert not ui()["review"]["enabled"]
-    def type_fixture(text=FIXTURE):
+    def type_fixture(text=FIXTURE, *, native_fill=False):
         # Wait for actual editable geometry/focus and native Web input attachment.
         # No programmatic assignment to the controller or input value.
         wait("editor")
@@ -123,9 +123,32 @@ def exercise(browser, origin, lang, w, h, large, scenario):
           while(el?.shadowRoot?.activeElement) el=el.shadowRoot.activeElement;
           return !!el && (el.tagName==='TEXTAREA'||el.tagName==='INPUT'||el.isContentEditable);
         }""")
-        page.keyboard.insert_text(text)
+        # Observe delivery at the native DOM boundary, without recording input.
+        page.evaluate("""() => {
+          let el=document.activeElement;
+          while(el?.shadowRoot?.activeElement) el=el.shadowRoot.activeElement;
+          window.__d8cInputEvents=0;
+          el.addEventListener('input',()=>window.__d8cInputEvents++,{passive:true});
+        }""")
+        if native_fill:
+            # Distinct browser input path, only the genuinely focused editable.
+            # Playwright fill sends an input event; never set Dart state directly.
+            native=page.locator('textarea:focus, input:focus, [contenteditable="true"]:focus')
+            assert native.count()==1, "focused native editor must be unique"
+            native.fill(text)
+        else:
+            page.keyboard.insert_text(text)
+        receipt.setdefault("nativeInput",[]).append({
+            "method":"fill" if native_fill else "keyboard",
+            "events":page.evaluate("window.__d8cInputEvents")
+        })
         if len(text)<=500:
-            page.wait_for_function("n=>JSON.parse(d8cRead()).draftLength===n",arg=len(text))
+            page.wait_for_function("""n=>{
+              const s=JSON.parse(d8cRead());
+              return s.draftLength===n && s.inputLength===n;
+            }""",arg=len(text))
+            if text==FIXTURE:
+                assert ui()["exactDraftFixture"] and ui()["exactInputFixture"]
     def review_fixture():
         click("cat-suggestion")
         type_fixture()
@@ -197,7 +220,9 @@ def exercise(browser, origin, lang, w, h, large, scenario):
                     click("back")
                     wait("home")
                     open_form()
-                    type_fixture()
+                    type_fixture(native_fill=True)
+                    reveal("comment")
+                    shot("reopened-typed")
                     click("exit")
                     wait("home")
                     cleared()
