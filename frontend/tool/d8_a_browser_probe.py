@@ -148,13 +148,18 @@ def exercise(browser,origin,lang,w,h,mode,large=False):
                 ready(3);wait("d2-notice-8");shot("owner-a-again")
                 assert "d2-notice-18" not in ui() and ui()[toggle]["value"] is False
             elif mode=="adversarial-epoch-only":
-                # Deliberately omit the host rebuild: diagnostic, not product admission proof.
+                # No host rebuild or new admission is simulated here.
+                before_actions=ui()["actions"]
                 page.evaluate("d8Swap(false)")
-                page.wait_for_timeout(450);shot("epoch-no-host-rebuild")
-                result["epochWithoutRebuild"]="VISIBLE" if "d2-notice-8" in ui() else "HIDDEN"
-                assert not any(a.startswith(("enable:","disable:")) for a in ui()["actions"])
+                wait("d2-live-unavailable");shot("epoch-no-host-rebuild")
+                state=ui()
+                result["epochWithoutRebuild"]="VISIBLE" if "d2-notice-8" in state else "HIDDEN"
+                assert result["epochWithoutRebuild"]=="HIDDEN"
+                assert "d2-proactivity-toggle" not in state and "d2-notice-18" not in state
+                assert state["actions"]==before_actions and state["calls"]==1
+                assert not any(a.startswith(("enable:","disable:")) for a in state["actions"])
             else: raise AssertionError(mode)
-            result["adversarial"]="OBSERVATION" if mode.endswith("epoch-only") else "PASS"
+            result["adversarial"]="PASS"
         else:
             if mode=="outage":
                 wait("d2-live-unavailable");shot("outage")
@@ -220,7 +225,7 @@ def main():
     assert all(r["result"]=="PASS" for r in results),[(r["case"],r.get("error")) for r in results if r["result"]!="PASS"]
     assert sum(r.get("observation")=="FRESH" for r in results)==4, [(r["case"],r.get("observation")) for r in results if r["mode"].startswith("race")]
     print(f"D8_FRESHNESS_GATE_PASS source={SOURCE} engine={ENGINE} races=4/4",flush=True)
-    assert sum(r.get("adversarial")=="PASS" for r in results)==8
-    assert sum(r.get("adversarial")=="OBSERVATION" for r in results)==2
-    print(f"D8_ADVERSARIAL_PASS source={SOURCE} engine={ENGINE} cases=8/8 epoch_only_observations=2",flush=True)
+    assert sum(r.get("adversarial")=="PASS" for r in results)==10
+    assert sum(r.get("epochWithoutRebuild")=="HIDDEN" for r in results)==2
+    print(f"D8_ADVERSARIAL_PASS source={SOURCE} engine={ENGINE} cases=10/10 epoch_only_hidden=2/2",flush=True)
 if __name__=="__main__":main()

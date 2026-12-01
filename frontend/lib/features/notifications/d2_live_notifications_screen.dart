@@ -54,6 +54,29 @@ class _D2LiveNotificationsScreenState extends State<D2LiveNotificationsScreen> {
   bool get _sameEpoch => AuthEpoch.value == _epoch;
   int _request = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    AuthEpoch.changes.addListener(_retireOnEpochChange);
+  }
+
+  void _retireOnEpochChange() {
+    if (!mounted || _sameEpoch) return;
+    // Retirement never authorizes a fresh read from the old host context.
+    ++_request;
+    setState(() {
+      _state = null;
+      _busy = false;
+      _unavailable = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    AuthEpoch.changes.removeListener(_retireOnEpochChange);
+    super.dispose();
+  }
+
   bool _current(int request, int epoch, String locale,
       D2NotificationGateway gateway) => mounted &&
       request == _request && epoch == AuthEpoch.value && epoch == _epoch &&

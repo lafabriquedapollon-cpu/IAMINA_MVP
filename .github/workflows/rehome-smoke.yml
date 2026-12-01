@@ -2607,7 +2607,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           before=5d31c547ca87e806ea2c88518805945616d07ad1
-          git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web backend ':(exclude)frontend/lib/features/notifications/d2_live_notifications_screen.dart'
+          git diff --exit-code "$before" "$EXPECTED_SHA" -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock frontend/assets frontend/web backend ':(exclude)frontend/lib/features/notifications/d2_live_notifications_screen.dart' ':(exclude)frontend/lib/services/auth_epoch.dart'
           echo "SOURCE_SHA=$EXPECTED_SHA product=$before"
           echo "D8_PRODUCT_BASELINE=$EXPECTED_SHA" >> "$GITHUB_ENV"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -2624,7 +2624,7 @@ jobs:
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
           if [[ "$D8_ENGINE" == chromium ]]; then
-            flutter test --no-pub --reporter expanded test/services/d2_notification_gateway_test.dart test/features/notifications/d2_live_notifications_screen_test.dart test/features/dashboard/d2_notification_center_web_test.dart test/features/dashboard_my_reminders_card_test.dart test/features/reminders_truthfulness_contract_test.dart test/features/navigation/d2_guest_shell_test.dart
+            flutter test --no-pub --reporter expanded test/services/d2_notification_gateway_test.dart test/features/notifications/d2_live_notifications_screen_test.dart test/features/dashboard/d2_notification_center_web_test.dart test/features/dashboard_my_reminders_card_test.dart test/features/reminders_truthfulness_contract_test.dart test/features/navigation/d2_guest_shell_test.dart test/services/auth_epoch_observation_test.dart test/services/api_auth_epoch_boundary_test.dart test/services/patient_vault_session_controller_test.dart
             echo "D8_WIDGET_PASS source=$EXPECTED_SHA"
           fi
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d8_a_browser_probe.dart --output="$RUNNER_TEMP/d8-a"
