@@ -210,3 +210,19 @@ def test_legacy_routes_still_fenced_and_withdrawal_available(identity):
     assert BasePatientProfile.objects.get(patient=identity).ai_consent_given_at is None
     assert c.post("/api/v1/auth/logout", **headers).status_code == 200
     assert not D1VaultInventory.objects.exists()
+
+
+def test_erasure_remains_available_without_probe(identity, key):
+    token = login(identity)
+    challenge = begin(token, key)
+    # Erasure is an explicit account right, not a positive vault operation.
+    # This generated native identity has no Firebase linkage.
+    user_id = identity.pk
+    response = Client().delete("/api/v1/account",
+        data=json.dumps({"confirm": "DELETE MY ACCOUNT"}),
+        content_type="application/json", HTTP_AUTHORIZATION="Bearer " + token,
+        secure=True)
+    assert response.status_code == 200, response.content
+    assert not get_user_model().objects.filter(pk=user_id).exists()
+    assert not D1SessionChallenge.objects.filter(owner_id=user_id).exists()
+    assert complete(token, key, challenge).status_code == 403

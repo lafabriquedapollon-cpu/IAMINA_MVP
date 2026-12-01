@@ -7,6 +7,9 @@
 const EXPECTED_PROJECT = 'prj_AYaUi32KTDHak8I7dmdQpDrqd8SI';
 const API_URL_PATTERN = /^https:\/\/iamina-certified-[a-z0-9-]+-achraf-benmoussa-s-projects\.vercel\.app\/?$/;
 const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
+const D1_MAX_BODY = 4096;
+const D1_PROOF_PATHS = new Set(['d1/session/begin', 'd1/session/finish']);
+const D1_WEB_URL = /^iamina-review-[a-z0-9]{9}(?:-achraf-benmoussa-s-projects)?\.vercel\.app$/;
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
 const REQUEST_HEADERS = [
   'accept', 'authorization', 'content-type', 'if-match', 'if-none-match',
@@ -73,6 +76,24 @@ async function proxy(req, res, options = {}) {
   requested.searchParams.delete('forward');
   target.search = requested.searchParams.toString();
 
+  const proof = D1_PROOF_PATHS.has(relativePath);
+  if (proof) {
+    // The server owns the immutable Web origin. No client-selected host,
+    // origin wildcard, query parameters or alternate proof method.
+    const host = env.VERCEL_URL;
+    const configured = env.IAMINA_D1_WEB_ORIGIN;
+    const bearer = req.headers?.authorization;
+    if (typeof host !== 'string' || !D1_WEB_URL.test(host) ||
+        configured !== `https://${host}` ||
+        req.headers?.origin !== configured || method !== 'POST' ||
+        target.search || req.headers?.['content-type'] !== 'application/json' ||
+        typeof bearer !== 'string' || !/^Bearer iamina\.[A-Za-z0-9_.:-]+$/.test(bearer) ||
+        bearer.length > 4103) {
+      fail(res, 403, 'D1 session transport refused');
+      return;
+    }
+  }
+
   const issuedToken = req.headers && req.headers['x-vercel-oidc-token'];
   if (typeof issuedToken !== 'string' || !issuedToken) {
     fail(res, 503, 'Protected API transport unavailable');
@@ -88,7 +109,33 @@ async function proxy(req, res, options = {}) {
 
   const hasBody = !['GET', 'HEAD'].includes(method);
   const opts = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(20000) };
-  if (hasBody) {
+  if (proof) {
+    // Only these two requests are buffered, with a hard byte limit. This
+    // gives Django an exact body length rather than an unbounded stream.
+    const chunks = [];
+    let size = 0;
+    try {
+      for await (const value of req) {
+        const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+        size += chunk.length;
+        if (size > D1_MAX_BODY) {
+          fail(res, 413, 'D1 session request too large');
+          return;
+        }
+        chunks.push(chunk);
+      }
+    } catch (_) {
+      fail(res, 400, 'D1 session request unavailable');
+      return;
+    }
+    if (!size) {
+      fail(res, 400, 'D1 session request unavailable');
+      return;
+    }
+    headers.set('origin', env.IAMINA_D1_WEB_ORIGIN);
+    headers.set('content-length', String(size));
+    opts.body = Buffer.concat(chunks, size);
+  } else if (hasBody) {
     // Vercel Node Functions expose a body stream. Disable framework parsing,
     // retaining JSON, upload, and sync request bodies unmodified.
     opts.body = req;

@@ -1,10 +1,11 @@
-"""Internal operation-scoped possession proof; no HTTP or positive admission.
+"""Operation-scoped possession proof; no positive admission.
 
 The probe consumes a challenge without granting authority. The only bound
 operation is the restrictive transition of the existing negative inventory to
 held. This is not a vault lease, a WebAuthn attestation, or a patient grant.
-Do not expose until origin binding, request limits, reauthentication UX, rate
-limiting, cleanup, confinement of legacy paths and release review are complete.
+The separately gated HTTP adapter binds the exact native bearer and origin.
+No hosted activation until reauthentication UX, cleanup, legacy confinement
+and release review are complete.
 """
 import hashlib
 import json

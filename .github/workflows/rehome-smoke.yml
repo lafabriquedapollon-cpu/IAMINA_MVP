@@ -1301,6 +1301,7 @@ jobs:
       - name: D1 candidate archive cryptographic regression
         run: |
           node --test frontend/tool/d1_archive_candidate.test.mjs
+          node --test frontend/test_node/w01_proxy.test.js
           if [[ "$GITHUB_HEAD_REF" = phase1/integration-web || "$GITHUB_HEAD_REF" = phase1/ci-opt1-benchmark || "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
             node --test frontend/tool/d1_checkpoint_crypto.test.mjs frontend/tool/d1_clinical_session_candidate.test.mjs
           fi
