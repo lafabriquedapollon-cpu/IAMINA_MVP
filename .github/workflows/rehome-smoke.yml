@@ -1307,6 +1307,7 @@ jobs:
           fi
           if [[ "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
             node --test frontend/tool/d1_prf_possession_candidate.test.mjs
+            node --test frontend/tool/d1_patient_journal_codec.test.mjs
           fi
       - name: D1 real browser encrypted archive restart and SQLite integrity
         timeout-minutes: 18
