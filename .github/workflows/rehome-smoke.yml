@@ -2684,7 +2684,7 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub tool/d8_b/weight_change.dart test/tool/d8_b_weight_change_test.dart
+          flutter analyze --no-pub test/tool/d8_b/weight_change.dart test/tool/d8_b_weight_change_test.dart
           flutter test --no-pub --reporter expanded test/tool/d8_b_weight_change_test.dart
           flutter test --no-pub --platform chrome --reporter expanded test/tool/d8_b_weight_change_test.dart
           echo "D8_B_ENGINE_PASS source=$EXPECTED_SHA"

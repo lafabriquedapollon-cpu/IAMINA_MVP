@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import '../../tool/d8_b/weight_change.dart';
+import 'd8_b/weight_change.dart';
 
 WeightObservation row(String id, String date, int grams, {String owner = 'fixture-a'}) =>
     WeightObservation(owner: owner, id: id, date: date, grams: grams,
