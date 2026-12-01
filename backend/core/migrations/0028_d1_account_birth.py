@@ -41,10 +41,10 @@ def install(apps, schema_editor):
                 RETURN NEW;
             END IF;
             IF n IS NULL OR n !~ '^[0-9a-f]{{64}}$'
-               OR o IS NULL OR length(o) > 255 OR o NOT LIKE 'https://%'
+               OR o IS NULL OR length(o) > 255 OR left(o, 8) <> 'https://'
                OR NOT NEW.is_active OR NEW.is_staff OR NEW.is_superuser
                OR NEW.username <> NEW.email OR NEW.email <> lower(NEW.email)
-               OR NEW.password = '' OR NEW.password LIKE '!%' THEN
+               OR NEW.password = '' OR left(NEW.password, 1) = '!' THEN
                 RAISE EXCEPTION 'D1 birth refused' USING ERRCODE='23514';
             END IF;
             INSERT INTO {receipt}
