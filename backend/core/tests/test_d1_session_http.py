@@ -257,6 +257,73 @@ def test_erasure_remains_available_without_probe(identity, key, monkeypatch):
     assert complete(token, key, challenge).status_code == 403
 
 
+def test_erasure_real_redis_ci(identity, key, settings):
+    """Exercise the actual Redis cleanup, only in the isolated CI service."""
+    import os
+    from uuid import uuid4
+
+    if os.environ.get("IAMINA_D1_REAL_REDIS_CI") != "1":
+        pytest.skip("requires the explicit isolated Redis CI service")
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert os.environ.get("DATABASE_URL") == (
+        "postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci"
+    )
+    assert os.environ.get("REDIS_URL") == "redis://127.0.0.1:6379/0"
+    from django.core.cache import cache
+    from django_redis import get_redis_connection
+
+    configured = settings.CACHES["default"]
+    assert configured["BACKEND"] == "django_redis.cache.RedisCache"
+    assert configured["LOCATION"] == "redis://127.0.0.1:6379/0"
+    # Every fixture key is namespaced and expires even if the test is aborted.
+    settings.CACHES = {
+        **settings.CACHES,
+        "default": {
+            **configured,
+            "LOCATION": "redis://127.0.0.1:6389/0",
+            "KEY_PREFIX": "iamina-d1-ci-" + uuid4().hex,
+        },
+    }
+    redis = get_redis_connection("default")
+    assert redis.ping() is True
+    version = redis.info("server")["redis_version"]
+    assert version.startswith("7.4.")
+    token = login(identity)
+    challenge = begin(token, key)
+    user_id = identity.pk
+    other = account("d1-http-redis-other")
+    own = [cache.make_key(f"pulper:pending:{user_id}:{i}") for i in range(2)]
+    foreign = cache.make_key(f"pulper:pending:{other.pk}:synthetic")
+    unrelated = cache.make_key(f"unrelated:{user_id}:synthetic")
+    keys = [*own, foreign, unrelated]
+    created = []
+    try:
+        for fixture_key in keys:
+            assert redis.set(fixture_key, b"synthetic", ex=120, nx=True)
+            created.append(fixture_key)
+        assert redis.exists(*keys) == len(keys)
+        assert not D1SessionChallenge.objects.get(owner_id=user_id).consumed
+        response = Client().delete(
+            "/api/v1/account",
+            data=json.dumps({"confirm": "DELETE MY ACCOUNT"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer " + token,
+            secure=True,
+        )
+        assert response.status_code == 200, response.content
+        assert redis.exists(*own) == 0
+        assert redis.get(foreign) == b"synthetic"
+        assert redis.get(unrelated) == b"synthetic"
+        assert get_user_model().objects.filter(pk=other.pk).exists()
+        assert not get_user_model().objects.filter(pk=user_id).exists()
+        assert not D1SessionChallenge.objects.filter(owner_id=user_id).exists()
+        assert complete(token, key, challenge).status_code == 403
+        print("D1_REAL_REDIS_ERASURE_PASS", version)
+    finally:
+        if created:
+            redis.delete(*created)
+
+
 def test_erasure_cleanup_failure_preserves_account_and_challenge(identity, key, monkeypatch):
     from media.documents import pending_cache
     from redis.exceptions import TimeoutError as RedisTimeoutError
