@@ -144,6 +144,43 @@ export async function verifyJournalBackupCheckpoint(archive,secret,owner,checkpo
   }catch(_){throw fail();}
   finally{bytes?.fill(0);}
 }
+// A pure recovery plan, not an admission or storage API. The caller must
+// independently authenticate the checkpoint and current durable snapshot,
+// then recheck the exact current record and active lease in the commit CAS.
+// This does not authorize first provisioning or restoration into a blank vault.
+export async function planJournalRecovery(current,archive,secret,owner,checkpoint){
+  try{
+    const prior=snapshot(current);
+    const next=await verifyJournalBackupCheckpoint(archive,secret,owner,checkpoint);
+    require(next.revision>=prior.revision);
+    require(prior.operations.every((op,i)=>canonical(op)===canonical(next.operations[i])));
+    if(next.revision===prior.revision){
+      require(canonical(prior)===canonical(next));
+      return {kind:'unchanged',baseRevision:prior.revision,snapshot:next};
+    }
+    const tail=next.operations.slice(prior.operations.length);
+    const changed=new Set(tail.map(op=>op.uuid));
+    const rows=new Map(next.rows.map(row=>[row.uuid,row]));
+    // Unchanged historical rows must retain exactly their original data.
+    require(prior.rows.every(row=>changed.has(row.uuid)||
+      canonical(rows.get(row.uuid))===canonical(row)));
+    // Each surviving row must match its last operation digest, including
+    // a newly imported row or edit. Tombstone digests are also verifiable.
+    const last=new Map(next.operations.map(op=>[op.uuid,op]));
+    const digest=async op=>Array.from(new Uint8Array(
+      await crypto.subtle.digest('SHA-256',enc.encode(canonical(op)))),
+      x=>x.toString(16).padStart(2,'0')).join('');
+    for(const row of next.rows){
+      const op=last.get(row.uuid);
+      require(op&&op.kind!=='delete'&&await digest({
+        kind:op.kind,id:op.id,uuid:op.uuid,reading:row})===op.digest);
+    }
+    for(const op of tail.filter(op=>op.kind==='delete')){
+      require(await digest({kind:op.kind,id:op.id,uuid:op.uuid})===op.digest);
+    }
+    return {kind:'advance',baseRevision:prior.revision,snapshot:next};
+  }catch(_){throw fail();}
+}
 export function emptyJournalSnapshot(){
   return {version:1,revision:1,rows:[],operations:[]};
 }

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup,openJournalBackup,verifyJournalBackupCheckpoint}
+import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup,openJournalBackup,verifyJournalBackupCheckpoint,planJournalRecovery}
   from './d1_patient_journal_codec.mjs';
 
 const context={owner:1234,binding:JSON.stringify(['AQ','Ag','patient.example.invalid','https://patient.example.invalid']),operationId:'a'.repeat(64)};
@@ -154,4 +154,40 @@ test('recovery preflight snapshots mutable inputs before asynchronous crypto',as
   const pending=verifyJournalBackupCheckpoint(archive,secret,context.owner,checkpoint);
   archive.fill(0);checkpoint.revision=99;checkpoint.archiveSha256='0'.repeat(64);
   assert.deepEqual(await pending,s);
+});
+
+test('recovery plan advances the exact journal lineage and preserves tombstones',async()=>{
+  const secret='synthetic-recovery-phrase-not-a-patient-secret';
+  const prior=(await applyJournalOperation(emptyJournalSnapshot(),insert())).snapshot;
+  let next=(await applyJournalOperation(prior,insert(2,101))).snapshot;
+  next=(await applyJournalOperation(next,{kind:'delete',id:id(102),uuid:id(1)})).snapshot;
+  const archive=await sealJournalBackup(next,secret,context.owner);
+  const cp={version:1,owner:context.owner,revision:next.revision,archiveSha256:await archiveDigest(archive)};
+  const planned=await planJournalRecovery(prior,archive,secret,context.owner,cp);
+  assert.deepEqual(planned,{kind:'advance',baseRevision:prior.revision,snapshot:next});
+  assert.deepEqual(prior.rows,[row()]);
+  assert.equal((await applyJournalOperation(planned.snapshot,insert())).replay,true);
+  await refused(applyJournalOperation(planned.snapshot,insert(1,104)));
+  assert.deepEqual(await planJournalRecovery(next,archive,secret,context.owner,cp),
+    {kind:'unchanged',baseRevision:next.revision,snapshot:next});
+});
+test('recovery plan refuses rollback, divergent history and inconsistent row evidence',async()=>{
+  const secret='synthetic-recovery-phrase-not-a-patient-secret';
+  const prior=(await applyJournalOperation(emptyJournalSnapshot(),insert())).snapshot;
+  const next=(await applyJournalOperation(prior,insert(2,101))).snapshot;
+  const fork=(await applyJournalOperation(emptyJournalSnapshot(),insert(3,100))).snapshot;
+  const forkNext=(await applyJournalOperation(fork,insert(4,101))).snapshot;
+  const sameRevision={...prior,rows:[row(1,9)]};
+  const changedOld={...next,rows:[row(1,9),row(2)]};
+  const changedNew={...next,rows:[row(),row(2,9)]};
+  const verify=async(current,backup)=>{
+    const archive=await sealJournalBackup(backup,secret,context.owner);
+    const cp={version:1,owner:context.owner,revision:backup.revision,archiveSha256:await archiveDigest(archive)};
+    return planJournalRecovery(current,archive,secret,context.owner,cp);
+  };
+  await refused(verify(next,prior));
+  await refused(verify(prior,forkNext));
+  await refused(verify(prior,sameRevision));
+  await refused(verify(prior,changedOld));
+  await refused(verify(prior,changedNew));
 });
