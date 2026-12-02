@@ -1218,4 +1218,47 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('C2 stale pending lease cannot replace or retire successor composition', (tester) async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final first = _RuntimeBackend()..takePrf = true
+      ..delayed = Completer<D1DurableRuntimeLease>();
+    final second = _RuntimeBackend()..takePrf = true;
+    final a = D1RuntimeAdmission(f.auth, f.lock, first, prf: prf);
+    final b = D1RuntimeAdmission(f.auth, f.lock, second, prf: prf);
+    Widget host(D1RuntimeAdmission admission) => MaterialApp(
+      locale: const Locale('fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: D1AdmittedWebCandidate(auth: f.auth, lock: f.lock, admission: admission),
+    );
+    await tester.pumpWidget(host(a));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ouvrir le coffre'));
+    await tester.pump();
+    expect(first.entered.isCompleted, isTrue);
+    final acquisition = first.lastAcquisition!;
+    final stale = _RuntimeLease(acquisition.identity, acquisition.acquisitionId);
+    await tester.pumpWidget(host(b));
+    await tester.pump();
+    expect(find.text('Ouvrir le coffre'), findsOneWidget);
+    expect(second.calls, 0);
+    await tester.tap(find.text('Ouvrir le coffre'));
+    await tester.pumpAndSettle();
+    expect(second.calls, 1);
+    await tester.tap(find.text('mg/dL'));
+    await tester.pumpAndSettle();
+    expect(find.text('141 mg/dL'), findsOneWidget);
+    final current = second.last!;
+    first.delayed!.complete(stale);
+    await tester.pumpAndSettle();
+    expect(stale.current, isFalse);
+    expect(stale.reads, 0);
+    expect(current.current, isTrue);
+    expect(find.text('141 mg/dL'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
+
 }
