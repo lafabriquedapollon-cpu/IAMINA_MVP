@@ -79,8 +79,18 @@ def exercise(browser, origin, lang, w, h, large, scenario):
     def wait(key, present=True):
         page.wait_for_function("([k,p])=>typeof d9bRead==='function'&&Boolean(JSON.parse(d9bRead())[k])===p",
                                arg=[key,present], timeout=20000)
+    def frame_barrier():
+        page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     def stage(value):
-        page.wait_for_function("v=>JSON.parse(d9bRead()).stage===v",arg=value,timeout=20000)
+        receipt['lastAction']='stage:'+value
+        marker={'home':'home','browse':'browse','quantity':'quantity',
+                'unknown':'unknown','review':'reviewing','done':'done','locked':'locked'}[value]
+        page.wait_for_function("([v,k])=>{const s=JSON.parse(d9bRead());return s.stage===v&&Boolean(s[k])}",
+                               arg=[value,marker],timeout=20000)
+        frame_barrier()
+        s=ui()
+        assert s['stage']==value and marker in s,(value,marker)
+
     def shot(name):
         page.wait_for_load_state('networkidle')
         state=ui()
@@ -120,6 +130,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         assert 0<x<w and top+8<=r['y'] and r['y']+r['h']<=bottom-8,(key,r)
         return x,y
     def click(key):
+        receipt['lastAction']='click:'+key
         x,y=reveal(key)
         assert ui()[key].get('enabled',True),key
         if w<600:
@@ -127,18 +138,28 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         else:
             page.mouse.click(x,y)
     def fill(raw):
-        click('editor')
-        page.wait_for_function('JSON.parse(d9bRead()).inputFocused===true')
-        native=page.locator('textarea:focus, input:focus, [contenteditable="true"]:focus')
-        assert native.count()==1
-        native.fill(raw)
         fixtures=['أرز','riz','1,000','١٢٥٫٢٥','125,25',
                   '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé']
         expected=fixtures.index(raw)
+        click('editor')
+        receipt['lastAction']='input:'+str(expected)
+        page.wait_for_function('JSON.parse(d9bRead()).inputFocused===true')
+        native=page.locator('textarea:focus, input:focus, [contenteditable="true"]:focus')
+        assert native.count()==1
+        if ui()['fieldLength']!=0:
+            native.press('ControlOrMeta+A')
+            native.press('Backspace')
+            page.wait_for_function("JSON.parse(d9bRead()).fieldLength===0",timeout=20000)
+            frame_barrier()
+        assert ui()['inputFocused'] and native.count()==1
+        # Unicode input event through the real browser keyboard; no controller injection.
+        page.keyboard.insert_text(raw)
         page.wait_for_function("i=>JSON.parse(d9bRead()).fieldFixture===i",arg=expected,timeout=20000)
-        page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+        frame_barrier()
     def empty(owner='a'):
         stage('home')
+        wait('review')
+        frame_barrier()
         s=ui()
         assert s['owner']==owner and s['rows']==[] and not s['hasReview']
         assert s['fieldLength']==0 and not s['review']['enabled']
