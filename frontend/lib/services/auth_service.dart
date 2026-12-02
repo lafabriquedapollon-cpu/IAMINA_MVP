@@ -155,6 +155,9 @@ class AuthService extends ChangeNotifier {
     r'^iamina\.[A-Za-z0-9_.-]+:[A-Za-z0-9]+:[A-Za-z0-9_-]+$',
   );
 
+  // Account-only identity mode. It cannot grant vault admission or prove
+  // continued server authorization. Keep the existing legacy mode separate.
+  final bool onlineAccountOnly;
   final FirebaseAuth? _firebaseAuth;
   final FlutterSecureStorage _storage;
   final http.Client _httpClient;
@@ -215,7 +218,8 @@ class AuthService extends ChangeNotifier {
     FlutterSecureStorage? storage,
     http.Client? httpClient,
     AuthFailureLogger? failureLogger,
-  })  : _firebaseAuth = _getAuthInstance(
+    this.onlineAccountOnly = false,
+  })  : _firebaseAuth = onlineAccountOnly ? null : _getAuthInstance(
           auth,
           failureLogger ?? _defaultFailureLogger,
         ),
@@ -258,11 +262,16 @@ class AuthService extends ChangeNotifier {
   static int get authEpoch => AuthEpoch.value;
 
   bool get isInitialized => _initialized;
-  bool get isAuthenticated =>
-      _auditSession ||
-      _localSessionEnrolled ||
-      (_firebaseAuth?.currentUser != null);
-  bool get isRemoteCredentialVerified => _remoteCredentialVerified;
+  bool get _currentOnlineIdentity => !_disposed && _initialized &&
+      _remoteCredentialVerified && _nativeToken != null &&
+      _nativeAccountId != null &&
+      _verifiedIdentityGeneration == _identityGeneration;
+
+  bool get isAuthenticated => onlineAccountOnly ? _currentOnlineIdentity :
+      (_auditSession || _localSessionEnrolled ||
+      (_firebaseAuth?.currentUser != null));
+  bool get isRemoteCredentialVerified => onlineAccountOnly
+      ? _currentOnlineIdentity : _remoteCredentialVerified;
 
   /// Current-process native login binding only. Cached bearer restoration and
   /// a new/pending identity attempt cannot supply this authority. This is not
@@ -277,9 +286,11 @@ class AuthService extends ChangeNotifier {
   /// Previously authenticated Django ID bound to this exact bearer.
   /// Offline restoration does not verify that the bearer is still active.
   int? get boundNativeAccountId =>
-      _auditSession || _nativeToken == null ? null : _nativeAccountId;
-  bool get hasRemoteApiCredential =>
-      _nativeToken != null && _nativeToken!.isNotEmpty;
+      _auditSession || _nativeToken == null ||
+      (onlineAccountOnly && !_currentOnlineIdentity) ? null : _nativeAccountId;
+  bool get hasRemoteApiCredential => onlineAccountOnly
+      ? _currentOnlineIdentity
+      : _nativeToken != null && _nativeToken!.isNotEmpty;
   bool get isAnonymous =>
       _auditSession ||
       (!_localSessionEnrolled &&
@@ -295,6 +306,8 @@ class AuthService extends ChangeNotifier {
     if (!_initialized) {
       throw StateError('Authentication must be initialized');
     }
+    // Identity alone may not select a legacy database in account-only mode.
+    if (onlineAccountOnly) return null;
     if (_auditSession) return PatientVaultScope.auditOnly();
     if (_nativeToken != null) {
       final accountId = _nativeAccountId;
@@ -316,7 +329,7 @@ class AuthService extends ChangeNotifier {
   /// Inspect a dormant device-only vault for lock-recovery purposes only.
   /// This does NOT enroll a user or grant access to patient data.
   Future<PatientVaultScope?> dormantDeviceVaultForProtectedStateProbe() async {
-    if (!_initialized || _auditSession) return null;
+    if (onlineAccountOnly || !_initialized || _auditSession) return null;
     final deviceId = await _storage.read(key: _localDeviceIdKey);
     if (deviceId == null) return null;
     try {
@@ -326,8 +339,38 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  void _clearOnlineIdentity() {
+    _nativeToken = null;
+    _nativeAccountId = null;
+    _localSessionEnrolled = false;
+    _auditSession = false;
+    _remoteCredentialVerified = false;
+    _verifiedIdentityGeneration = null;
+  }
+
+  int _beginAccountAttempt() {
+    if (onlineAccountOnly && !_initialized) {
+      throw StateError('Account authentication requires initialization');
+    }
+    final generation = _beginIdentityTransition();
+    if (onlineAccountOnly) {
+      _requireIdentityTransition(generation);
+      _clearOnlineIdentity();
+      _notifyAuthChanged();
+      _requireIdentityTransition(generation);
+    }
+    return generation;
+  }
+
   Future<void> initialize() async {
     final generation = _beginIdentityTransition();
+    if (onlineAccountOnly) {
+      _requireIdentityTransition(generation);
+      _clearOnlineIdentity();
+      _initialized = true;
+      _notifyAuthChanged();
+      return;
+    }
     await _serializeIdentityStorage(() async {
       _requireIdentityTransition(generation);
       var enrolled = false;
@@ -384,6 +427,7 @@ class AuthService extends ChangeNotifier {
   /// Enrol this installation for local-first use without contacting a server.
   /// This provides device-local continuity, not strong user authentication.
   Future<void> enrollLocalDevice() async {
+    if (onlineAccountOnly) throw StateError('Account required');
     if (!_initialized) {
       throw StateError('Local enrollment requires initialized authentication');
     }
@@ -407,6 +451,7 @@ class AuthService extends ChangeNotifier {
   }
 
   void enterAuditSession() {
+    if (onlineAccountOnly) throw StateError('Account required');
     if (!_initialized) {
       throw StateError('Audit session requires initialized authentication');
     }
@@ -416,6 +461,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<String?> getIdToken() async {
+    if (onlineAccountOnly) return _currentOnlineIdentity ? _nativeToken : null;
     if (_auditSession) return null;
     final native = _nativeToken;
     if (native != null && native.isNotEmpty) return native;
@@ -423,6 +469,13 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<String?> refreshToken() async {
+    if (onlineAccountOnly) {
+      final generation = _beginIdentityTransition();
+      _requireIdentityTransition(generation);
+      _clearOnlineIdentity();
+      _notifyAuthChanged();
+      return null;
+    }
     if (_auditSession) return null;
     if (_nativeToken != null) {
       _beginIdentityTransition();
@@ -441,7 +494,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> signInWithEmail(String email, String password) async {
-    final generation = _beginIdentityTransition();
+    final generation = _beginAccountAttempt();
     final normalized = email.trim().toLowerCase();
     final nativeResponse = await _postJson(
       '/api/v1/auth/login',
@@ -484,7 +537,7 @@ class AuthService extends ChangeNotifier {
     if (!kRemoteAccountEnrollmentEnabled) {
       throw StateError('Remote account enrollment is disabled');
     }
-    final generation = _beginIdentityTransition();
+    final generation = _beginAccountAttempt();
     final response = await _postJson(
       '/api/v1/auth/register',
       {'email': email.trim().toLowerCase(), 'password': password},
@@ -509,9 +562,10 @@ class AuthService extends ChangeNotifier {
     _remoteCredentialVerified = false;
     // Queue deletion before notifying listeners, but retire access immediately.
     // An already-started write must finish or fail before this removal runs.
-    final clearing = _serializeIdentityStorage(
-      () => _deleteNativeCredentialStorage(clearEnrollment: true),
-    );
+    final clearing = onlineAccountOnly ? Future<void>.value() :
+        _serializeIdentityStorage(
+          () => _deleteNativeCredentialStorage(clearEnrollment: true),
+        );
     _notifyAuthChanged();
     await clearing;
     // Preserve the stable local-only vault locator: deleting it orphaned
@@ -537,6 +591,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> signInAnonymously() async {
+    if (onlineAccountOnly) throw StateError('Account required');
     if (demoUsesLocalAuditSession(
       offlineDemo: kOfflineDemo,
       remoteAccountEnrollmentEnabled: kRemoteAccountEnrollmentEnabled,
@@ -607,6 +662,19 @@ class AuthService extends ChangeNotifier {
     }
     if (id is! int || id <= 0) {
       throw StateError('Missing authenticated IAMINA user ID');
+    }
+    if (onlineAccountOnly) {
+      // Never persist a new bearer or read/erase the old namespace.
+      // A new page requires a fresh login, not a cached identity.
+      _requireIdentityTransition(generation);
+      _clearOnlineIdentity();
+      _nativeToken = token;
+      _nativeAccountId = id;
+      _remoteCredentialVerified = true;
+      _verifiedIdentityGeneration = generation;
+      _notifyAuthChanged();
+      _requireIdentityTransition(generation);
+      return;
     }
     await _serializeIdentityStorage(() async {
       _requireIdentityTransition(generation);
