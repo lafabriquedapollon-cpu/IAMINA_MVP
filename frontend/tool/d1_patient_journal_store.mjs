@@ -30,6 +30,26 @@ const validWrappingKey=k=>k instanceof CryptoKey&&k.type==='secret'&&!k.extracta
 const unwrap=(wrappingKey,wrapped)=>crypto.subtle.unwrapKey('raw',wrapped,wrappingKey,'AES-KW',
   {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 
+// Synchronous CAS contract: the caller must authenticate and seal the next
+// snapshot before entering its existing strict readwrite transaction.
+// This function cannot write storage or authorize a restore.
+export function prepareJournalRecordTransition(c,expected,actual,next){
+  const r=expected.record,f=expected.fence,m=expected.lifecycle;
+  const ar=actual.record,af=actual.fence,am=actual.lifecycle;
+  require(r&&validFence(f)&&f&&f.active&&f.owner===c.owner&&
+    f.operationId===c.operationId&&f.revision===r.revision);
+  require(r.version===1&&r.owner===c.owner&&r.binding===c.binding&&
+    r.operationId===c.operationId&&pos(r.revision)&&r.revision<=0xffffffff);
+  require(sameRecord(ar,r)&&sameFence(af,f)&&sameLifecycle(am,m,c));
+  require(next&&metadata.filter(k=>k!=='revision').every(k=>next[k]===r[k])&&
+    pos(next.revision)&&next.revision>r.revision&&next.revision<=0xffffffff&&
+    next.iv instanceof Uint8Array&&next.iv.length===12&&
+    next.cipher instanceof Uint8Array&&next.cipher.length>16&&
+    next.cipher.length<=4*1024*1024+16);
+  const updated={...f,revision:next.revision};
+  require(validFence(updated));
+  return updated;
+}
 export function createQualificationJournalStore(){
   // This port is confined to the isolated synthetic test origin. Moving it to
   // an actual patient origin requires a separately reviewed release composer.
@@ -132,11 +152,12 @@ export function createQualificationJournalStore(){
         active();
         await store.transactionWithLifecycle(c.owner,true,(actual,f,db,m)=>{
           active();inspect(c,actual,m);
-          require(sameFence(f,fence)&&f.active&&sameRecord(actual,r)&&sameLifecycle(m,lifecycle,c)&&next.revision===r.revision+1);
-          // Set the new fence before commit so concurrent retirement targets
-          // the correct revision. If abort occurs, this lease is unusable.
+          require(next.revision===r.revision+1);
           const prior=fence;
-          fence={...fence,revision:next.revision};
+          // Check the exact encrypted record, lifecycle and active lease
+          // before staging either write. Ordinary mutation still advances by one.
+          fence=prepareJournalRecordTransition(c,
+            {record:r,fence,lifecycle},{record:actual,fence:f,lifecycle:m},next);
           db.put(next,'owner:'+c.owner);db.put(fence,'fence');
           // Keep no alternate writable snapshot after transaction staging.
           require(prior.leaseId===fence.leaseId);
