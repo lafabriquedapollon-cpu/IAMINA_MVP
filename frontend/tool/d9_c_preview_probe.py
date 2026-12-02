@@ -159,6 +159,15 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         page.keyboard.insert_text(raw)
         page.wait_for_function("i=>JSON.parse(d9bRead()).fieldFixture===i",arg=expected,timeout=20000)
         frame_barrier()
+    def measure_visible_without_scroll():
+        frame_barrier()
+        state=ui()
+        r=state['measure']
+        viewport=state['scroll']
+        top=max(0,viewport['y'])
+        bottom=min(h,viewport['y']+viewport['h'])
+        assert top<=r['y'] and r['y']+r['h']<=bottom,('measure-not-in-initial-viewport',r,viewport)
+        assert not state['inputFocused'], 'unexpected autofocus'
     def empty(owner='a'):
         stage('home')
         wait('review')
@@ -341,6 +350,9 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             edit(line)
             click('mode-ml')
             wait('measure')
+            if VARIANT=='after':
+                measure_visible_without_scroll()
+                shot('decimal-initial')
             fill('1,000')
             wait('invalid')
             kind(line,'unset')
@@ -375,6 +387,7 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             edit(line)
             wait('measure')
             if VARIANT=='after':
+                measure_visible_without_scroll()
                 assert ui()['fieldExactFixture']==2
                 assert ui()['renderedExact'][str(line)] is True
             assert row(line)['thousandths']==1125

@@ -112,6 +112,9 @@ class _MealPreviewState extends State<MealPreview> {
     mode = next;
     lab.setQuantity(session!,row.id,next == QuantityKind.unknown ?
       QuantityKind.unknown : QuantityKind.unset);
+    // Bring the active numeric editor into the initial viewport, without autofocus.
+    if ((next == QuantityKind.grams || next == QuantityKind.millilitres) &&
+        scroll.hasClients) scroll.jumpTo(0);
   }
 
   Widget btn(String key,String label,VoidCallback? action,
@@ -262,6 +265,24 @@ class _MealPreviewState extends State<MealPreview> {
     return [
       title('quantity',name(row)),
       note(tr('Décrivez la quantité réellement consommée.','صف الكمية التي تناولتها فعلا.')),
+      if(mode==QuantityKind.grams || mode==QuantityKind.millilitres) ...[
+        input('measure',mode==QuantityKind.grams ? tr('Votre mesure (g)','قياسك (g)') :
+          tr('Votre mesure (mL)','قياسك (mL)'),(v) {
+          final ok=lab.setQuantity(s,row.id,mode,raw:v);
+          invalid=v.trim().isNotEmpty && !ok;
+        }),
+        if(invalid) Text(tr('Mesure invalide ou ambiguë. Corrigez la saisie.',
+          'قياس غير صالح أو ملتبس. صحح الإدخال.'),key:const ValueKey('invalid')),
+        note(tr('Pour trois décimales, utilisez le bouton séparateur décimal (٫). Aucun séparateur de milliers. Écrivez 1000.',
+          'لثلاث خانات عشرية استخدم زر الفاصل العشري (٫). دون فاصل الآلاف. اكتب 1000.')),
+        btn('decimal-separator',tr('Ajouter le séparateur décimal (٫)','أضف الفاصل العشري (٫)'),
+          RegExp(r'^[0-9\u0660-\u0669\u06F0-\u06F9]{1,6}$').hasMatch(field.text) ? () {
+            final next = '${field.text}٫';
+            field.value = TextEditingValue(text:next,selection:TextSelection.collapsed(offset:next.length));
+            lab.setQuantity(s,row.id,QuantityKind.unset);
+            invalid = true;
+          } : null),
+      ],
       btn('mode-unknown',tr('Je ne connais pas la quantité','لا أعرف الكمية'),
         ()=>choose(row,QuantityKind.unknown),selected:mode==QuantityKind.unknown),
       if(options.isNotEmpty)
@@ -278,24 +299,6 @@ class _MealPreviewState extends State<MealPreview> {
           btn('portion-${p.id}',p.label.forLocale(locale),
             () {lab.setQuantity(s,row.id,QuantityKind.natural,portionId:p.id);},
             selected:row.portionId==p.id),
-      if(mode==QuantityKind.grams || mode==QuantityKind.millilitres) ...[
-        note(tr('Pour trois décimales, utilisez le bouton séparateur décimal (٫). Aucun séparateur de milliers. Écrivez 1000.',
-          'لثلاث خانات عشرية استخدم زر الفاصل العشري (٫). دون فاصل الآلاف. اكتب 1000.')),
-        btn('decimal-separator',tr('Ajouter le séparateur décimal (٫)','أضف الفاصل العشري (٫)'),
-          RegExp(r'^[0-9\u0660-\u0669\u06F0-\u06F9]{1,6}$').hasMatch(field.text) ? () {
-            final next = '${field.text}٫';
-            field.value = TextEditingValue(text:next,selection:TextSelection.collapsed(offset:next.length));
-            lab.setQuantity(s,row.id,QuantityKind.unset);
-            invalid = true;
-          } : null),
-        input('measure',mode==QuantityKind.grams ? tr('Votre mesure (g)','قياسك (g)') :
-          tr('Votre mesure (mL)','قياسك (mL)'),(v) {
-          final ok=lab.setQuantity(s,row.id,mode,raw:v);
-          invalid=v.trim().isNotEmpty && !ok;
-        }),
-        if(invalid) Text(tr('Mesure invalide ou ambiguë. Corrigez la saisie.',
-          'قياس غير صالح أو ملتبس. صحح الإدخال.'),key:const ValueKey('invalid')),
-      ],
       value(row),
       note(tr('Aucune équivalence ni valeur nutritionnelle calculée ici.',
         'لا نحسب هنا أي معادلة أو قيمة غذائية.')),back,

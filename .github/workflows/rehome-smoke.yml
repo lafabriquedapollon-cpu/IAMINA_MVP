@@ -3200,19 +3200,19 @@ jobs:
           scope=full
           matrix='{"include":[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]}'
           # One diagnostic revision only; full qualification on all other events.
-          if [[ "$EVENT_ACTION" == synchronize && "$(git rev-parse HEAD^)" == d94d9dc2283d4e0481ae5760c30c6d05f7cc5d1d ]]; then
-            expected="$(printf '%s\n' .github/workflows/rehome-smoke.yml frontend/tool/d9_c_preview_probe.py)"
+          if [[ "$EVENT_ACTION" == synchronize && "$(git rev-parse HEAD^)" == 2144e361afebe60a01bac29e644ca48925860617 ]]; then
+            expected="$(printf '%s\n' .github/workflows/rehome-smoke.yml frontend/test/tool/d9_c/catalogue_preview.dart frontend/tool/d9_c_preview_probe.py)"
             test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
-            test "$(git hash-object frontend/tool/d9_c_preview_probe.py)" = 260a963061662c98d176bcac3f6a9d5249b33c13
+            test "$(git hash-object frontend/test/tool/d9_c/catalogue_preview.dart)" = 2b239cc197faf45b2e54eef210c57073d601ebb1
+            test "$(git hash-object frontend/tool/d9_c_preview_probe.py)" = 06852f284857811528b464fe5b8f6cbe9a2346c6
             python3 -m py_compile frontend/tool/d9_c_preview_probe.py
-            scope=chromium_diagnostic
-            matrix='{"include":[{"engine":"chromium","runner":"ubuntu-24.04"}]}'
+            scope=after_diagnostic
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "D9_C_SCOPE=$scope SOURCE_SHA=$EXPECTED_SHA"
-          if [[ "$scope" == chromium_diagnostic ]]; then
-            echo 'Diagnostic only: contract and WebKit not rerun; NOT full FUE or release certification.' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$scope" == after_diagnostic ]]; then
+            echo 'AFTER diagnostic only: both engines; unchanged BEFORE and contract not rerun; NOT full FUE or release certification.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
   phase4-d9-c-catalogue:
@@ -3260,7 +3260,7 @@ jobs:
 
   phase4-d9-c-before:
     needs: phase4-d9-c-plan
-    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' || needs.phase4-d9-c-plan.outputs.scope == 'chromium_diagnostic' }}
+    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.phase4-d9-c-plan.outputs.matrix) }}
@@ -3332,7 +3332,7 @@ jobs:
 
   phase4-d9-c-after:
     needs: phase4-d9-c-plan
-    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' || needs.phase4-d9-c-plan.outputs.scope == 'chromium_diagnostic' }}
+    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' || needs.phase4-d9-c-plan.outputs.scope == 'after_diagnostic' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.phase4-d9-c-plan.outputs.matrix) }}
