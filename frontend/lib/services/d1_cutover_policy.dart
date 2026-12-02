@@ -19,3 +19,14 @@ String requireD1LegacyDatabaseAllowed(String name) {
   }
   return name;
 }
+
+// Normal Web builds stay guest-only until account admission is qualified.
+// Only the existing explicitly compiled loopback audit policy may select
+// the legacy visual-audit composition. Explicit guest flags always win.
+bool requiresD1GuestEntry({
+  required bool isWeb,
+  required bool auditAllowed,
+  required bool cutover,
+  required bool synthetic,
+  required bool guest,
+}) => (isWeb && !auditAllowed) || cutover || synthetic || guest;

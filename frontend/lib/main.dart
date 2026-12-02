@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -45,10 +46,17 @@ Future<bool> _hasProtectedLocalState({
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // The cutover build must not initialize credentials, legacy probes, or
-  // patient providers. D2 remains available as a separate synthetic build.
-  if (kD1CutoverCandidate || kD1SyntheticEntryCandidate ||
-      const bool.fromEnvironment('IAMINA_D2_GUEST_CANDIDATE', defaultValue: false)) {
+  // Web entry is fail-closed even without cutover build flags. Until the
+  // online account admission is qualified, a normal Web build must not
+  // initialize credentials, legacy storage or patient providers. Preserve
+  // the explicitly compiled, loopback-only visual audit harness.
+  if (requiresD1GuestEntry(
+    isWeb: kIsWeb,
+    auditAllowed: AuditAccessPolicy.isAllowed(Uri.base),
+    cutover: kD1CutoverCandidate,
+    synthetic: kD1SyntheticEntryCandidate,
+    guest: const bool.fromEnvironment('IAMINA_D2_GUEST_CANDIDATE'),
+  )) {
     runApp(MaterialApp(
       title: 'IAmina',
       theme: AminaVisualLanguage.harmonize(AminaTheme.light),
