@@ -50,6 +50,16 @@ export function prepareJournalRecordTransition(c,expected,actual,next){
   require(validFence(updated));
   return updated;
 }
+// Internal transaction staging shared by the existing mutation path and
+// the recovery qualification harnesses. No transaction or admission is
+// opened here. The caller must supply the already authenticated/sealed
+// successor and an existing strict readwrite transaction.
+export function stageJournalRecordTransition(c,expected,actual,next,db){
+  const updated=prepareJournalRecordTransition(c,expected,actual,next);
+  db.put(next,'owner:'+c.owner);
+  db.put(updated,'fence');
+  return updated;
+}
 export function createQualificationJournalStore(){
   // This port is confined to the isolated synthetic test origin. Moving it to
   // an actual patient origin requires a separately reviewed release composer.
@@ -156,9 +166,8 @@ export function createQualificationJournalStore(){
           const prior=fence;
           // Check the exact encrypted record, lifecycle and active lease
           // before staging either write. Ordinary mutation still advances by one.
-          fence=prepareJournalRecordTransition(c,
-            {record:r,fence,lifecycle},{record:actual,fence:f,lifecycle:m},next);
-          db.put(next,'owner:'+c.owner);db.put(fence,'fence');
+          fence=stageJournalRecordTransition(c,
+            {record:r,fence,lifecycle},{record:actual,fence:f,lifecycle:m},next,db);
           // Keep no alternate writable snapshot after transaction staging.
           require(prior.leaseId===fence.leaseId);
         });

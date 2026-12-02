@@ -34,7 +34,7 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
    const before=await page.evaluate(async raw=>{
      const {createAdmissionStore}=await import('/d1_admission_store.mjs');
      const {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,sealJournalBackup,planJournalRecovery}=await import('/d1_patient_journal_codec.mjs');
-     const {prepareJournalRecordTransition}=await import('/d1_patient_journal_store.mjs');
+     const {stageJournalRecordTransition}=await import('/d1_patient_journal_store.mjs');
      const key=await crypto.subtle.importKey('raw',Uint8Array.from(raw),{name:'AES-GCM'},false,['encrypt','decrypt']);
      const c={owner:1234,binding:JSON.stringify(['AQ','Ag',location.hostname,location.origin]),operationId:'a'.repeat(64)};
      const id=n=>'01234567-1234-4abc-8def-'+String(n).padStart(12,'0');
@@ -57,8 +57,7 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
        db.add(record,'owner:'+c.owner);db.add(fence,'fence');db.add(lifecycle,'lifecycle:'+c.owner);
      });
      await store.transactionWithLifecycle(c.owner,true,(r,f,db,m)=>{
-       const replacement=prepareJournalRecordTransition(c,{record,fence,lifecycle},{record:r,fence:f,lifecycle:m},next);
-       db.put(next,'owner:'+c.owner);db.put(replacement,'fence');
+       stageJournalRecordTransition(c,{record,fence,lifecycle},{record:r,fence:f,lifecycle:m},next,db);
      });
      return store.transactionWithLifecycle(c.owner,false,(r,f,_db,m)=>({record:r,fence:f,lifecycle:m,target,cmd}));
    },Array.from(rawKey));

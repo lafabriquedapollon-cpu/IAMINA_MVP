@@ -30,7 +30,7 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
   const result=await page.evaluate(async()=>{
    const {createAdmissionStore}=await import('/d1_admission_store.mjs');
    const {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup,planJournalRecovery}=await import('/d1_patient_journal_codec.mjs');
-   const {prepareJournalRecordTransition}=await import('/d1_patient_journal_store.mjs');
+   const {stageJournalRecordTransition}=await import('/d1_patient_journal_store.mjs');
    const check=(v,m)=>{if(!v)throw Error(m);};
    const refuse=async p=>{try{await p;return false;}catch(_){return true;}};
    const dbName='iamina-d1-admission-restore-qualification-v1';
@@ -66,11 +66,16 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
      check(JSON.stringify(await openJournalSnapshot(key,c,observed.record))===JSON.stringify(prior),'prior plaintext changed');
    };
    const restore=(abortAt)=>store.transactionWithLifecycle(c.owner,true,(r,f,db,m)=>{
-     const replacement=prepareJournalRecordTransition(c,expected,{record:r,fence:f,lifecycle:m},next);
-     db.put(next,'owner:'+c.owner);
-     if(abortAt===1)throw Error('synthetic interruption after record');
-     db.put(replacement,'fence');
-     if(abortAt===2)throw Error('synthetic interruption after both');
+     // Use the real staging path, with fault injection only in the harness.
+     let staged=0;
+     const faultingPort={put(value,key){
+       const request=db.put(value,key);
+       staged++;
+       if(staged===abortAt)throw Error('synthetic interruption after staging');
+       return request;
+     }};
+     stageJournalRecordTransition(c,expected,{record:r,fence:f,lifecycle:m},next,faultingPort);
+     check(staged===2,'expected exactly two staged writes');
    });
    check(await refuse(restore(1)),'first staged write not aborted');await verifyPrior();
    check(await refuse(restore(2)),'both staged writes not aborted');await verifyPrior();
