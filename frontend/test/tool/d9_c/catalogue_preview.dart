@@ -153,6 +153,8 @@ class _MealPreviewState extends State<MealPreview> {
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(label),const SizedBox(height:8),
       Semantics(label:label,child:TextField(key:ValueKey(key),controller:field,
+        // Numeric measures are LTR even within an RTL meal workflow.
+        textDirection:key=='measure' ? TextDirection.ltr : null,
         autocorrect:false,enableSuggestions:false,enableIMEPersonalizedLearning:false,
         decoration:const InputDecoration(border:OutlineInputBorder()),
         onChanged:(v) {
