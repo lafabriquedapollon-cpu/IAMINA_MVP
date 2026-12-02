@@ -1,4 +1,4 @@
-"""Remove only the known custom SW bootstrap suffix from isolated CI artifacts.
+"""Remove only the known hosted-review cleanup suffix from isolated CI artifacts.
 
 This is not a production PWA build transformation. Fail closed on source or
 compiled suffix drift. The browser and server guards remain independently active.
@@ -23,8 +23,9 @@ def strip_startup(compiled, source):
     assert compiled.count(LOADER) == 1 and MARKER not in compiled
     suffix = source[source.index(ANCHOR):]
     assert "navigator.serviceWorker" in suffix
-    assert "registerIaminaServiceWorker" in suffix
-    assert "iamina_service_worker.js?release_probe=" in suffix
+    assert "cleanupHostedReviewCaches" in suffix
+    assert ".register(" not in suffix
+    assert "release_probe=" not in suffix
     prefix, actual = compiled.split(ANCHOR, 1)
     assert (ANCHOR + actual).rstrip() == suffix.rstrip(), "SW suffix differs from tracked source"
     assert prefix.rstrip().endswith(LOADER), "Unexpected code between loader and SW startup"

@@ -49,7 +49,7 @@ for (const [kind, expected] of [['none', 1], ['unavailable', 1], ['controlled', 
 
     def test_reject_compiled_drift(self):
         with self.assertRaises(AssertionError):
-            strip_startup(self.compiled.replace("registerIaminaServiceWorker", "different"), self.source)
+            strip_startup(self.compiled.replace("cleanupHostedReviewCaches", "different"), self.source)
 
     def test_reject_duplicate_anchor(self):
         with self.assertRaises(AssertionError):

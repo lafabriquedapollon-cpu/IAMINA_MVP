@@ -219,10 +219,9 @@ def main() -> int:
             errors,
         )
         require(
-            "iamina_service_worker.js" in bootstrap
-            and "navigator.serviceWorker" in bootstrap
-            and ".register(" in bootstrap,
-            "Custom Flutter bootstrap does not register the IAMINA service worker",
+            "navigator.serviceWorker" in bootstrap
+            and ".register(" not in bootstrap,
+            "Online-only Flutter bootstrap must not register a service worker",
             errors,
         )
         require(
@@ -233,15 +232,10 @@ def main() -> int:
             errors,
         )
         require(
-            "release_probe=" in bootstrap
-            and "cache: 'no-store'" in bootstrap
-            and "encodeURIComponent(release)" in bootstrap,
-            "IAMINA bootstrap does not discover and register the canonical release deterministically",
-            errors,
-        )
-        require(
-            "updateViaCache: 'none'" in bootstrap and "registration.update()" in bootstrap,
-            "IAMINA service-worker updates are not checked in the background with HTTP-cache bypass",
+            "release_probe=" not in bootstrap
+            and "registerIaminaServiceWorker" not in bootstrap
+            and "registration.update()" not in bootstrap,
+            "Online-only bootstrap must not probe, install or update an offline shell",
             errors,
         )
         require(
