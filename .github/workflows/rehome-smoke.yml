@@ -3,7 +3,7 @@ name: IAMINA Rehome Smoke
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence, phase3/d4-a-save-once, phase3/d4-c-navigation, phase3/d7-settings, phase3/d6-personal-export, phase4/d8-notifications, phase4/d8-b-weight, phase4/d8-c-feedback, phase4/d9-a-portions]
+    branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence, phase3/d4-a-save-once, phase3/d4-c-navigation, phase3/d7-settings, phase3/d6-personal-export, phase4/d8-notifications, phase4/d8-b-weight, phase4/d8-c-feedback, phase4/d9-a-portions, phase4/d9-b-meal-draft]
     paths:
       - '.github/workflows/rehome-smoke.yml'
       - 'backend/**'
@@ -3175,3 +3175,45 @@ jobs:
           path: ${{ runner.temp }}/d9-a-proof/
           if-no-files-found: error
           retention-days: 14
+
+  phase4-d9-c-catalogue:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase4/d9-b-meal-draft' && github.head_ref == 'phase4/d9-c-catalogue' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Attest exact isolated QA delta and unchanged nutrition catalogue
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code f3cf9e8e9954924e16e7ed02fafe25d8ffbda6c3 "$EXPECTED_SHA" -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/test/tool/d9_c/catalogue_contract.dart' ':!frontend/test/tool/d9_c_catalogue_test.dart'
+          test "$(git hash-object frontend/lib/core/data/nutrition_catalog.dart)" = 0ec4a881f530f75b4c837a27699142043a4ca366
+          test "$(git hash-object frontend/test/tool/d8_c/feedback_flow.dart)" = 549338b8ffda999f4a351d0ec89e32b67cd58769
+          test "$(git hash-object frontend/test/tool/d9_a/portion_observation.dart)" = 30e2b5529729b00a1024d9748d4c496e1e352407
+          test "$(git hash-object frontend/lib/services/meal_food_favorites_repository.dart)" = 60eff4111f97bd0652fa8f3a61d2a8a1825cdeac
+          test "$(git hash-object frontend/lib/core/data/meal_food_catalog.dart)" = 5de0e41acf458c34ac215cdda376ab314348e801
+          test "$(git hash-object frontend/test/tool/d9_b/meal_draft.dart)" = ed46effda721cbeb4a957dff3f17a0f52407b2fa
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Analyze and qualify catalogue and exact decimal contract
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub test/tool/d9_c/catalogue_contract.dart test/tool/d9_c_catalogue_test.dart
+          flutter test --no-pub --reporter expanded test/tool/d9_c_catalogue_test.dart test/tool/d9_b_meal_draft_test.dart test/tool/d9_a_portions_test.dart test/core/data/nutrition_catalog_test.dart
+          flutter test --no-pub --platform chrome --reporter expanded test/tool/d9_c_catalogue_test.dart test/tool/d9_b_meal_draft_test.dart test/tool/d9_a_portions_test.dart test/core/data/nutrition_catalog_test.dart
+          echo "D9_C_CATALOGUE_PASS source=$EXPECTED_SHA"
