@@ -72,9 +72,19 @@ def decode_native_identity(token: str, *, require_session: bool = False) -> Nati
     return NativeTokenIdentity(user_id, version, sid)
 
 
-def verify_native_token(token: str):
-    """Resolve one active IAMINA bearer or fail closed; legacy tokens still work."""
-    identity = decode_native_identity(token)
+def verify_native_token(token: str, *, require_session: bool = False):
+    """Resolve a current identity, not permission to access patient data.
+
+    Existing callers retain their legacy compatibility. An explicit strict
+    caller requires a current native session and a native password account.
+    This is a point-in-time check: protected operations still need their own
+    authorization and transaction-bound identity/revocation checks.
+    """
+    if require_session and (
+        type(token) is not str or not 0 < len(token) <= 4096 or not token.isascii()
+    ):
+        raise NativeTokenError("invalid_native_token")
+    identity = decode_native_identity(token, require_session=require_session)
     try:
         profile = BasePatientProfile.objects.select_related("patient").get(
             patient_id=identity.user_id,
@@ -83,6 +93,8 @@ def verify_native_token(token: str):
         )
     except BasePatientProfile.DoesNotExist as exc:
         raise NativeTokenError("revoked_or_unknown_native_token") from exc
+    if require_session and (profile.firebase_uid or not profile.patient.has_usable_password()):
+        raise NativeTokenError("revoked_or_unknown_native_token")
     return profile.patient
 
 
