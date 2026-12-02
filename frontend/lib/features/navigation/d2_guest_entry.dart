@@ -13,6 +13,8 @@ typedef D2Authenticate = Future<bool> Function(String email, String password, bo
 class D2GuestEntry extends StatefulWidget {
   final D2Authenticate? authenticate;
   final bool registrationAvailable;
+  // Optional return to guest after identity verification, not admission.
+  final VoidCallback? onEndSession;
   /// Diagnostic candidate only; unchanged default production behavior.
   final bool nativeWebFields;
 
@@ -20,6 +22,7 @@ class D2GuestEntry extends StatefulWidget {
     super.key,
     this.authenticate,
     this.registrationAvailable = false,
+    this.onEndSession,
     this.nativeWebFields = false,
   });
 
@@ -62,6 +65,20 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
     _password.clear();
     setState(() {
       _pending = null;
+      _failed = false;
+      _register = false;
+    });
+  }
+
+  void _endSession() {
+    if (!_verified || _busy || widget.onEndSession == null) return;
+    widget.onEndSession!();
+    if (!mounted) return;
+    _email.clear();
+    _password.clear();
+    setState(() {
+      _pending = null;
+      _verified = false;
       _failed = false;
       _register = false;
     });
@@ -140,14 +157,22 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
               shrinkWrap: true,
               padding: const EdgeInsets.all(24),
               children: [
-                if (_verified)
+                if (_verified) ...[
                   Text(
                     _t('Identité vérifiée. Ouverture du coffre indisponible tant que la sécurité locale n’est pas validée.',
                        'تم التحقق من الهوية. فتح المخزن غير متاح قبل التحقق من الأمان المحلي.',
                        'Identity verified. Vault access is unavailable until local security is validated.'),
                     key: const Key('d2-admission-blocked'),
-                  )
-                else ...[
+                  ),
+                  if (widget.onEndSession != null) ...[
+                    const SizedBox(height: 16),
+                    OutlinedButton(
+                      key: const Key('d2-end-session'),
+                      onPressed: _endSession,
+                      child: Text(_t('Se déconnecter', 'تسجيل الخروج', 'Sign out')),
+                    ),
+                  ],
+                ] else ...[
                   Text(_t('Connectez-vous pour continuer cette action.', 'سجّل الدخول لمتابعة هذا الإجراء.', 'Sign in to continue this action.')),
                   const SizedBox(height: 16),
                   if (unavailable)
