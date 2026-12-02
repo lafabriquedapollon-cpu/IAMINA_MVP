@@ -370,7 +370,8 @@ Map<String,Object?> inspect() {
         }).toList(),
         'fieldLength':s.field.text.runes.length,
         'fieldFixture':const ['أرز','riz','1,000','١٢٥٫٢٥','125,25',
-          '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé']
+          '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé',
+          '125,5','١٢٥٫٥','NaN','1٫125']
           .indexOf(s.field.text),
       });
     }

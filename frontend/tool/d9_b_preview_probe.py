@@ -139,7 +139,8 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             page.mouse.click(x,y)
     def fill(raw):
         fixtures=['أرز','riz','1,000','١٢٥٫٢٥','125,25',
-                  '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé']
+                  '<invalid>','طبق مغربي','Plat maison','طبق مصحح','Plat corrigé',
+                  '125,5','١٢٥٫٥','NaN','1٫125']
         expected=fixtures.index(raw)
         click('editor')
         receipt['lastAction']='input:'+str(expected)
@@ -284,6 +285,93 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             shot('simulated')
             back()
             empty()
+        elif scenario=='volume':
+            empty()
+            tea=add('mint_tea')
+            edit(tea)
+            wait('mode-ml')
+            assert 'mode-grams' not in ui()
+            click('mode-natural')
+            click('portion-half_glass')
+            kind(tea,'natural')
+            assert row(tea)['portionId']=='half_glass' and row(tea)['thousandths'] is None
+            shot('tea-household')
+            click('mode-ml')
+            wait('measure')
+            kind(tea,'unset')
+            assert row(tea)['portionId'] is None and row(tea)['thousandths'] is None
+            fill('١٢٥٫٥' if lang=='ar' else '125,5')
+            kind(tea,'millilitres')
+            assert row(tea)['thousandths']==125500
+            reveal('measure')
+            shot('tea-ml')
+            fill('1,000')
+            wait('invalid')
+            kind(tea,'unset')
+            assert row(tea)['thousandths'] is None
+            reveal('invalid')
+            shot('tea-ambiguous')
+            back()
+            wait('review')
+            assert not ui()['review']['enabled']
+            edit(tea)
+            click('mode-ml')
+            wait('measure')
+            fill('١٢٥٫٥' if lang=='ar' else '125,5')
+            kind(tea,'millilitres')
+            back()
+            edit(tea)
+            wait('measure')
+            assert ui()['fieldLength']>0 and row(tea)['thousandths']==125500
+            fill('NaN')
+            wait('invalid')
+            kind(tea,'unset')
+            assert row(tea)['thousandths'] is None
+            fill('١٢٥٫٥' if lang=='ar' else '125,5')
+            kind(tea,'millilitres')
+            back()
+            click('add-unknown')
+            stage('unknown')
+            fill('طبق مغربي' if lang=='ar' else 'Plat maison')
+            click('unknown-apply')
+            stage('home')
+            u=next(x['id'] for x in ui()['rows'] if x['foodId'] is None)
+            assert row(u)['fixtureName']
+            edit(u)
+            wait('mode-ml')
+            assert 'mode-natural' not in ui() and 'mode-grams' in ui()
+            click('mode-ml')
+            wait('measure')
+            fill('1٫125')
+            kind(u,'millilitres')
+            assert row(u)['thousandths']==1125
+            back()
+            click('review')
+            stage('review')
+            assert ui()['hasReview'] and len(ui()['rows'])==2
+            assert row(tea)['thousandths']==125500 and row(u)['thousandths']==1125
+            assert all(r['kind']=='millilitres' and r['portionId'] is None for r in ui()['rows'])
+            shot('volume-review')
+            click('modify')
+            stage('home')
+            edit(u)
+            wait('measure')
+            assert ui()['fieldLength']>0
+            click('mode-grams')
+            wait('measure')
+            kind(u,'unset')
+            assert row(u)['thousandths'] is None and ui()['fieldLength']==0
+            fill('١٢٥٫٥' if lang=='ar' else '125,5')
+            kind(u,'grams')
+            assert row(tea)['kind']=='millilitres' and row(tea)['thousandths']==125500
+            assert row(u)['kind']=='grams' and row(u)['thousandths']==125500
+            click('owner-b')
+            empty('b')
+            assert ui()['favorites']==[]
+            shot('volume-owner-b')
+            click('owner-a')
+            empty()
+            shot('volume-owner-a')
         elif scenario=='owner':
             empty()
             click('add-food')
@@ -399,7 +487,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=s
                 origin=f'http://127.0.0.1:{server.server_port}'
                 for lang in ('fr','ar'):
                     for w,h,large in ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False)):
-                        for scenario in ('empty','selected','favorite','journey'):
+                        for scenario in ('empty','selected','favorite','journey','volume'):
                             run_case(browser,origin,lang,w,h,large,scenario)
                     run_case(browser,origin,lang,390,844,False,'owner')
                     run_case(browser,origin,lang,1280,900,False,'keyboard')
@@ -408,7 +496,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=s
     finally:
         server.shutdown()
         thread.join()
-assert len(records)==36
+assert len(records)==44
 from collections import Counter
 refusals=Counter((x.get('origin'),x.get('pathDigest')) if isinstance(x,dict) else ('other',x)
                  for r in records for x in r.get('blocked',[]))
