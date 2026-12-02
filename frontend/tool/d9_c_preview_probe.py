@@ -301,8 +301,15 @@ def exercise(browser, origin, lang, w, h, large, scenario):
                 click('editor')
                 page.wait_for_function('JSON.parse(d9bRead()).inputFocused===true')
                 query=ar if lang=='ar' else fr
+                receipt['lastAction']='catalogue-search:'+food
+                native=page.locator('textarea:focus, input:focus, [contenteditable="true"]:focus')
+                native.wait_for(state='attached',timeout=20000)
+                frame_barrier()
+                assert ui()['inputFocused'] and native.count()==1
+                assert ui()['fieldLength']==0
                 page.keyboard.insert_text(query)
-                page.wait_for_function("n=>JSON.parse(d9bRead()).fieldLength===n",arg=len(query))
+                page.wait_for_function("n=>JSON.parse(d9bRead()).fieldLength===n",arg=len(query),timeout=20000)
+                frame_barrier()
                 wait('add-'+food)
                 click('add-'+food)
                 stage('home')
