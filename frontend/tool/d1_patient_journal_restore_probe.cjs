@@ -4,13 +4,18 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {chromium}=require(process.env.D1_PLAYWRIGHT_MODULE||'playwright');
+const playwright=require(process.env.D1_PLAYWRIGHT_MODULE||'playwright');
 const origin='https://iamina-web.example.invalid';
 const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patient_journal_store.mjs','d1_archive_candidate.mjs'];
 (async()=>{
- const browser=await chromium.launch({headless:true,
-   ...(process.env.D1_CHROME?{executablePath:process.env.D1_CHROME}:{}),
-   args:['--disable-background-networking','--disable-sync','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND']});
+ const engine=process.env.D1_BROWSER_ENGINE||'chromium';
+ assert.ok(['chromium','webkit'].includes(engine));
+ const browser=await playwright[engine].launch({headless:true,
+   ...(engine==='chromium'?{
+     ...(process.env.D1_CHROME?{executablePath:process.env.D1_CHROME}:{}),
+     args:['--disable-background-networking','--disable-sync','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND']
+   }:{})});
+ console.log('D1_RESTORE_ENGINE '+engine+' '+browser.version());
  try{
   const ctx=await browser.newContext({serviceWorkers:'block'});
   const unexpected=[];
