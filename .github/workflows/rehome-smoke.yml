@@ -3200,10 +3200,10 @@ jobs:
           scope=full
           matrix='{"include":[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]}'
           # One diagnostic revision only; full qualification on all other events.
-          if [[ "$EVENT_ACTION" == synchronize && "$(git rev-parse HEAD^)" == 2144e361afebe60a01bac29e644ca48925860617 ]]; then
-            expected="$(printf '%s\n' .github/workflows/rehome-smoke.yml frontend/test/tool/d9_c/catalogue_preview.dart frontend/tool/d9_c_preview_probe.py)"
+          if [[ "$EVENT_ACTION" == synchronize && "$(git rev-parse HEAD^)" == b79106b44f861b38ffeb5cffaa66ab149dbda323 ]]; then
+            expected="$(printf '%s\n' .github/workflows/rehome-smoke.yml frontend/test/tool/d9_c/catalogue_preview.dart)"
             test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
-            test "$(git hash-object frontend/test/tool/d9_c/catalogue_preview.dart)" = 2b239cc197faf45b2e54eef210c57073d601ebb1
+            test "$(git hash-object frontend/test/tool/d9_c/catalogue_preview.dart)" = bc207be12ffc6b94c53e553660c1dfc020d7f311
             test "$(git hash-object frontend/tool/d9_c_preview_probe.py)" = 06852f284857811528b464fe5b8f6cbe9a2346c6
             python3 -m py_compile frontend/tool/d9_c_preview_probe.py
             scope=after_diagnostic

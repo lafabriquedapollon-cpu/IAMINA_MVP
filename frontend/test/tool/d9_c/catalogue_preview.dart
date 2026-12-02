@@ -114,7 +114,9 @@ class _MealPreviewState extends State<MealPreview> {
       QuantityKind.unknown : QuantityKind.unset);
     // Bring the active numeric editor into the initial viewport, without autofocus.
     if ((next == QuantityKind.grams || next == QuantityKind.millilitres) &&
-        scroll.hasClients) scroll.jumpTo(0);
+        scroll.hasClients) {
+      scroll.jumpTo(0);
+    }
   }
 
   Widget btn(String key,String label,VoidCallback? action,
