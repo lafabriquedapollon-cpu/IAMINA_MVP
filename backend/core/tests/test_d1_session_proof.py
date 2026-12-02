@@ -718,3 +718,25 @@ def test_native_invalid_digest_refused_at_schema(owner, key):
     begin_native_session_proof(token, PASSWORD, public(key))
     with pytest.raises(IntegrityError), transaction.atomic():
         D1SessionChallenge.objects.filter(owner=owner).update(session_digest="bad")
+
+
+def test_native_hold_refuses_identity_change_inside_transaction(owner, key, monkeypatch):
+    D1VaultInventory.objects.create(owner=owner, state="legacy")
+    token = issue_native_token(owner)
+    challenge = begin_native_vault_hold(token, PASSWORD, public(key))
+    signature = sign(key, challenge["message"])
+    original = D1SessionChallenge.save
+
+    def revoke_after_consumption(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if self.consumed:
+            revoke_native_tokens(owner)
+
+    with monkeypatch.context() as m:
+        m.setattr(D1SessionChallenge, "save", revoke_after_consumption)
+        with pytest.raises(SessionProofRefused):
+            execute_native_vault_hold(token, challenge["nonce"], signature)
+    assert D1VaultInventory.objects.get(owner=owner).state == "legacy"
+    assert not D1SessionChallenge.objects.get(owner=owner).consumed
+    assert verify_native_token(token, require_session=True).pk == owner.pk
+    assert execute_native_vault_hold(token, challenge["nonce"], signature) == "held"

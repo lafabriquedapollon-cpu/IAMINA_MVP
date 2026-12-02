@@ -23,7 +23,7 @@ from django.db import DatabaseError, connection, transaction
 
 from core.d1_vault_inventory import InventoryRefused, _record_negative_locked
 from core.models import BasePatientProfile, D1SessionChallenge
-from core.native_auth import NativeTokenError, decode_native_identity
+from core.native_auth import NativeTokenError, decode_native_identity, verify_native_token
 
 _PURPOSE = "IAMINA-D1-OPERATION-PROOF-V2"
 _NATIVE_PURPOSE = "IAMINA-D1-NATIVE-SESSION-PROOF-V3"
@@ -125,6 +125,14 @@ def _session_digest(token, user, profile, *, origin=None):
         return ""
     identity = _native_identity(token)
     _require(identity.user_id == user.pk and identity.version == profile.auth_token_version)
+    # The locked objects are snapshots. Re-read strict identity from the
+    # database so a change made inside this transaction cannot commit a
+    # protected effect using the earlier profile/user state.
+    try:
+        current = verify_native_token(token, require_session=True)
+    except NativeTokenError:
+        raise SessionProofRefused("D1_SESSION_PROOF_REFUSED") from None
+    _require(current.pk == user.pk)
     if origin is not None:
         _require(type(origin) is str and origin.isascii() and 0 < len(origin) <= 255)
         material = json.dumps(["IAMINA-D1-HTTP-SESSION-V1", origin, token],
