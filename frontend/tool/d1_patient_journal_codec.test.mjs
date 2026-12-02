@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup,openJournalBackup}
+import {emptyJournalSnapshot,applyJournalOperation,sealJournalSnapshot,openJournalSnapshot,sealJournalBackup,openJournalBackup,verifyJournalBackupCheckpoint}
   from './d1_patient_journal_codec.mjs';
 
 const context={owner:1234,binding:JSON.stringify(['AQ','Ag','patient.example.invalid','https://patient.example.invalid']),operationId:'a'.repeat(64)};
@@ -116,4 +116,42 @@ test('portable backup preserves revision, raw units, idempotency and deletion hi
   await refused(openJournalBackup(tampered,secret,context.owner));
   await refused(openJournalBackup(new Uint8Array(4*1024*1024+53),secret,context.owner));
   await refused(sealJournalBackup({...s,revision:99},secret,context.owner));
+});
+
+const archiveDigest=async archive=>Array.from(new Uint8Array(
+  await webcrypto.subtle.digest('SHA-256',archive)),x=>x.toString(16).padStart(2,'0')).join('');
+test('recovery preflight requires the exact independent checkpoint and refuses old or substituted archives',async()=>{
+  const secret='synthetic-recovery-phrase-not-a-patient-secret';
+  const old=(await applyJournalOperation(emptyJournalSnapshot(),insert())).snapshot;
+  const latest=(await applyJournalOperation(old,{kind:'delete',id:id(101),uuid:id(1)})).snapshot;
+  const older=await sealJournalBackup(old,secret,context.owner);
+  const archive=await sealJournalBackup(latest,secret,context.owner);
+  const substitute=await sealJournalBackup(latest,secret,context.owner);
+  const checkpoint={version:1,owner:context.owner,revision:latest.revision,
+    archiveSha256:await archiveDigest(archive)};
+  assert.deepEqual(await verifyJournalBackupCheckpoint(archive,secret,context.owner,checkpoint),latest);
+  await refused(verifyJournalBackupCheckpoint(older,secret,context.owner,checkpoint));
+  await refused(verifyJournalBackupCheckpoint(substitute,secret,context.owner,checkpoint));
+  await refused(verifyJournalBackupCheckpoint(archive,secret,context.owner+1,checkpoint));
+  await refused(verifyJournalBackupCheckpoint(archive,secret+'-wrong',context.owner,checkpoint));
+  await refused(verifyJournalBackupCheckpoint(archive,secret,context.owner,{...checkpoint,revision:old.revision}));
+  await refused(verifyJournalBackupCheckpoint(older,secret,context.owner,{...checkpoint,archiveSha256:await archiveDigest(older)}));
+  for(const bad of [null,{...checkpoint,version:2},{...checkpoint,extra:true},
+    {...checkpoint,archiveSha256:'A'.repeat(64)},{...checkpoint,revision:0}]){
+    await refused(verifyJournalBackupCheckpoint(archive,secret,context.owner,bad));
+  }
+  const changed=archive.slice();changed[changed.length-1]^=1;
+  await refused(verifyJournalBackupCheckpoint(changed,secret,context.owner,checkpoint));
+  assert.deepEqual(await openJournalBackup(older,secret,context.owner),old);
+  // The original parsing API deliberately still makes no freshness assertion.
+});
+test('recovery preflight snapshots mutable inputs before asynchronous crypto',async()=>{
+  const secret='synthetic-recovery-phrase-not-a-patient-secret';
+  const s=(await applyJournalOperation(emptyJournalSnapshot(),insert())).snapshot;
+  const archive=await sealJournalBackup(s,secret,context.owner);
+  const checkpoint={version:1,owner:context.owner,revision:s.revision,
+    archiveSha256:await archiveDigest(archive)};
+  const pending=verifyJournalBackupCheckpoint(archive,secret,context.owner,checkpoint);
+  archive.fill(0);checkpoint.revision=99;checkpoint.archiveSha256='0'.repeat(64);
+  assert.deepEqual(await pending,s);
 });

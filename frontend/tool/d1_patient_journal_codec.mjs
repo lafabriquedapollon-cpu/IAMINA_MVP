@@ -121,6 +121,29 @@ export async function openJournalBackup(archive,secret,owner){
   }catch(_){throw fail();}
   finally{plain?.fill(0);}
 }
+// Recovery preflight ONLY. The checkpoint must already have been authenticated
+// by an independent, freshness-qualified authority. This primitive neither
+// authenticates that authority nor permits any durable write or admission.
+// A checkpoint stored alongside an archive is not an anti-rollback anchor.
+export async function verifyJournalBackupCheckpoint(archive,secret,owner,checkpoint){
+  let bytes;
+  try{
+    require(own(owner)&&keys(checkpoint,['version','owner','revision','archiveSha256'])&&
+      checkpoint.version===1&&checkpoint.owner===owner&&version(checkpoint.revision)&&
+      str(checkpoint.archiveSha256,hex));
+    const expected={revision:checkpoint.revision,sha:checkpoint.archiveSha256};
+    require(archive instanceof Uint8Array&&archive.length>52&&archive.length<=maxBytes+52);
+    // Copy before any await, so hash verification and decryption see the same bytes.
+    bytes=new Uint8Array(archive);
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+      x=>x.toString(16).padStart(2,'0')).join('');
+    require(actual===expected.sha);
+    const result=await openJournalBackup(bytes,secret,owner);
+    require(result.revision===expected.revision);
+    return result;
+  }catch(_){throw fail();}
+  finally{bytes?.fill(0);}
+}
 export function emptyJournalSnapshot(){
   return {version:1,revision:1,rows:[],operations:[]};
 }
