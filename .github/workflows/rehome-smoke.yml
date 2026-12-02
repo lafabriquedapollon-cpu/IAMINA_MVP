@@ -3176,48 +3176,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  phase4-d9-c-plan:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase4/d9-b-meal-draft' && github.head_ref == 'phase4/d9-c-catalogue' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      scope: ${{ steps.scope.outputs.scope }}
-      matrix: ${{ steps.scope.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-      - name: Determine diagnostic or full qualification scope
-        id: scope
-        env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
-          EVENT_ACTION: ${{ github.event.action }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          scope=full
-          matrix='{"include":[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]}'
-          # One diagnostic revision only; full qualification on all other events.
-          if [[ "$EVENT_ACTION" == synchronize && "$(git rev-parse HEAD^)" == b79106b44f861b38ffeb5cffaa66ab149dbda323 ]]; then
-            expected="$(printf '%s\n' .github/workflows/rehome-smoke.yml frontend/test/tool/d9_c/catalogue_preview.dart)"
-            test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
-            test "$(git hash-object frontend/test/tool/d9_c/catalogue_preview.dart)" = bc207be12ffc6b94c53e553660c1dfc020d7f311
-            test "$(git hash-object frontend/tool/d9_c_preview_probe.py)" = 06852f284857811528b464fe5b8f6cbe9a2346c6
-            python3 -m py_compile frontend/tool/d9_c_preview_probe.py
-            scope=after_diagnostic
-          fi
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "D9_C_SCOPE=$scope SOURCE_SHA=$EXPECTED_SHA"
-          if [[ "$scope" == after_diagnostic ]]; then
-            echo 'AFTER diagnostic only: both engines; unchanged BEFORE and contract not rerun; NOT full FUE or release certification.' >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   phase4-d9-c-catalogue:
-    needs: phase4-d9-c-plan
-    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase4/d9-b-meal-draft' && github.head_ref == 'phase4/d9-c-catalogue' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -3259,11 +3219,15 @@ jobs:
           echo "D9_C_CATALOGUE_PASS source=$EXPECTED_SHA"
 
   phase4-d9-c-before:
-    needs: phase4-d9-c-plan
-    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase4/d9-b-meal-draft' && github.head_ref == 'phase4/d9-c-catalogue' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.phase4-d9-c-plan.outputs.matrix) }}
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -3331,11 +3295,15 @@ jobs:
           retention-days: 14
 
   phase4-d9-c-after:
-    needs: phase4-d9-c-plan
-    if: ${{ needs.phase4-d9-c-plan.outputs.scope == 'full' || needs.phase4-d9-c-plan.outputs.scope == 'after_diagnostic' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase4/d9-b-meal-draft' && github.head_ref == 'phase4/d9-c-catalogue' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.phase4-d9-c-plan.outputs.matrix) }}
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
