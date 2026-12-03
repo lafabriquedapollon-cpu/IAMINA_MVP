@@ -68,7 +68,11 @@ class _HabitsPreviewState extends State<HabitsPreview> {
   String tr(String fr, String ar) => widget.ar ? ar : fr;
   String food(String id) => mealFoodById(id)!.plainLabelFor(locale);
   Widget heading(String title, {Key? key, double size = 19}) => Semantics(
+    container: true,
+    excludeSemantics: true,
     header: true,
+    headingLevel: key == null ? 2 : 1,
+    label: title,
     child: Text(
       title,
       key: key,
@@ -76,6 +80,7 @@ class _HabitsPreviewState extends State<HabitsPreview> {
     ),
   );
   Widget section(String title, String body, List<Widget> content) => Card(
+    semanticContainer: false,
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -98,9 +103,14 @@ class _HabitsPreviewState extends State<HabitsPreview> {
           runSpacing: 8,
           children: ids
               .map(
-                (id) => Chip(
-                  key: ValueKey('$sectionId-$id'),
-                  label: Text(food(id)),
+                (id) => Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  label: food(id),
+                  child: Chip(
+                    key: ValueKey('$sectionId-$id'),
+                    label: Text(food(id)),
+                  ),
                 ),
               )
               .toList(),

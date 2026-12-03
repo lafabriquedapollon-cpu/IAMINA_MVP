@@ -199,7 +199,19 @@ def exercise(browser, origin, locale, width, height, scale):
             title = "Personnalisation" if locale == "fr" else "\u0627\u0644\u062a\u062e\u0635\u064a\u0635"
             assert title in snapshot, ("accessible page title",snapshot)
             assert page.get_by_role("heading").count() >= 4, ("accessible headings",snapshot)
+            expected_titles = (
+                ["Personnalisation", "Favoris manuels", "Historique r\u00e9cent", "Habitudes calcul\u00e9es"]
+                if locale == "fr" else
+                ["\u0627\u0644\u062a\u062e\u0635\u064a\u0635", "\u0627\u0644\u0645\u0641\u0636\u0644\u0629 \u0627\u0644\u064a\u062f\u0648\u064a\u0629",
+                 "\u0627\u0644\u0633\u062c\u0644 \u0627\u0644\u062d\u062f\u064a\u062b", "\u0627\u0644\u0639\u0627\u062f\u0627\u062a \u0627\u0644\u0645\u062d\u0633\u0648\u0628\u0629"])
+            for index, title in enumerate(expected_titles):
+                assert page.get_by_role("heading", name=title, exact=True, level=1 if index == 0 else 2).count() == 1, (title,snapshot)
+            assert page.get_by_role("banner").count() == 0, ("spurious banners",snapshot)
+            assert page.get_by_role("checkbox").count() == 4, ("summary items must not be interactive",snapshot)
+            rice = "Riz" if locale == "fr" else "\u0623\u0631\u0632"
+            assert page.get_by_role("checkbox", name=rice, exact=True, checked=True).count() == 1, ("selected favorite",snapshot)
             receipt["ariaSnapshot"] = snapshot
+            receipt["accessibleCheckboxes"] = page.get_by_role("checkbox").count()
             receipt["accessibleHeadings"] = page.get_by_role("heading").count()
         page.reload()
         expect(before=False,enabled=False,historyOpen=False,habitual=[],favorites=["rice"])
