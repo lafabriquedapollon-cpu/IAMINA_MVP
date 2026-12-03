@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import json
 import os
+import traceback
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
 from functools import partial
@@ -56,7 +57,11 @@ def exercise(browser, origin, locale, width, height, scale):
                 Object.entries(v).every(([k,x]) =>
                   JSON.stringify(JSON.parse(d10Read())[k]) === JSON.stringify(x))""",
             arg=values, timeout=20000)
-        return read()
+        # Model changes may precede Flutter layout; inspect only after a rendered frame.
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        state = read()
+        assert all(state[k] == v for k, v in values.items()), (values, state)
+        return state
     def ready(variant):
         page.goto(origin + "/?" + urlencode(dict(lang=locale, large=int(scale==2), variant=variant)))
         page.wait_for_function("""() => typeof d10Read === 'function' &&
@@ -111,7 +116,7 @@ def exercise(browser, origin, locale, width, height, scale):
         shot("after-on")
         click("habits")
         state = expect(enabled=False,habitual=[],favorites=["baghrir","rice"])
-        assert "habitual-harira" not in state["rects"]
+        assert "habitual-harira" not in state["rects"], "OFF still renders habitual-harira"
         shot("after-off")
         click("reset")
         expect(enabled=False,historyOpen=False,habitual=[],favorites=["rice"])
@@ -143,6 +148,13 @@ def exercise(browser, origin, locale, width, height, scale):
         assert read()["errors"] == 0
         receipt["verdict"]="PASS"
         print("D10_CASE_PASS",case,flush=True)
+    except Exception as exc:
+        receipt["failure"] = traceback.format_exc()
+        try:
+            receipt["failureState"] = read()
+        except Exception:
+            pass
+        raise
     finally:
         receipt.update(blocked=blocked,pageErrors=page_errors,downloads=downloads)
         (PROOF / "matrix.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
@@ -155,16 +167,21 @@ failures=[]
 try:
     with sync_playwright() as p:
         browser=getattr(p,ENGINE).launch()
-        for locale in ("fr","ar"):
-            for width,height,scale in ((390,844,1),(430,932,1),(768,1024,1),
-                                       (1280,900,1),(390,844,2),(430,932,2)):
+        target = os.environ.get("D10_TARGET", "full")
+        assert target in ("full", "fr-390")
+        if target == "fr-390":
+            assert ENGINE == "chromium"
+        for locale in (("fr",) if target == "fr-390" else ("fr","ar")):
+            for width,height,scale in (((390,844,1),) if target == "fr-390" else ((390,844,1),(430,932,1),(768,1024,1),
+                                       (1280,900,1),(390,844,2),(430,932,2))):
                 try:
                     exercise(browser,origin,locale,width,height,scale)
                 except Exception as exc:
-                    failures.append(str(exc))
+                    failures.append(traceback.format_exc())
                     print("D10_CASE_FAIL",locale,width,height,scale,str(exc),flush=True)
         browser.close()
 finally:
     server.shutdown()
-assert len(records)==12 and not failures, failures
-print("D10_BROWSER_PASS", ENGINE, "12/12",flush=True)
+expected_count = 1 if target == "fr-390" else 12
+assert len(records)==expected_count and not failures, failures
+print("D10_BROWSER_PASS", ENGINE, f"{expected_count}/{expected_count}",flush=True)
