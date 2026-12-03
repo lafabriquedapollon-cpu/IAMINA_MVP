@@ -634,10 +634,10 @@ class AuthService extends ChangeNotifier {
 
   String get _effectiveAuthBaseUrl => resolveAuthApiOrigin(
         isWeb: kIsWeb,
-        remoteAccountLogin: kRemoteAccountSignInEnabled,
+        remoteAccountLogin: onlineAccountOnly || kRemoteAccountSignInEnabled,
         pageUri: Uri.base,
         configuredBaseUrl: kAuthBaseUrl,
-        useConfiguredLoopbackBackend: true,
+        useConfiguredLoopbackBackend: !onlineAccountOnly,
       );
 
   Future<http.Response> _postJson(String path, Map<String, dynamic> body) {

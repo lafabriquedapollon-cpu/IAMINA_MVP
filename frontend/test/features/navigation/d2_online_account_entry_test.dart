@@ -20,11 +20,11 @@ class NoStorage implements FlutterSecureStorage {
   }
 }
 
-Widget app(AuthService auth) => MaterialApp(
+Widget app(AuthService auth, {bool registration = false}) => MaterialApp(
   locale: const Locale('fr'),
   supportedLocales: AppLocalizations.supportedLocales,
   localizationsDelegates: AppLocalizations.localizationsDelegates,
-  home: D2OnlineAccountEntry(auth: auth),
+  home: D2OnlineAccountEntry(auth: auth, registrationAvailable: registration),
 );
 
 Future<void> openGate(WidgetTester t) async {
@@ -80,6 +80,8 @@ void main() {
     await t.pumpAndSettle();
     expect(logins, 2);
     expect(auth.boundNativeAccountId, 900001);
+    expect(find.byKey(const Key('d2-pending-action')), findsOneWidget);
+    expect(find.text('Ajouter une mesure'), findsOneWidget);
     expect(find.byKey(const Key('d2-admission-blocked')), findsOneWidget);
     expect(find.byType(PatientVaultAppHost), findsNothing);
     expect(await auth.resolvePatientVaultScope(), isNull);
@@ -93,6 +95,133 @@ void main() {
     await t.pumpAndSettle();
     expect(auth.isAuthenticated, false);
     expect(storage.calls, 0);
+  });
+
+  testWidgets('J6 invalidated online identity clears verified presentation', (t) async {
+    final storage = NoStorage();
+    var requests = 0;
+    final auth = AuthService(onlineAccountOnly: true, storage: storage,
+        httpClient: MockClient((request) async {
+      requests++;
+      expect(request.url.path, '/api/v1/auth/login');
+      return http.Response(jsonEncode({
+        'access_token': 'iamina.fixture_900001:abc123:signature_900001',
+        'user': {'id': 900001},
+      }), 200);
+    }));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    await t.pumpWidget(app(auth));
+    await t.pumpAndSettle();
+    await openGate(t);
+    await fill(t);
+    await t.tap(find.byKey(const Key('d2-submit')));
+    await t.pumpAndSettle();
+    expect(auth.isAuthenticated, isTrue);
+    expect(find.byKey(const Key('d2-admission-blocked')), findsOneWidget);
+    expect(await auth.refreshToken(), isNull);
+    await t.pumpAndSettle();
+    expect(auth.isAuthenticated, isFalse);
+    expect(await auth.getIdToken(), isNull);
+    expect(find.byKey(const Key('d2-admission-blocked')), findsNothing);
+    expect(find.byKey(const Key('d2-end-session')), findsNothing);
+    expect(find.byKey(const Key('d2-pending-action')), findsNothing);
+    expect(find.byKey(const Key('d2-guest-section')), findsOneWidget);
+    expect(requests, 1);
+    expect(storage.calls, 0);
+  });
+
+
+  testWidgets('registration is explicit and preserves intent without vault access', (t) async {
+    final storage = NoStorage();
+    var requests = 0;
+    final auth = AuthService(onlineAccountOnly: true, storage: storage,
+        httpClient: MockClient((request) async {
+      requests++;
+      expect(request.url.path, '/api/v1/auth/register');
+      expect(jsonDecode(request.body)['email'], 'fixture@example.invalid');
+      return http.Response(jsonEncode({
+        'access_token': 'iamina.fixture_900001:abc123:signature_900001',
+        'user': {'id': 900001},
+      }), 201);
+    }));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    await t.pumpWidget(app(auth, registration: true));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('d2-guest-action:/companion')));
+    await t.pumpAndSettle();
+    expect(requests, 0);
+    if (!kRemoteAccountEnrollmentEnabled) {
+      expect(find.byKey(const Key('d2-toggle-register')), findsNothing);
+      return;
+    }
+    await t.tap(find.byKey(const Key('d2-toggle-register')));
+    await t.pumpAndSettle();
+    expect(requests, 0);
+    await fill(t);
+    await t.tap(find.byKey(const Key('d2-submit')));
+    await t.pumpAndSettle();
+    expect(requests, 1);
+    expect(auth.boundNativeAccountId, 900001);
+    expect(find.text('Compagnon IA'), findsOneWidget);
+    expect(find.byKey(const Key('d2-pending-action')), findsOneWidget);
+    expect(find.byKey(const Key('d2-admission-blocked')), findsOneWidget);
+    expect(find.byType(PatientVaultAppHost), findsNothing);
+    expect(await auth.resolvePatientVaultScope(), isNull);
+    expect(storage.calls, 0);
+  });
+
+  testWidgets('registration refusals never authenticate or fall back to login', (t) async {
+    final storage = NoStorage();
+    final statuses = <int>[503, 429, 409, 400, 201];
+    final seen = <String>[];
+    final auth = AuthService(onlineAccountOnly: true, storage: storage,
+        httpClient: MockClient((request) async {
+      seen.add(request.url.path);
+      expect(request.method, 'POST');
+      expect(request.url.path, '/api/v1/auth/register');
+      final status = statuses[seen.length - 1];
+      // A malformed 201 must fail closed, just like an explicit refusal.
+      return http.Response('{}', status);
+    }));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    await t.pumpWidget(app(auth, registration: true));
+    await t.pumpAndSettle();
+    await openGate(t);
+    if (!kRemoteAccountEnrollmentEnabled) {
+      expect(find.byKey(const Key('d2-toggle-register')), findsNothing);
+      expect(seen, isEmpty);
+      return;
+    }
+    await t.tap(find.byKey(const Key('d2-toggle-register')));
+    await t.pumpAndSettle();
+    await fill(t);
+    await t.tap(find.byKey(const Key('d2-cancel')));
+    await t.pumpAndSettle();
+    expect(seen, isEmpty);
+    await openGate(t);
+    await t.tap(find.byKey(const Key('d2-toggle-register')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('d2-submit')));
+    await t.pumpAndSettle();
+    expect(seen, isEmpty);
+    for (var i = 0; i < statuses.length; i++) {
+      await fill(t);
+      await t.tap(find.byKey(const Key('d2-submit')));
+      await t.pumpAndSettle();
+      expect(seen.length, i + 1);
+      expect(find.byKey(const Key('d2-auth-failed')), findsOneWidget);
+      expect(find.byKey(const Key('d2-admission-blocked')), findsNothing);
+      expect(find.byType(PatientVaultAppHost), findsNothing);
+      expect(auth.isAuthenticated, isFalse);
+      expect(auth.boundNativeAccountId, isNull);
+      expect(await auth.getIdToken(), isNull);
+      expect(await auth.resolvePatientVaultScope(), isNull);
+      expect(t.widget<TextField>(find.byKey(const Key('d2-password'))).controller!.text, isEmpty);
+      expect(storage.calls, 0);
+    }
   });
 
   testWidgets('uninitialized or legacy service leaves identity submission disabled', (t) async {

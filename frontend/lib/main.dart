@@ -11,6 +11,7 @@ import 'core/theme/app_theme.dart';
 import 'data/drift/database.dart';
 import 'firebase_options.dart';
 import 'features/navigation/d2_guest_entry.dart';
+import 'features/navigation/d2_online_account_entry.dart';
 import 'l10n/app_localizations.dart';
 import 'services/api_client.dart';
 import 'services/app_lock_protected_state_policy.dart';
@@ -57,17 +58,30 @@ Future<void> main() async {
     synthetic: kD1SyntheticEntryCandidate,
     guest: const bool.fromEnvironment('IAMINA_D2_GUEST_CANDIDATE'),
   )) {
+    // Explicit account-only rollout, independent of clinical admission.
+    // No account service is constructed by the ordinary guest-only build.
+    final accountOnly = kIsWeb &&
+        const bool.fromEnvironment('IAMINA_WEB_ACCOUNT_ONLY') &&
+        kRemoteAccountSignInEnabled &&
+        !AuditAccessPolicy.compiledIn &&
+        !kD1CutoverCandidate && !kD1SyntheticEntryCandidate &&
+        !const bool.fromEnvironment('IAMINA_D2_GUEST_CANDIDATE') &&
+        !kFirebaseMigrationEnabled;
+    AuthService? account;
+    if (accountOnly) {
+      account = AuthService(onlineAccountOnly: true);
+      await account.initialize();
+    }
     runApp(MaterialApp(
       title: 'IAmina',
       theme: AminaVisualLanguage.harmonize(AminaTheme.light),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       debugShowCheckedModeBanner: false,
-      // This candidate is guest-only even if remote account flags are true.
-      // Do not persist a bearer or enroll an account outside the normal
-      // protected-state/app-lock/vault admission path. Widget tests inject
-      // synthetic authentication; real admission must be integrated separately.
-      home: const D2GuestEntry(),
+      // Account-only mode never constructs a patient vault or protected router.
+      home: account == null ? const D2GuestEntry() :
+          D2OnlineAccountEntry(auth: account,
+              registrationAvailable: kRemoteAccountEnrollmentEnabled),
     ));
     // An extra explicit compile-time gate only enables the loopback test
     // composition. No missing flag or failed bootstrap can reach legacy main.

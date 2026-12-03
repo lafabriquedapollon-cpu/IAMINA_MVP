@@ -60,24 +60,72 @@ class _D2GuestShellState extends State<D2GuestShell> {
     };
     final selected = _section.index;
     void select(int index) => setState(() => _section = D2GuestSection.values[index]);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    const actionIcons = <String, IconData>{
+      '/ajouter': Icons.add_circle_outline,
+      '/companion': Icons.auto_awesome_outlined,
+      '/notifications': Icons.notifications_outlined,
+      '/reminders': Icons.alarm_outlined,
+      '/medications': Icons.medication_outlined,
+      '/cgm': Icons.sensors,
+      '/summary': Icons.description_outlined,
+      '/importer': Icons.upload_file_outlined,
+      '/profile': Icons.person_outline,
+    };
     final content = SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text(labels[selected], key: const Key('d2-guest-section'), style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 12),
-          Text(_copy(context, 'Aucune donnée personnelle affichée.', 'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.')),
-          const SizedBox(height: 24),
-          for (final action in actions)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: OutlinedButton(
-                key: ValueKey('d2-guest-action:${action.$1}'),
-                onPressed: () => widget.onRequireIdentity(action.$1),
-                child: Text(action.$2),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icons[selected], size: 28,
+                      color: colors.onPrimaryContainer),
+                    const SizedBox(height: 12),
+                    Text(labels[selected],
+                      key: const Key('d2-guest-section'),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.onPrimaryContainer)),
+                    const SizedBox(height: 8),
+                    Text(_copy(context, 'Aucune donnée personnelle affichée.', 'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.'), style: theme.textTheme.bodyMedium?.copyWith(color: colors.onPrimaryContainer)),
+                  ],
+                ),
               ),
-            ),
-        ],
+              const SizedBox(height: 20),
+              for (final (index, action) in actions.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: index == 0
+                    ? FilledButton.icon(
+                        key: ValueKey('d2-guest-action:${action.$1}'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 52)),
+                        onPressed: () => widget.onRequireIdentity(action.$1),
+                        icon: Icon(actionIcons[action.$1]),
+                        label: Text(action.$2))
+                    : OutlinedButton.icon(
+                        key: ValueKey('d2-guest-action:${action.$1}'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 52)),
+                        onPressed: () => widget.onRequireIdentity(action.$1),
+                        icon: Icon(actionIcons[action.$1]),
+                        label: Text(action.$2)),
+                ),
+            ],
+          ),
+        ),
       ),
     );
     final wide = MediaQuery.sizeOf(context).width >= 700;

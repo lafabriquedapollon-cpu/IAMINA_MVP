@@ -50,6 +50,19 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
         _ => fr,
       };
 
+  String? _pendingLabel() => switch (_pending) {
+    '/ajouter' => _t('Ajouter une mesure', 'إضافة قياس', 'Add a measurement'),
+    '/companion' => _t('Compagnon IA', 'المساعد الذكي', 'AI companion'),
+    '/notifications' => _t('Notifications', 'الإشعارات', 'Notifications'),
+    '/reminders' => _t('Rappels', 'التذكيرات', 'Reminders'),
+    '/medications' => _t('Traitements', 'الأدوية', 'Medication'),
+    '/cgm' => _t('Capteurs', 'أجهزة الاستشعار', 'Sensors'),
+    '/summary' => _t('Voir mes rapports', 'عرض تقاريري', 'View my reports'),
+    '/importer' => _t('Importer un document', 'استيراد مستند', 'Import a document'),
+    '/profile' => _t('Accéder à mon profil', 'الوصول إلى ملفي', 'Access my profile'),
+    _ => null,
+  };
+
   void _request(String route) {
     setState(() {
       _pending = route;
@@ -150,14 +163,31 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
         ) : null,
       ),
       body: SafeArea(
-        child: Center(
+        child: Align(
+          alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
             child: ListView(
               shrinkWrap: true,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
               children: [
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: CircleAvatar(
+                    radius: 28,
+                    backgroundColor: colors.primaryContainer,
+                    foregroundColor: colors.onPrimaryContainer,
+                    child: Icon(_verified ? Icons.lock_outline : Icons.person_outline, size: 28),
+                  ),
+                ),
+                const SizedBox(height: 20),
                 if (_verified) ...[
+                  if (_pendingLabel() case final String action)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(action, key: const Key('d2-pending-action'),
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                    ),
                   Text(
                     _t('Identité vérifiée. Ouverture du coffre indisponible tant que la sécurité locale n’est pas validée.',
                        'تم التحقق من الهوية. فتح المخزن غير متاح قبل التحقق من الأمان المحلي.',
@@ -168,6 +198,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                     const SizedBox(height: 16),
                     OutlinedButton(
                       key: const Key('d2-end-session'),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
                       onPressed: _endSession,
                       child: Text(_t('Se déconnecter', 'تسجيل الخروج', 'Sign out')),
                     ),
@@ -199,6 +230,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(labelText: _t('E-mail', 'البريد الإلكتروني', 'Email')),
                     ),
+                    const SizedBox(height: 12),
                     TextField(
                       key: const Key('d2-password'),
                       controller: _password,
@@ -215,7 +247,9 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                     FilledButton(
                       key: const Key('d2-submit'),
                       focusNode: _useNativeFields ? _submitFocus : null,
-                      style: _useNativeFields ? focusRing(colors.onPrimary) : null,
+                      style: (_useNativeFields ? focusRing(colors.onPrimary) : const ButtonStyle()).copyWith(
+                        minimumSize: const WidgetStatePropertyAll(Size(0, 52)),
+                      ),
                       onPressed: _busy ? null : _submit,
                       child: Text(_register
                         ? _t('Créer un compte', 'إنشاء حساب', 'Create account')

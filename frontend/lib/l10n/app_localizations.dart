@@ -1285,13 +1285,13 @@ abstract class AppLocalizations {
   /// No description provided for @profileIaminaSection.
   ///
   /// In en, this message translates to:
-  /// **'IAmina & preferences'**
+  /// **'Application'**
   String get profileIaminaSection;
 
   /// No description provided for @profileIaminaSectionHint.
   ///
   /// In en, this message translates to:
-  /// **'Language, country, tone and setup assistant'**
+  /// **'Customize your experience'**
   String get profileIaminaSectionHint;
 
   /// No description provided for @profileAccountSection.

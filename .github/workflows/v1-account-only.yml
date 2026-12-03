@@ -1,0 +1,107 @@
+name: IAMINA V1 account-only qualification
+'on':
+  push:
+    branches: [qualification/v1-account-only]
+permissions:
+  contents: read
+concurrency:
+  group: v1-account-only-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      bundle_sha: ${{ steps.pack.outputs.bundle_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate and no Git deployments
+        run: python3 qualification/v1/verify.py source
+      - name: Pin Flutter
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Resolve locked dependencies and test
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/features/navigation/d2_guest_entry_test.dart test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_online_account_entry_test.dart --reporter expanded
+          git diff --exit-code
+      - name: Build nonclinical account-only JS, local resources
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_WEB_ACCOUNT_ONLY=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --output="$RUNNER_TEMP/account-web-r2"
+          git diff --exit-code
+      - name: Attest source and package single build
+        id: pack
+        run: |
+          set -euo pipefail
+          python3 qualification/v1/verify.py source
+          python3 qualification/v1/verify.py pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1-account-build-${{ github.sha }}
+          path: ${{ runner.temp }}/v1-build.zip
+          if-no-files-found: error
+          retention-days: 7
+  browser:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            engine: chromium
+          - os: macos-15
+            engine: webkit
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: v1-account-build-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Verify exact source and shared build
+        env:
+          EXPECTED_BUNDLE_SHA: ${{ needs.build.outputs.bundle_sha }}
+        run: |
+          set -euo pipefail
+          python qualification/v1/verify.py source
+          python qualification/v1/verify.py unpack
+      - name: Synthetic browser recipe only, no upstream
+        env:
+          V1_ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/v1-venv"
+          "$RUNNER_TEMP/v1-venv/bin/python" -m pip install playwright==1.65.2 Pillow==11.3.0
+          if [ "$V1_ENGINE" = chromium ]; then
+            "$RUNNER_TEMP/v1-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/v1-venv/bin/python" -m playwright install webkit
+          fi
+          export J7_POLISH="$RUNNER_TEMP"
+          export J7_EXPECTED_BUILD_SHA256="$(python -c 'import hashlib,os,pathlib; print(hashlib.sha256((pathlib.Path(os.environ["RUNNER_TEMP"])/"account-web-r2/main.dart.js").read_bytes()).hexdigest())')"
+          export PYTHONPATH="$GITHUB_WORKSPACE/frontend/tool"
+          "$RUNNER_TEMP/v1-venv/bin/python" qualification/v1/fue.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: v1-proof-${{ matrix.engine }}-${{ github.sha }}
+          path: qualification/v1/matrix
+          if-no-files-found: error
+          retention-days: 7
