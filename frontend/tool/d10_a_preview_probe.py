@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import traceback
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
@@ -67,12 +68,39 @@ def exercise(browser, origin, locale, width, height, scale):
         page.wait_for_function("""() => typeof d10Read === 'function' &&
             Boolean(JSON.parse(d10Read()).rects.reset)""", timeout=60000)
         expect(direction="rtl" if locale == "ar" else "ltr", scale=scale)
+    def luminance(argb):
+        assert isinstance(argb, int) and ((argb >> 24) & 255) == 255, argb
+        rgb = [((argb >> shift) & 255) / 255 for shift in (16, 8, 0)]
+        linear = [c / 12.92 if c <= .04045 else ((c + .055)/1.055)**2.4 for c in rgb]
+        return sum(c*w for c,w in zip(linear,(.2126,.7152,.0722)))
+    def measures(state, name):
+        keys = [f"favorite-{id}" for id in ("rice","harira","baghrir","msemen")] + ["reset"]
+        if not state["before"]:
+            keys += ["history","habits"]
+        sizes = {k: [state["rects"][k]["w"],state["rects"][k]["h"]] for k in keys}
+        assert all(min(size) >= 47.9 for size in sizes.values()), ("tap targets",sizes)
+        contrasts = []
+        for t in state["texts"]:
+            if t["foreground"] is None:
+                continue
+            a,b = sorted([luminance(t["foreground"]),luminance(t["background"])])
+            contrasts.append((b+.05)/(a+.05))
+        assert contrasts, "no text colour measurements"
+        assert min(contrasts) >= 4.5, ("theme contrast",min(contrasts))
+        receipt.setdefault("measurements",{})[name] = {
+            "targets": sizes, "themeTextContrastMin": min(contrasts),
+            "textPairs": len(contrasts), "unresolvedTextPairs": sum(t["foreground"] is None for t in state["texts"]),
+            "headingY": state["rects"]["page-heading"]["y"],
+        }
+        if name in ("before-modeled","after-default"):
+            assert abs(state["rects"]["page-heading"]["y"] - 24) <= 1, ("top anchor",state["rects"]["page-heading"])
     def shot(name):
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         state = read()
         assert state["errors"] == 0, state["errors"]
         assert not any(t["exceeded"] for t in state["texts"]), "text truncation"
         assert all(t["x"] >= -1 and t["x"]+t["w"] <= width+1 for t in state["texts"]), "horizontal overflow"
+        measures(state, name)
         path = PROOF / f"{case}-{name}.png"
         page.screenshot(path=str(path))
         with Image.open(path) as im:
@@ -104,6 +132,7 @@ def exercise(browser, origin, locale, width, height, scale):
         click("favorite-baghrir")
         state = expect(favorites=["baghrir","rice"],enabled=False,habitual=[])
         assert "manual-baghrir" in state["rects"]
+        assert abs(state["rects"]["page-heading"]["y"] - 24) <= 1, "heading shifted after favorite"
         click("history")
         state = expect(historyOpen=True, recent=["rice","harira","baghrir","msemen"],habitual=[])
         assert "recent-harira" in state["rects"]
@@ -134,7 +163,44 @@ def exercise(browser, origin, locale, width, height, scale):
             expect(focus="history")
             page.keyboard.press("Enter")
             expect(historyOpen=False)
+            # Verify each distinct control can receive keyboard focus, not merely one button.
+            ready("after")
+            seen = set()
+            for _ in range(30):
+                page.keyboard.press("Tab")
+                current = read()["focus"]
+                if current:
+                    seen.add(current)
+                if len(seen) == 7:
+                    break
+            required = {"favorite-rice","favorite-harira","favorite-baghrir","favorite-msemen","history","habits","reset"}
+            assert required <= seen, ("missing keyboard targets",sorted(required-seen))
+            def focus_key(key):
+                for _ in range(30):
+                    if read()["focus"] == key:
+                        return
+                    page.keyboard.press("Tab")
+                raise AssertionError("keyboard cannot focus "+key)
+            focus_key("favorite-baghrir")
+            page.keyboard.press("Enter")
+            expect(favorites=["baghrir","rice"],enabled=False)
+            focus_key("habits")
+            page.keyboard.press("Space")
+            expect(enabled=True,habitual=["harira","rice"])
+            page.keyboard.press("Space")
+            expect(enabled=False,habitual=[])
+            focus_key("reset")
+            page.keyboard.press("Enter")
+            expect(enabled=False,historyOpen=False,favorites=["rice"])
+            receipt["keyboardTargets"] = sorted(seen)
             receipt["keyboard"] = "PASS"
+            # Actual browser accessibility tree, not a source-code-only assertion.
+            snapshot = page.locator("body").aria_snapshot()
+            title = "Personnalisation" if locale == "fr" else "\u0627\u0644\u062a\u062e\u0635\u064a\u0635"
+            assert title in snapshot, ("accessible page title",snapshot)
+            assert page.get_by_role("heading").count() >= 4, ("accessible headings",snapshot)
+            receipt["ariaSnapshot"] = snapshot
+            receipt["accessibleHeadings"] = page.get_by_role("heading").count()
         page.reload()
         expect(before=False,enabled=False,historyOpen=False,habitual=[],favorites=["rice"])
         receipt["storage"] = page.evaluate("""async () => ({

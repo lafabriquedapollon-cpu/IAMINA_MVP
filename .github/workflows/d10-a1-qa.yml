@@ -12,10 +12,12 @@ jobs:
         include:
           - engine: chromium
             runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      D10_TARGET: fr-390
+      D10_TARGET: full
       EXPECTED_SHA: ${{ github.sha }}
       D10_ENGINE: ${{ matrix.engine }}
     steps:

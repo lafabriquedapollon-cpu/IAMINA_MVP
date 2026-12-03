@@ -46,11 +46,18 @@ class HabitsPreview extends StatefulWidget {
 
 class _HabitsPreviewState extends State<HabitsPreview> {
   late final model = HabitsFixture(before: widget.before);
+  final favoriteFocus = {
+    for (final id in HabitsFixture.catalogue)
+      id: FocusNode(debugLabel: 'favorite-$id'),
+  };
   final historyFocus = FocusNode(debugLabel: 'history');
   final habitFocus = FocusNode(debugLabel: 'habits');
   final resetFocus = FocusNode(debugLabel: 'reset');
   @override
   void dispose() {
+    for (final node in favoriteFocus.values) {
+      node.dispose();
+    }
     historyFocus.dispose();
     habitFocus.dispose();
     resetFocus.dispose();
@@ -60,16 +67,21 @@ class _HabitsPreviewState extends State<HabitsPreview> {
   Locale get locale => Locale(widget.ar ? 'ar' : 'fr');
   String tr(String fr, String ar) => widget.ar ? ar : fr;
   String food(String id) => mealFoodById(id)!.plainLabelFor(locale);
+  Widget heading(String title, {Key? key, double size = 19}) => Semantics(
+    header: true,
+    child: Text(
+      title,
+      key: key,
+      style: TextStyle(fontSize: size, fontWeight: FontWeight.w700),
+    ),
+  );
   Widget section(String title, String body, List<Widget> content) => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-          ),
+          heading(title),
           const SizedBox(height: 6),
           Text(body),
           if (content.isNotEmpty) const SizedBox(height: 12),
@@ -115,20 +127,19 @@ class _HabitsPreviewState extends State<HabitsPreview> {
       ),
       home: Scaffold(
         body: SafeArea(
-          child: Center(
+          child: Align(
+            alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
+                    heading(
                       tr('Personnalisation', 'التخصيص'),
-                      style: const TextStyle(
-                        fontSize: 25,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      key: const ValueKey('page-heading'),
+                      size: 25,
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -145,26 +156,44 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                         'اختياراتك مستقلة عن العادات.',
                       ),
                       [
+                        Text(
+                          tr('Sélection actuelle', 'الاختيار الحالي'),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 6),
                         foods(
                           'manual',
                           model.favorites,
                           tr('Aucun favori', 'لا توجد مفضلات'),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 12),
+                        Text(
+                          tr('Modifier les favoris', 'تعديل المفضلة'),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 6),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: HabitsFixture.catalogue
                               .map(
-                                (id) => FilterChip(
-                                  key: ValueKey('favorite-$id'),
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.padded,
-                                  visualDensity: VisualDensity.standard,
-                                  label: Text(food(id)),
-                                  selected: model.favorites.contains(id),
-                                  onSelected: (_) =>
-                                      setState(() => model.toggleFavorite(id)),
+                                (id) => ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
+                                  child: FilterChip(
+                                    key: ValueKey('favorite-$id'),
+                                    focusNode: favoriteFocus[id],
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.padded,
+                                    visualDensity: VisualDensity.standard,
+                                    label: Text(food(id)),
+                                    selected: model.favorites.contains(id),
+                                    onSelected: (_) => setState(
+                                      () => model.toggleFavorite(id),
+                                    ),
+                                  ),
                                 ),
                               )
                               .toList(),
@@ -184,14 +213,16 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                             focusNode: historyFocus,
                             style: OutlinedButton.styleFrom(
                               minimumSize: const Size(48, 48),
+                              visualDensity: VisualDensity.standard,
+                              tapTargetSize: MaterialTapTargetSize.padded,
                             ),
                             onPressed: () => setState(
                               () => model.showHistory(!model.historyOpen),
                             ),
                             child: Text(
                               model.historyOpen
-                                  ? tr('Fermer le registre', 'إغلاق السجل')
-                                  : tr('Consulter le registre', 'عرض السجل'),
+                                  ? tr('Masquer l’historique', 'إخفاء السجل')
+                                  : tr('Afficher l’historique', 'عرض السجل'),
                             ),
                           ),
                         if (model.historyOpen)
@@ -218,13 +249,19 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                           SwitchListTile(
                             key: const ValueKey('habits'),
                             focusNode: habitFocus,
+                            visualDensity: VisualDensity.standard,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minTileHeight: 48,
                             title: Text(
                               tr('Afficher les habitudes', 'عرض العادات'),
                             ),
                             subtitle: Text(
                               model.enabled
                                   ? tr('Simulation active', 'المحاكاة مفعلة')
-                                  : tr('Désactivé par défaut', 'معطل افتراضيا'),
+                                  : tr('Désactivé', 'معطّلة'),
                             ),
                             value: model.enabled,
                             onChanged: (v) =>
@@ -253,6 +290,8 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                       focusNode: resetFocus,
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(48, 48),
+                        visualDensity: VisualDensity.standard,
+                        tapTargetSize: MaterialTapTargetSize.padded,
                       ),
                       onPressed: () => setState(model.reset),
                       child: Text(
@@ -287,7 +326,9 @@ Map<String, Object?> inspectFixture() {
         'habitual': s.model.habitual,
         'before': s.widget.before,
         'direction': s.widget.ar ? 'rtl' : 'ltr',
-        'focus': s.historyFocus.hasFocus
+        'focus': s.favoriteFocus.entries.any((e) => e.value.hasFocus)
+            ? 'favorite-${s.favoriteFocus.entries.firstWhere((e) => e.value.hasFocus).key}'
+            : s.historyFocus.hasFocus
             ? 'history'
             : s.habitFocus.hasFocus
             ? 'habits'
@@ -315,7 +356,27 @@ Map<String, Object?> inspectFixture() {
           }
         }
         if (w is Text && r is RenderParagraph) {
-          texts.add({...b, 'exceeded': r.didExceedMaxLines});
+          final fg = r.text.style?.color;
+          Color bg = Theme.of(e).scaffoldBackgroundColor;
+          e.visitAncestorElements((ancestor) {
+            final a = ancestor.widget;
+            if (a is Material && a.color != null && a.color!.a == 1.0) {
+              bg = a.color!;
+              return false;
+            }
+            if (a is Card) {
+              bg = a.color ?? Theme.of(e).cardTheme.color ?? Colors.white;
+              return false;
+            }
+            return true;
+          });
+          texts.add({
+            ...b,
+            'exceeded': r.didExceedMaxLines,
+            'foreground': fg?.toARGB32(),
+            'background': bg.toARGB32(),
+            'fontSize': r.text.style?.fontSize,
+          });
         }
       }
     }
