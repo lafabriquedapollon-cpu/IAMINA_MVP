@@ -146,10 +146,18 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    heading(
-                      tr('Personnalisation', 'التخصيص'),
-                      key: const ValueKey('page-heading'),
-                      size: 25,
+                    LayoutBuilder(
+                      builder: (context, constraints) => heading(
+                        tr('Personnalisation', 'التخصيص'),
+                        key: const ValueKey('page-heading'),
+                        // Responsive base typography, independent of text scaling.
+                        // Preserve the historical BEFORE model and Arabic typography.
+                        size: !widget.before &&
+                                !widget.ar &&
+                                constraints.maxWidth < 448
+                            ? 21
+                            : 25,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -366,6 +374,20 @@ Map<String, Object?> inspectFixture() {
           }
         }
         if (w is Text && r is RenderParagraph) {
+          if (k is ValueKey<String> && k.value == 'page-heading') {
+            final plain = r.text.toPlainText();
+            final boxes = r.getBoxesForSelection(
+              TextSelection(baseOffset: 0, extentOffset: plain.length),
+            );
+            final fontSize = r.text.style?.fontSize;
+            out['headingText'] = plain;
+            out['headingLineCount'] =
+                boxes.map((box) => (box.top * 100).round()).toSet().length;
+            out['headingBaseFontSize'] = fontSize;
+            out['headingScaledFontSize'] = fontSize == null
+                ? null
+                : MediaQuery.textScalerOf(e).scale(fontSize);
+          }
           final fg = r.text.style?.color;
           Color bg = Theme.of(e).scaffoldBackgroundColor;
           e.visitAncestorElements((ancestor) {

@@ -1,5 +1,6 @@
 """D10 synthetic Flutter browser qualification. No runtime patient surface."""
 import hashlib
+import io
 import http.server
 import json
 import os
@@ -91,10 +92,19 @@ def exercise(browser, origin, locale, width, height, scale):
             contrasts.append((b+.05)/(a+.05))
         assert contrasts, "no text colour measurements"
         assert min(contrasts) >= 4.5, ("theme contrast",min(contrasts))
+        assert state["headingText"] == ("التخصيص" if locale == "ar" else "Personnalisation")
+        expected_heading_size = 21 if locale == "fr" and not state["before"] and width < 480 else 25
+        assert state["headingBaseFontSize"] == expected_heading_size, state["headingBaseFontSize"]
+        assert state["headingScaledFontSize"] == expected_heading_size * scale
+        if locale == "fr" and not state["before"]:
+            assert state["headingLineCount"] == 1, ("heading wraps", state["headingLineCount"])
         receipt.setdefault("measurements",{})[name] = {
             "targets": sizes, "themeTextContrastMin": min(contrasts),
             "textPairs": len(contrasts), "unresolvedTextPairs": sum(t["foreground"] is None for t in state["texts"]),
             "headingY": state["rects"]["page-heading"]["y"],
+            "headingLineCount": state["headingLineCount"],
+            "headingBaseFontSize": state["headingBaseFontSize"],
+            "headingScaledFontSize": state["headingScaledFontSize"],
         }
         if name in ("before-modeled","after-default"):
             assert abs(state["rects"]["page-heading"]["y"] - 24) <= 1, ("top anchor",state["rects"]["page-heading"])
@@ -106,11 +116,27 @@ def exercise(browser, origin, locale, width, height, scale):
         assert all(t["x"] >= -1 and t["x"]+t["w"] <= width+1 for t in state["texts"]), "horizontal overflow"
         measures(state, name)
         path = PROOF / f"{case}-{name}.png"
-        page.screenshot(path=str(path))
-        with Image.open(path) as im:
-            assert im.size == (width,height), im.size
+        # Flutter canvas animations are not necessarily CSS animations. Require
+        # three consecutive equal decoded frames; fail rather than save a transient.
+        page.wait_for_timeout(400)
+        previous, streak = None, 0
+        for attempt in range(1, 16):
+            png = page.screenshot()
+            with Image.open(io.BytesIO(png)) as im:
+                assert im.size == (width,height), im.size
+                pixels = hashlib.sha256(im.convert("RGBA").tobytes()).hexdigest()
+            streak = streak + 1 if pixels == previous else 1
+            previous = pixels
+            if streak == 3:
+                break
+            page.wait_for_timeout(150)
+        assert streak == 3, ("unstable capture", case, name)
+        assert read() == state, ("state changed during capture", case, name)
+        path.write_bytes(png)
         receipt["frames"].append(dict(name=name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                                      width=width,height=height,path=path.name))
+                                      width=width,height=height,path=path.name,
+                                      stableSamples=streak, stabilityAttempts=attempt,
+                                      pixelSha256=pixels))
     def click(key):
         for _ in range(18):
             rect = read()["rects"][key]
