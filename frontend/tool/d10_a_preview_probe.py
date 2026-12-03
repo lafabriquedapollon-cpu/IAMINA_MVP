@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 from functools import partial
 from threading import Thread
 from PIL import Image
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect as expect_locator
 
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "d9-a-web"
 PROOF = Path(os.environ["RUNNER_TEMP"]) / "d9-a-proof"
@@ -18,6 +18,10 @@ ENGINE = os.environ["D10_ENGINE"]
 SHA = os.environ["EXPECTED_SHA"]
 PROOF.mkdir(exist_ok=True)
 records = []
+REFERENCE = json.loads((Path(__file__).resolve().parents[1] / "test/tool/d10_a/r3_visual_reference.json").read_text(encoding="utf-8"))
+assert REFERENCE["sourceSha"] == "8093ac6d5067a7e9a073d52b1de49ee20d16b027"
+assert len(REFERENCE["frames"]) == 120
+
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -215,6 +219,43 @@ def exercise(browser, origin, locale, width, height, scale):
             receipt["accessibleHeadings"] = page.get_by_role("heading").count()
         page.reload()
         expect(before=False,enabled=False,historyOpen=False,habitual=[],favorites=["rice"])
+        # Residual Perfection Pass scenarios. All previous assertions remain.
+        click("favorite-rice")
+        state = expect(favorites=[], enabled=False, habitual=[], recent=[])
+        assert "manual-empty" in state["rects"] and "manual-rice" not in state["rects"]
+        shot("r3-empty")
+        click("habits")
+        state = expect(favorites=[],enabled=True,habitual=["harira","rice"])
+        assert "manual-empty" in state["rects"] and "habitual-harira" in state["rects"]
+        shot("r3-empty-on")
+        desktop = width == 1280 and scale == 1
+        if desktop:
+            expect_locator(page.get_by_role("switch",checked=True)).to_have_count(1)
+            expect_locator(page.get_by_role("checkbox",checked=True)).to_have_count(0)
+            receipt["ariaDynamicOn"] = page.locator("body").aria_snapshot()
+        click("favorite-harira")
+        state = expect(favorites=["harira"],enabled=True,habitual=["harira","rice"])
+        assert "manual-harira" in state["rects"] and "manual-empty" not in state["rects"]
+        click("habits")
+        state = expect(favorites=["harira"],enabled=False,habitual=[])
+        assert "habitual-harira" not in state["rects"] and "manual-harira" in state["rects"]
+        shot("r3-reselected-off")
+        if desktop:
+            expect_locator(page.get_by_role("switch",checked=False)).to_have_count(1)
+            expect_locator(page.get_by_role("checkbox",checked=True)).to_have_count(1)
+            receipt["ariaDynamicOff"] = page.locator("body").aria_snapshot()
+        click("history")
+        expect(historyOpen=True,recent=["rice","harira","baghrir","msemen"])
+        click("habits")
+        expect(favorites=["harira"],enabled=True,historyOpen=True,habitual=["harira","rice"])
+        shot("r3-before-reload")
+        # No reset here: reload a genuinely non-default state.
+        page.reload()
+        state = expect(before=False,enabled=False,historyOpen=False,habitual=[],recent=[],favorites=["rice"])
+        assert "manual-rice" in state["rects"] and "manual-harira" not in state["rects"]
+        assert "habitual-harira" not in state["rects"] and "recent-harira" not in state["rects"]
+        shot("r3-after-reload")
+        receipt["perfection"] = {"emptyFavorites":"PASS","independentHabits":"PASS","reselect":"PASS","reloadNonDefault":"PASS","dynamicAria":"PASS" if desktop else "N/A: desktop-specific tree check"}
         receipt["storage"] = page.evaluate("""async () => ({
             local:localStorage.length, session:sessionStorage.length, cookies:document.cookie.length,
             databases: typeof indexedDB.databases==='function' ? (await indexedDB.databases()).length : null,
@@ -224,6 +265,18 @@ def exercise(browser, origin, locale, width, height, scale):
         assert all(v in (0,None) for v in receipt["storage"].values()), receipt["storage"]
         assert not blocked and not page_errors and not downloads, (blocked,page_errors,downloads)
         assert read()["errors"] == 0
+        prior = {f["frame"]:f for f in REFERENCE["frames"] if f["case"]==case}
+        assert len(prior)==5
+        compared = []
+        for f in receipt["frames"]:
+            if f["name"] in prior:
+                ref = prior[f["name"]]
+                assert (f["width"],f["height"]) == (ref["width"],ref["height"])
+                compared.append({"frame":f["name"],"referenceSha256":ref["sha256"],"actualSha256":f["sha256"],"byteIdentical":ref["sha256"]==f["sha256"]})
+        assert len(compared)==5
+        # Image bytes can differ due to browser/renderer timing; retain differences for
+        # visual review, never treat a nonidentical hash as a visual PASS.
+        receipt["referenceComparisons"] = compared
         receipt["verdict"]="PASS"
         print("D10_CASE_PASS",case,flush=True)
     except Exception as exc:
