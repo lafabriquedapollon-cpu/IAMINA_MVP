@@ -1,0 +1,170 @@
+"""D10 synthetic Flutter browser qualification. No runtime patient surface."""
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+from urllib.parse import unquote, urlencode, urlsplit
+from functools import partial
+from threading import Thread
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(os.environ["RUNNER_TEMP"]) / "d9-a-web"
+PROOF = Path(os.environ["RUNNER_TEMP"]) / "d9-a-proof"
+ENGINE = os.environ["D10_ENGINE"]
+SHA = os.environ["EXPECTED_SHA"]
+PROOF.mkdir(exist_ok=True)
+records = []
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+def exercise(browser, origin, locale, width, height, scale):
+    case = f"{ENGINE}-{locale}-{width}x{height}-scale{scale}"
+    receipt = dict(case=case, sha=SHA, engine=ENGINE,
+                   browser=browser.version, frames=[], verdict="FAIL")
+    records.append(receipt)
+    ctx = browser.new_context(viewport={"width": width, "height": height},
+                              device_scale_factor=1, locale=locale,
+                              has_touch=width < 600, service_workers="block")
+    blocked, page_errors, downloads = [], [], []
+    def guard(route):
+        req = route.request
+        u = urlsplit(req.url)
+        target = (ROOT / unquote(u.path).lstrip("/")).resolve()
+        local = (u.scheme, u.netloc) == (urlsplit(origin).scheme, urlsplit(origin).netloc)
+        if local and req.method == "GET" and target.is_relative_to(ROOT.resolve()) and (target == ROOT or target.is_file()):
+            route.continue_()
+        elif req.url.startswith(("data:", "blob:")):
+            route.continue_()
+        else:
+            blocked.append({"method": req.method, "resource": req.resource_type})
+            route.abort()
+    ctx.route("**/*", guard)
+    page = ctx.new_page()
+    page.on("pageerror", lambda _: page_errors.append("pageerror"))
+    page.on("download", lambda _: downloads.append("download"))
+    page.on("websocket", lambda _: blocked.append({"resource": "websocket"}))
+    def read():
+        return page.evaluate("JSON.parse(d10Read())")
+    def expect(**values):
+        page.wait_for_function(
+            """v => typeof d10Read === 'function' &&
+                Object.entries(v).every(([k,x]) =>
+                  JSON.stringify(JSON.parse(d10Read())[k]) === JSON.stringify(x))""",
+            arg=values, timeout=20000)
+        return read()
+    def ready(variant):
+        page.goto(origin + "/?" + urlencode(dict(lang=locale, large=int(scale==2), variant=variant)))
+        page.wait_for_function("""() => typeof d10Read === 'function' &&
+            Boolean(JSON.parse(d10Read()).rects.reset)""", timeout=60000)
+        expect(direction="rtl" if locale == "ar" else "ltr", scale=scale)
+    def shot(name):
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        state = read()
+        assert state["errors"] == 0, state["errors"]
+        assert not any(t["exceeded"] for t in state["texts"]), "text truncation"
+        assert all(t["x"] >= -1 and t["x"]+t["w"] <= width+1 for t in state["texts"]), "horizontal overflow"
+        path = PROOF / f"{case}-{name}.png"
+        page.screenshot(path=str(path))
+        with Image.open(path) as im:
+            assert im.size == (width,height), im.size
+        receipt["frames"].append(dict(name=name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                                      width=width,height=height,path=path.name))
+    def click(key):
+        for _ in range(18):
+            rect = read()["rects"][key]
+            x, y, w, h = (rect[k] for k in ("x","y","w","h"))
+            if x >= -1 and x+w <= width+1 and y >= 0 and y+h <= height:
+                if width < 600:
+                    page.touchscreen.tap(x+w/2,y+h/2)
+                else:
+                    page.mouse.click(x+w/2,y+h/2)
+                return
+            page.mouse.move(width/2,height/2)
+            page.mouse.wheel(0, round(y+h/2-height/2))
+            page.wait_for_timeout(220)
+        raise AssertionError("control not reachable: "+key)
+    try:
+        ready("before")
+        expect(before=True, enabled=False, historyOpen=True, habitual=["harira","rice"])
+        shot("before-modeled")
+        ready("after")
+        state = expect(before=False, enabled=False, historyOpen=False, habitual=[], recent=[],favorites=["rice"])
+        assert "habitual-harira" not in state["rects"] and "recent-harira" not in state["rects"]
+        shot("after-default")
+        click("favorite-baghrir")
+        state = expect(favorites=["baghrir","rice"],enabled=False,habitual=[])
+        assert "manual-baghrir" in state["rects"]
+        click("history")
+        state = expect(historyOpen=True, recent=["rice","harira","baghrir","msemen"],habitual=[])
+        assert "recent-harira" in state["rects"]
+        shot("after-history")
+        click("history")
+        expect(historyOpen=False,recent=[])
+        click("habits")
+        state = expect(enabled=True,habitual=["harira","rice"])
+        assert "habitual-harira" in state["rects"]
+        shot("after-on")
+        click("habits")
+        state = expect(enabled=False,habitual=[],favorites=["baghrir","rice"])
+        assert "habitual-harira" not in state["rects"]
+        shot("after-off")
+        click("reset")
+        expect(enabled=False,historyOpen=False,habitual=[],favorites=["rice"])
+        if width == 1280 and scale == 1:
+            ready("after")
+            for _ in range(20):
+                page.keyboard.press("Tab")
+                if read()["focus"] == "history":
+                    break
+            assert read()["focus"] == "history", "keyboard history focus"
+            page.keyboard.press("Enter")
+            expect(historyOpen=True)
+            page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Tab")
+            expect(focus="history")
+            page.keyboard.press("Enter")
+            expect(historyOpen=False)
+            receipt["keyboard"] = "PASS"
+        page.reload()
+        expect(before=False,enabled=False,historyOpen=False,habitual=[],favorites=["rice"])
+        receipt["storage"] = page.evaluate("""async () => ({
+            local:localStorage.length, session:sessionStorage.length, cookies:document.cookie.length,
+            databases: typeof indexedDB.databases==='function' ? (await indexedDB.databases()).length : null,
+            caches:typeof caches==='undefined'?null:(await caches.keys()).length,
+            workers: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).length : null
+        })""")
+        assert all(v in (0,None) for v in receipt["storage"].values()), receipt["storage"]
+        assert not blocked and not page_errors and not downloads, (blocked,page_errors,downloads)
+        assert read()["errors"] == 0
+        receipt["verdict"]="PASS"
+        print("D10_CASE_PASS",case,flush=True)
+    finally:
+        receipt.update(blocked=blocked,pageErrors=page_errors,downloads=downloads)
+        (PROOF / "matrix.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
+        ctx.close()
+
+server=http.server.ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=str(ROOT)))
+Thread(target=server.serve_forever,daemon=True).start()
+origin=f"http://127.0.0.1:{server.server_port}"
+failures=[]
+try:
+    with sync_playwright() as p:
+        browser=getattr(p,ENGINE).launch()
+        for locale in ("fr","ar"):
+            for width,height,scale in ((390,844,1),(430,932,1),(768,1024,1),
+                                       (1280,900,1),(390,844,2),(430,932,2)):
+                try:
+                    exercise(browser,origin,locale,width,height,scale)
+                except Exception as exc:
+                    failures.append(str(exc))
+                    print("D10_CASE_FAIL",locale,width,height,scale,str(exc),flush=True)
+        browser.close()
+finally:
+    server.shutdown()
+assert len(records)==12 and not failures, failures
+print("D10_BROWSER_PASS", ENGINE, "12/12",flush=True)
