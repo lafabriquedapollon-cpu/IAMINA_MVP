@@ -50,7 +50,15 @@ def snap(page, name):
 
 try:
     with sync_playwright() as p:
-        browser = getattr(p, ENGINE).launch()
+        if ENGINE == 'chromium':
+            browser = p.chromium.launch(headless=False, ignore_default_args=[
+                '--disable-backgrounding-occluded-windows',
+                '--disable-renderer-backgrounding',
+                '--disable-background-timer-throttling',
+            ])
+        else:
+            browser = getattr(p, ENGINE).launch()
+        receipt['browserMode'] = 'headed-xvfb' if ENGINE == 'chromium' else 'headless'
         receipt["browserVersion"] = browser.version
         ctx = browser.new_context(viewport={"width": 390, "height": 844},
                                   device_scale_factor=1, locale="fr",
@@ -171,8 +179,11 @@ try:
             cmd(a, "enable")
             cmd(b, "enable")
             assert cmd(a, "status")["enabled"] and cmd(b, "status")["enabled"]
+            a.bring_to_front()
+            a.wait_for_timeout(500)
+            hidden_before_freeze = b.evaluate("document.visibilityState")
             baseline_start = heartbeat()
-            a.wait_for_timeout(1200)
+            a.wait_for_timeout(3000)
             baseline_end = heartbeat()
             session.send("Page.setWebLifecycleState", {"state": "frozen"})
             try:
@@ -184,7 +195,8 @@ try:
             finally:
                 session.send("Page.setWebLifecycleState", {"state": "active"})
             resumed = cmd(b, "status")
-            a.wait_for_timeout(1200)
+            b.bring_to_front()
+            a.wait_for_timeout(1500)
             resumed_end = heartbeat()
             events = b.evaluate("window.__d10Lifecycle")
             b.evaluate("""() => {
@@ -193,11 +205,13 @@ try:
             }""")
             # This attests CDP-induced renderer task suspension, not an OS
             # process kill or iOS lifecycle. Preserve lifecycle event evidence.
-            paused = (baseline_end - baseline_start >= 2 and
+            paused = (hidden_before_freeze == 'hidden' and
+                      baseline_end - baseline_start >= 2 and
                       frozen_end == frozen_start and resumed_end - frozen_end >= 2)
             off = not resumed["enabled"]
             lifecycle["realFreeze"] = {
-                "mechanism": "CDP renderer freeze with independent timer observer",
+                "mechanism": "headed Chromium hidden tab CDP freeze with independent timer observer",
+                "visibilityBeforeFreeze": hidden_before_freeze,
                 "events": events, "firstObservedEnabled": resumed["enabled"],
                 "baselineStart": baseline_start, "baselineEnd": baseline_end,
                 "frozenStart": frozen_start, "frozenEnd": frozen_end,

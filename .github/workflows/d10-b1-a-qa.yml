@@ -100,7 +100,13 @@ jobs:
           fi
       - name: Exercise real browser storage and two tabs
         run: |
-          "$RUNNER_TEMP/d10-b1-venv/bin/python" frontend/tool/d10_b1_storage_web.py
+          set -euo pipefail
+          if [[ "$D10_ENGINE" = chromium ]]; then
+            command -v xvfb-run
+            xvfb-run -a "$RUNNER_TEMP/d10-b1-venv/bin/python" frontend/tool/d10_b1_storage_web.py
+          else
+            "$RUNNER_TEMP/d10-b1-venv/bin/python" frontend/tool/d10_b1_storage_web.py
+          fi
       - name: Preserve proof
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
