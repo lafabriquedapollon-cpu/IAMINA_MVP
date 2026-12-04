@@ -36,6 +36,9 @@ def cmd(page, op, expected_ok=True, **kwargs):
 
 def ready(page):
     page.goto(origin + "/")
+    locale = page.evaluate("() => ({language: navigator.language, languages: navigator.languages, canonical: Intl.getCanonicalLocales(navigator.languages)})")
+    receipt.setdefault("localeChecks", []).append(locale)
+    assert locale["language"] == "fr" and locale["canonical"] == ["fr"], locale
     page.wait_for_function("typeof window.d10StorageCommand === 'function'", timeout=90000)
     assert page.evaluate("window.isSecureContext"), "secure context required"
     assert page.evaluate("Boolean(window.crypto && window.crypto.subtle)"), "WebCrypto unavailable"
@@ -50,6 +53,7 @@ try:
         browser = getattr(p, ENGINE).launch()
         receipt["browserVersion"] = browser.version
         ctx = browser.new_context(viewport={"width": 390, "height": 844},
+                                  device_scale_factor=1, locale="fr",
                                   service_workers="block")
         def guard(route):
             req = route.request
