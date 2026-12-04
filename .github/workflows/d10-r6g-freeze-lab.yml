@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   lifecycle:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     env:
       EXPECTED_SHA: ${{ github.sha }}
@@ -34,6 +34,16 @@ jobs:
           command -v xvfb-run
           python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()' > "$RUNNER_TEMP/chromium-path"
           test -x "$(cat "$RUNNER_TEMP/chromium-path")"
+      - name: Record runner sandbox configuration (read only)
+        run: |
+          set -euo pipefail
+          {
+            cat /etc/os-release
+            uname -r
+            for key in kernel.unprivileged_userns_clone kernel.apparmor_restrict_unprivileged_userns user.max_user_namespaces; do
+              sysctl "$key" 2>/dev/null || echo "$key: unavailable"
+            done
+          } | tee "$RUNNER_TEMP/r6g-proof/runner-sandbox.txt"
       - name: Raw CDP only - three independent trials
         run: |
           set -euo pipefail
