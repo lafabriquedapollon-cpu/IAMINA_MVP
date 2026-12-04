@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py'
+          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/lib/services/meal_revocation_signal_stub.dart' ':!frontend/lib/services/meal_revocation_signal_web.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py'
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub lib/services/local_meal_personalization_store.dart test/services/local_meal_personalization_store_test.dart
+          flutter analyze --no-pub lib/services/local_meal_personalization_store.dart lib/services/meal_revocation_signal_stub.dart lib/services/meal_revocation_signal_web.dart test/services/local_meal_personalization_store_test.dart
           flutter test --no-pub test/services/local_meal_personalization_store_test.dart
 
   browser:
@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/d10-b1-proof"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py'
+          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/lib/services/meal_revocation_signal_stub.dart' ':!frontend/lib/services/meal_revocation_signal_web.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py'
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -82,6 +82,12 @@ jobs:
           cmp pubspec.lock "$GITHUB_WORKSPACE/frontend/pubspec.lock"
           flutter analyze --no-pub test/tool/d10_b1/storage_web.dart | tee "$RUNNER_TEMP/d10-b1-proof/analyze.log"
           flutter build web --release --no-pub --no-web-resources-cdn --target=test/tool/d10_b1/storage_web.dart --output="$RUNNER_TEMP/d10-b1-web" | tee "$RUNNER_TEMP/d10-b1-proof/build.log"
+      - name: Prepare attested static fallback fonts
+        run: |
+          set -euo pipefail
+          ln -s "$RUNNER_TEMP/d10-b1-web" "$RUNNER_TEMP/d9-a-web"
+          ln -s "$RUNNER_TEMP/d10-b1-proof" "$RUNNER_TEMP/d9-a-proof"
+          python3 frontend/tool/d9_b_prepare_fonts.py
       - name: Install pinned browsers
         run: |
           set -euo pipefail

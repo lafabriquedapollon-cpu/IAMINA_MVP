@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../core/data/meal_food_catalog.dart';
 import '../data/drift/patient_vault_scope.dart';
 import 'auth_epoch.dart';
+import 'meal_revocation_signal_stub.dart'
+    if (dart.library.js_interop) 'meal_revocation_signal_web.dart';
 import 'meal_food_favorites_repository.dart';
 
 /// Storage adapter only; neither storage nor a namespace grants admission.
@@ -49,6 +51,7 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
         !canUseVault()) {
       throw StateError('Patient vault admission required');
     }
+    _revocations = MealRevocationSignal(_scope.databaseName, _stopFromPeer);
     _admissionChanges.addListener(_checkAdmission);
     AuthEpoch.changes.addListener(_checkAdmission);
   }
@@ -58,6 +61,7 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
   final bool Function() _canUseVault;
   final LocalMealPreferenceStorage _storage;
   final int _epoch;
+  late final MealRevocationSignal _revocations;
   bool _retired = false;
   bool _enabled = false;
   int _revision = 0;
@@ -82,6 +86,13 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
       _revision++;
       notifyListeners();
     }
+  }
+
+  void _stopFromPeer() {
+    if (_retired) return;
+    _revision++;
+    _enabled = false;
+    notifyListeners();
   }
 
   void _requireActive() {
@@ -122,6 +133,9 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
 
   /// Caller must obtain explicit informed user action before calling.
   Future<void> enableForSession() {
+    if (!_revocations.available) {
+      return Future<void>.error(StateError('Revocation channel unavailable'));
+    }
     final revision = ++_revision;
     return _serial(() async {
       if (revision != _revision) throw StateError('Preference superseded');
@@ -140,6 +154,12 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     _revision++;
     _enabled = false;
     notifyListeners();
+    // Publish before any queued storage operation; failure never restores ON.
+    try {
+      _revocations.stop();
+    } catch (error, stack) {
+      return Future<void>.error(error, stack);
+    }
     return _serial(() => _storage.write(_receiptKey, 'off-v1'));
   }
 
@@ -150,6 +170,7 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     _revision++;
     _admissionChanges.removeListener(_checkAdmission);
     AuthEpoch.changes.removeListener(_checkAdmission);
+    _revocations.close();
     super.dispose();
   }
 }

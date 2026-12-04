@@ -89,6 +89,7 @@ void main() {
   command = ((JSString input) => execute(input).toJS).toJS;
   runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
+    theme: ThemeData(fontFamily: 'Inter'),
     home: Scaffold(
       body: Center(
         child: ValueListenableBuilder<String>(

@@ -60,12 +60,13 @@ try:
                     and (target == ROOT or target.is_file())) or req.url.startswith(("data:", "blob:")):
                 route.continue_()
             else:
-                receipt["blocked"].append({"method": req.method, "type": req.resource_type})
+                receipt["blocked"].append({"method": req.method, "type": req.resource_type, "host": u.netloc, "path": u.path[:240]})
                 route.abort()
         ctx.route("**/*", guard)
         def new_page():
             page = ctx.new_page()
-            page.on("pageerror", lambda _: receipt["errors"].append("pageerror"))
+            page.on("pageerror", lambda error: receipt["errors"].append(str(error)[:1000]))
+            page.on("console", lambda msg: receipt.setdefault("consoleErrors", []).append(msg.text[:1000]) if msg.type == "error" else None)
             page.on("websocket", lambda _: receipt["blocked"].append({"type": "websocket"}))
             ready(page)
             return page
@@ -84,6 +85,11 @@ try:
         record("same-origin B cannot read A favorites or ON",
                cmd(b, "load")["value"] == [] and not cmd(b, "status")["enabled"])
         cmd(b, "save", ids=["baghrir"])
+        cmd(b, "enable")
+        cmd(a, "revoke")
+        a.wait_for_timeout(500)
+        record("A revoke does not disable B", cmd(b, "status")["enabled"])
+        cmd(b, "revoke")
         record("simultaneous A B isolated", cmd(a, "load")["value"] == ["rice"]
                and cmd(b, "load")["value"] == ["baghrir"])
         cmd(a, "open", owner="B")
@@ -117,6 +123,10 @@ try:
         cmd(a, "enable")
         cmd(b, "enable")
         cmd(a, "revoke")
+        try:
+            b.wait_for_function("""async () => !JSON.parse(await window.d10StorageCommand(JSON.stringify({op:"status"}))).enabled""", timeout=5000)
+        except Exception as error:
+            receipt["crossTabWaitError"] = str(error)[:1000]
         other_enabled = cmd(b, "status")["enabled"]
         receipt["crossTabRevocation"] = {
             "otherTabStillEnabled": other_enabled,
@@ -126,9 +136,13 @@ try:
         cmd(b, "revoke")
         record("both tabs individually revoked",
                not cmd(a, "status")["enabled"] and not cmd(b, "status")["enabled"])
-        record("no external traffic or page errors",
-               not receipt["blocked"] and not receipt["errors"])
-        record("cross-tab revoke gate", not other_enabled)
+        # Record both gates, even if one fails.
+        network_ok = not receipt["blocked"] and not receipt["errors"]
+        receipt["checks"].extend([
+            {"name": "no external traffic or page errors", "pass": network_ok},
+            {"name": "cross-tab revoke gate", "pass": not other_enabled},
+        ])
+        assert network_ok and not other_enabled, ("network/cross-tab", network_ok, other_enabled)
         receipt["verdict"] = "PASS"
         ctx.close()
         browser.close()
