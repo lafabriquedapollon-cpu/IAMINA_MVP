@@ -54,10 +54,10 @@ Future<JSString> execute(JSString input) async {
         retire();
       case 'load':
         value = (await requireStore().load()).toList()..sort();
-      case 'save':
-        await requireStore().save(
-          (request['ids'] as List<dynamic>).cast<String>().toSet(),
-        );
+      case 'add':
+        await requireStore().addFavorite(request['id'] as String);
+      case 'remove':
+        await requireStore().removeFavorite(request['id'] as String);
       case 'enable':
         await requireStore().enableForSession();
       case 'revoke':

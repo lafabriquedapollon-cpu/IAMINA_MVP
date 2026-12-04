@@ -79,7 +79,9 @@ try:
         cmd(a, "open", owner="A")
         record("legacy not imported / default OFF",
                cmd(a, "load")["value"] == [] and not cmd(a, "status")["enabled"])
-        cmd(a, "save", ids=["rice", "invalid"])
+        cmd(a, "add", id="rice")
+        cmd(a, "add", id="invalid", expected_ok=False)
+        cmd(a, "save", ids=[], expected_ok=False)
         cmd(a, "enable")
         record("explicit A ON and valid favorites", cmd(a, "status")["enabled"]
                and cmd(a, "load")["value"] == ["rice"])
@@ -88,7 +90,7 @@ try:
         cmd(b, "open", owner="B")
         record("same-origin B cannot read A favorites or ON",
                cmd(b, "load")["value"] == [] and not cmd(b, "status")["enabled"])
-        cmd(b, "save", ids=["baghrir"])
+        cmd(b, "add", id="baghrir")
         cmd(b, "enable")
         cmd(a, "revoke")
         a.wait_for_timeout(500)
@@ -211,49 +213,85 @@ try:
         ready(b)
         cmd(b, "open", owner="A")
         import time
-        def concurrent_save(left, right):
+        def concurrent_mutation(left, right):
             at = int(time.time() * 1000) + 1000
-            for page, ids in [(a, left), (b, right)]:
-                page.evaluate("""({at, ids}) => {
+            for page, request in [(a, left), (b, right)]:
+                page.evaluate("""({at, request}) => {
                     window.__d10Pending = new Promise(resolve => {
                         setTimeout(async () => {
                             const start = Date.now();
                             const result = JSON.parse(await window.d10StorageCommand(
-                                JSON.stringify({op: 'save', ids})));
+                                JSON.stringify(request)));
                             resolve({start, end: Date.now(), result});
                         }, Math.max(0, at - Date.now()));
                     });
-                }""", {"at": at, "ids": ids})
-            writes = [page.evaluate("window.__d10Pending") for page in (a, b)]
-            return writes
+                }""", {"at": at, "request": request})
+            return [page.evaluate("window.__d10Pending") for page in (a, b)]
+
+        def mutation(op, id):
+            return {"op": op, "id": id}
+
+        def overlapping(writes):
+            return max(w["start"] for w in writes) <= min(w["end"] for w in writes)
 
         cmd(b, "open", owner="B")
-        writes = concurrent_save(["rice"], ["baghrir"])
+        cmd(a, "remove", id="rice")
+        cmd(b, "remove", id="baghrir")
+        writes = concurrent_mutation(mutation("add", "rice"), mutation("add", "baghrir"))
         independent_ok = all(w["result"]["ok"] for w in writes) and (
             cmd(a, "load")["value"] == ["rice"] and cmd(b, "load")["value"] == ["baghrir"])
         receipt["differentOwnerWrites"] = {"writes": writes, "pass": independent_ok}
-        extra_gate("concurrent different-owner saves remain isolated", independent_ok)
+        extra_gate("concurrent different-owner mutations remain isolated", independent_ok)
 
         cmd(b, "open", owner="A")
         trials = []
         for trial in range(3):
-            cmd(a, "save", ids=["rice"])
-            left = cmd(a, "load")["value"]
-            right = cmd(b, "load")["value"]
-            assert left == right == ["rice"]
-            writes = concurrent_save(left + ["baghrir"], right + ["msemen"])
+            cmd(a, "remove", id="baghrir")
+            cmd(a, "remove", id="msemen")
+            assert cmd(a, "load")["value"] == cmd(b, "load")["value"] == ["rice"]
+            writes = concurrent_mutation(mutation("add", "baghrir"), mutation("add", "msemen"))
             final_a = cmd(a, "load")["value"]
             final_b = cmd(b, "load")["value"]
-            overlap = max(w["start"] for w in writes) <= min(w["end"] for w in writes)
-            trials.append({"trial": trial, "writes": writes, "overlapAtMsResolution": overlap,
+            trials.append({"trial": trial, "writes": writes, "overlapAtMsResolution": overlapping(writes),
                            "finalA": final_a, "finalB": final_b,
-                           "bothIndependentEditsPreserved": final_a == final_b == ["baghrir", "msemen", "rice"]})
+                           "bothIndependentEditsPreserved": all(w["result"]["ok"] for w in writes)
+                           and final_a == final_b == ["baghrir", "msemen", "rice"]})
         receipt["sameOwnerWrites"] = trials
-        extra_gate("same-owner snapshot conflict retains both independent additions",
+        extra_gate("same-owner concurrent mutations retain both independent additions",
                    all(t["bothIndependentEditsPreserved"] for t in trials))
         extra_gate("at least one overlapping same-owner write window",
                    any(t["overlapAtMsResolution"] for t in trials))
-        snap(a, "after-concurrent-saves")
+        removals = []
+        for trial in range(3):
+            cmd(a, "add", id="baghrir")
+            cmd(a, "remove", id="msemen")
+            assert cmd(a, "load")["value"] == cmd(b, "load")["value"] == ["baghrir", "rice"]
+            writes = concurrent_mutation(mutation("remove", "baghrir"), mutation("add", "msemen"))
+            final_a, final_b = cmd(a, "load")["value"], cmd(b, "load")["value"]
+            removals.append({"trial": trial, "writes": writes, "overlapAtMsResolution": overlapping(writes),
+                             "finalA": final_a, "finalB": final_b,
+                             "pass": all(w["result"]["ok"] for w in writes)
+                             and final_a == final_b == ["msemen", "rice"]})
+        receipt["concurrentRemoveAdd"] = removals
+        extra_gate("concurrent remove/add preserves both intents", all(t["pass"] for t in removals))
+        extra_gate("overlapping remove/add window", any(t["overlapAtMsResolution"] for t in removals))
+        extra_gate("replacement snapshot rejected",
+                   not cmd(b, "save", ids=["baghrir"], expected_ok=False)["ok"]
+                   and cmd(a, "load")["value"] == ["msemen", "rice"])
+        snap(a, "after-concurrent-mutations")
+
+        # Fault injection: no fallback to uncoordinated writes.
+        b.evaluate("""() => Object.defineProperty(navigator, 'locks', {
+            configurable: true, value: undefined
+        })""")
+        cmd(b, "open", owner="A")
+        extra_gate("missing Web Locks denies mutation",
+                   not cmd(b, "add", id="baghrir", expected_ok=False)["ok"]
+                   and cmd(a, "load")["value"] == ["msemen", "rice"])
+        ready(b)
+        cmd(b, "open", owner="A")
+        extra_gate("reload after unavailable lock retains committed data",
+                   cmd(b, "load")["value"] == ["msemen", "rice"])
         # Record both gates, even if one fails.
         network_ok = not receipt["blocked"] and not receipt["errors"]
         receipt["checks"].extend([

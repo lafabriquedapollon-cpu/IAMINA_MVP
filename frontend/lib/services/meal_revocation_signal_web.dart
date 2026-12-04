@@ -25,6 +25,7 @@ final class MealRevocationSignal {
     try {
       final digest = sha256.convert(utf8.encode(namespace));
       _lockName = 'iamina.d10.revocation.v1.$digest';
+      _favoriteLockName = 'iamina.d10.favorites.v1.$digest';
       _locks = _browserLocks;
       final channel = _Channel('iamina.d10.stop.v1.$digest'.toJS);
       channel.onmessage = ((JSObject event) { onStop(); }).toJS;
@@ -37,11 +38,16 @@ final class MealRevocationSignal {
   _Channel? _channel;
   _Locks? _locks;
   String? _lockName;
+  String? _favoriteLockName;
   bool get available => _channel != null && _locks != null;
 
-  Future<T> exclusive<T>(Future<T> Function() work) async {
+  Future<T> exclusive<T>(Future<T> Function() work) => _exclusive(_lockName, work);
+
+  Future<T> exclusiveFavorites<T>(Future<T> Function() work) =>
+      _exclusive(_favoriteLockName, work);
+
+  Future<T> _exclusive<T>(String? name, Future<T> Function() work) async {
     final locks = _locks;
-    final name = _lockName;
     if (locks == null || name == null) {
       throw StateError('Cross-tab lock unavailable');
     }

@@ -64,7 +64,8 @@ void main() {
     storage.values['iamina.meal_food_favorites.v1'] = '["harira"]';
     final a = open(734);
     expect(await a.load(), isEmpty);
-    await a.save({'rice', 'not-a-food'});
+    await a.addFavorite('rice');
+    await expectLater(a.addFavorite('not-a-food'), throwsArgumentError);
     await a.enableForSession();
     expect(a.hasLocalOptIn, isTrue);
     AuthEpoch.advance();
@@ -72,7 +73,7 @@ void main() {
     expect(a.hasLocalOptIn, isFalse);
     expect(await b.load(), isEmpty);
     expect(b.hasLocalOptIn, isFalse);
-    await b.save({'baghrir'});
+    await b.addFavorite('baghrir');
     AuthEpoch.advance();
     final again = open(734);
     expect(await again.load(), {'rice'});
@@ -164,7 +165,7 @@ void main() {
   test('late write stays scoped and new A reads after queued A write', () async {
     final a = open(734);
     storage.writeGate = Completer<void>();
-    final pending = expectLater(a.save({'rice'}), throwsStateError);
+    final pending = expectLater(a.addFavorite('rice'), throwsStateError);
     await storage.writeStarted.future;
     AuthEpoch.advance();
     final b = open(812);
@@ -230,10 +231,53 @@ void main() {
     expect(await b.verifyHabitsEnabled(), isTrue);
   });
 
-  test('concurrent saves are serialized and last snapshot wins', () async {
+  test('concurrent independent additions survive across instances', () async {
     final a = open(734);
-    await Future.wait([a.save({'rice'}), a.save({'baghrir'})]);
-    expect(await a.load(), {'baghrir'});
+    final peer = open(734);
+    await Future.wait([a.addFavorite('rice'), peer.addFavorite('baghrir')]);
+    expect(await a.load(), {'rice', 'baghrir'});
+    expect(await peer.load(), {'rice', 'baghrir'});
     expect(a.hasLocalOptIn, isFalse);
+  });
+
+  test('concurrent removal and addition preserve explicit intent', () async {
+    final a = open(734);
+    final peer = open(734);
+    await a.addFavorite('rice');
+    await a.addFavorite('baghrir');
+    await Future.wait([a.removeFavorite('baghrir'), peer.addFavorite('msemen')]);
+    expect(await a.load(), {'rice', 'msemen'});
+    await peer.removeFavorite('baghrir');
+    await a.addFavorite('rice');
+    expect(await peer.load(), {'rice', 'msemen'});
+  });
+
+  test('mutation failures do not overwrite corrupt or existing favorites', () async {
+    final a = open(734);
+    const key = 'iamina.meal_food_favorites.v2.amina_vault_v1_native_734';
+    storage.values[key] = '{';
+    await expectLater(a.addFavorite('rice'), throwsFormatException);
+    expect(storage.values[key], '{');
+    storage.values[key] = '["rice"]';
+    storage.failRead = true;
+    await expectLater(a.removeFavorite('rice'), throwsStateError);
+    storage.failRead = false;
+    storage.failWrite = true;
+    await expectLater(a.addFavorite('baghrir'), throwsStateError);
+    expect(storage.values[key], '["rice"]');
+    storage.failWrite = false;
+    await a.addFavorite('baghrir');
+    expect(await a.load(), {'rice', 'baghrir'});
+  });
+
+  test('retirement during mutation read prevents subsequent write', () async {
+    final a = open(734);
+    storage.readGate = Completer<void>();
+    final pending = expectLater(a.addFavorite('rice'), throwsStateError);
+    await storage.readStarted.future;
+    AuthEpoch.advance();
+    storage.readGate!.complete();
+    await pending;
+    expect(storage.values, isEmpty);
   });
 }

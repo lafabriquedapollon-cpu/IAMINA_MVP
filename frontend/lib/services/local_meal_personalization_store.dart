@@ -9,7 +9,6 @@ import '../data/drift/patient_vault_scope.dart';
 import 'auth_epoch.dart';
 import 'meal_revocation_signal_stub.dart'
     if (dart.library.js_interop) 'meal_revocation_signal_web.dart';
-import 'meal_food_favorites_repository.dart';
 
 /// Storage adapter only; neither storage nor a namespace grants admission.
 abstract interface class LocalMealPreferenceStorage {
@@ -33,8 +32,7 @@ final class SecureLocalMealPreferenceStorage
 
 /// Unwired candidate. Admission must be bound to the unlocked physical vault.
 /// A durable generation is a denial boundary, never an authorization grant.
-final class LocalMealPersonalizationStore extends ChangeNotifier
-    implements MealFoodFavoritesRepository {
+final class LocalMealPersonalizationStore extends ChangeNotifier {
   LocalMealPersonalizationStore({
     required PatientVaultScope scope,
     required Listenable admissionChanges,
@@ -69,7 +67,7 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     r'^rev-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
   );
 
-  // In-process serialization; not a cross-tab favorites transaction.
+  // In-process ordering complements the owner-bound browser locks.
   static Future<void> _tail = Future<void>.value();
 
   String get _favoritesKey =>
@@ -122,25 +120,53 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     return result;
   }
 
-  @override
-  Future<Set<String>> load() => _serial(() async {
+  Future<Set<String>> _readFavorites({required bool strict}) async {
     final raw = await _storage.read(_favoritesKey);
     if (raw == null) return <String>{};
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return <String>{};
+      if (decoded is! List) throw const FormatException('Invalid favorites');
+      if (strict && decoded.any((id) => id is! String || mealFoodById(id) == null)) {
+        throw const FormatException('Invalid favorite id');
+      }
       return decoded.whereType<String>()
           .where((id) => mealFoodById(id) != null).toSet();
     } on FormatException {
+      if (strict) rethrow;
       return <String>{};
     }
-  });
+  }
 
-  @override
-  Future<void> save(Set<String> ids) {
-    final snapshot = ids.where((id) => mealFoodById(id) != null).toList()
-      ..sort();
-    return _serial(() => _storage.write(_favoritesKey, jsonEncode(snapshot)));
+  Future<Set<String>> load() => _serial(
+    () => _revocations.exclusiveFavorites(() async {
+      _requireActive();
+      return _readFavorites(strict: false);
+    }),
+  );
+
+  /// Explicit user intent, not a replacement snapshot from a stale view.
+  Future<void> addFavorite(String id) => _mutateFavorite(id, add: true);
+  Future<void> removeFavorite(String id) => _mutateFavorite(id, add: false);
+
+  Future<void> _mutateFavorite(String id, {required bool add}) {
+    if (mealFoodById(id) == null) {
+      return Future<void>.error(ArgumentError.value(id, 'id', 'Unknown food'));
+    }
+    return _serial(() => _revocations.exclusiveFavorites(() async {
+      _requireActive();
+      final current = await _readFavorites(strict: true);
+      _requireActive();
+      final changed = add ? current.add(id) : current.remove(id);
+      if (!changed) return;
+      final ordered = current.toList()..sort();
+      final encoded = jsonEncode(ordered);
+      await _storage.write(_favoritesKey, encoded);
+      _requireActive();
+      if (await _storage.read(_favoritesKey) != encoded) {
+        throw StateError('Favorite write not verified');
+      }
+      _requireActive();
+    }));
   }
 
   /// Explicit user action only. Shared lock serializes generation initialization
