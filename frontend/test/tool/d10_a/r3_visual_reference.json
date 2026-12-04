@@ -1,0 +1,978 @@
+{
+  "purpose": "Frozen R2 non-regression reference for R3; not independent design mockup. R3 must leave fixture unchanged.",
+  "sourceSha": "8093ac6d5067a7e9a073d52b1de49ee20d16b027",
+  "run": 47211787575,
+  "criteria": {
+    "initialHeadingY": 24,
+    "minimumControlCssPx": 48,
+    "minimumThemeTextContrast": 4.5,
+    "direction": "FR LTR / AR RTL",
+    "noHorizontalOverflow": true,
+    "manualFavorites": "Explicit current selection and edit controls; empty message when none",
+    "history": "Collapsed by default; explicit open and close",
+    "habits": "OFF by default; independent from manual favorites; no computed chips when OFF",
+    "reload": "No persisted simulation state"
+  },
+  "frames": [
+    {
+      "case": "chromium-fr-390x844-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "7cbfc949f41c25f79f175928157f3d50dd6a082a096fa67f9fbdcd3043fffa79"
+    },
+    {
+      "case": "chromium-fr-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "498f4d592c6efced1f1db55afb8363426a9e1ba533452698579b5195a6fb6912"
+    },
+    {
+      "case": "chromium-fr-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "36d28370dd9fa71eb23d49563a4cd659a8c820c0d4f0e71c91592bf963ed5cf2"
+    },
+    {
+      "case": "chromium-fr-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "70274c79af0a157474d150d24a5e8b89725bc981a826c3e8d874f22d4906e50d"
+    },
+    {
+      "case": "chromium-fr-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "07e942d26e69f2ac41fa800986cc18c74e3fd9a22edeb9ba63550a43663f2799"
+    },
+    {
+      "case": "chromium-fr-430x932-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "15c1242e054c4087d34f38851d0be6dd2f47c5f08a32b62f53194c4f393a30c1"
+    },
+    {
+      "case": "chromium-fr-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "0c3e8e82dd89343b799ba757a9a9474da6a03a613944e711806f69be85deedbf"
+    },
+    {
+      "case": "chromium-fr-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "5dc1f4a13287d87fa3fdc5533c6de4c643becb33abe25427709322dba078523b"
+    },
+    {
+      "case": "chromium-fr-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "42ef2cc8d9ad731298db75c264608bac1ba72b3bb0081e8f007597c3db83945c"
+    },
+    {
+      "case": "chromium-fr-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "ba04010b281ba98e3460e93ddd7463e87f7a4b1792379292ab13a0fe46735311"
+    },
+    {
+      "case": "chromium-fr-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 768,
+      "height": 1024,
+      "sha256": "ad870990fa3d9d8c2243a275c78cdabb56fd51baea545323e6946a8bb4c3bc11"
+    },
+    {
+      "case": "chromium-fr-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 768,
+      "height": 1024,
+      "sha256": "d99d886e47acb0c5f796ef34d20c683c7f12d6aef8c36b6c0d63d6b80490b8f6"
+    },
+    {
+      "case": "chromium-fr-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 768,
+      "height": 1024,
+      "sha256": "4707ef68afee7d37a34e6953559cba87ca17132616f5e344f2bc954ea4d11dfd"
+    },
+    {
+      "case": "chromium-fr-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 768,
+      "height": 1024,
+      "sha256": "f7f4b7b04bdd358dfa5e782c008afa95fbb31d00ffa27a3f955dde3cecc76669"
+    },
+    {
+      "case": "chromium-fr-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 768,
+      "height": 1024,
+      "sha256": "7c1978f722e3124163bb8338b600a75b24dc43ddb7f64fa989c4242aa8f48042"
+    },
+    {
+      "case": "chromium-fr-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 1280,
+      "height": 900,
+      "sha256": "3b9d4c4f19b578c000be686f0701d3f9e5eea48a88f253f730d6e0fe950478a0"
+    },
+    {
+      "case": "chromium-fr-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 1280,
+      "height": 900,
+      "sha256": "e2ab50848e55c2c44a499e2fcb874f81bbf2ad1a8347b65bbec0929a7bab52ee"
+    },
+    {
+      "case": "chromium-fr-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 1280,
+      "height": 900,
+      "sha256": "6372613f0de6746a8065b2beff7182bdfdcfae89b5738a2ecd44ed2782f92f90"
+    },
+    {
+      "case": "chromium-fr-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 1280,
+      "height": 900,
+      "sha256": "31c2b95cf2a688ceac03e28c0ab8ad86c1108b10090ff25d7c82ecf146a70226"
+    },
+    {
+      "case": "chromium-fr-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 1280,
+      "height": 900,
+      "sha256": "61cd638421737edb5e23e20a591c4e2f71dfeef62cd0bbba8141533f116ef4b0"
+    },
+    {
+      "case": "chromium-fr-390x844-scale2",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "d7159620fc687512c44f9c3b0024f74ca2ed1b8e9c8ffaacb5fb9bded8232bbd"
+    },
+    {
+      "case": "chromium-fr-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "d7159620fc687512c44f9c3b0024f74ca2ed1b8e9c8ffaacb5fb9bded8232bbd"
+    },
+    {
+      "case": "chromium-fr-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "fb6adcbdbe59f902b340c6664765692412d3c513ba57586e4caad0a54716e314"
+    },
+    {
+      "case": "chromium-fr-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "216e2b3650ec7fc9676aa6e0a5678ceaf960b732e61963b01dd9edbb880dc0d9"
+    },
+    {
+      "case": "chromium-fr-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "90abb03978a7f7fa7bc90c2fe0a578c92b4396fdf75433bb4006a5e35f00bc98"
+    },
+    {
+      "case": "chromium-fr-430x932-scale2",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "fb8dee93712c2432efce05769f66428a69e04717fb3f5d8ef7b9a369adee517c"
+    },
+    {
+      "case": "chromium-fr-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "a90432be709b3746ce1a327f0af74877755157ccc5e469b0ac07bb6643f490e9"
+    },
+    {
+      "case": "chromium-fr-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "5844e9d3f2da4a053e77d6a920b187b8e0f8e39fbca9eb95866453818e7de991"
+    },
+    {
+      "case": "chromium-fr-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "5bcc9b401049e8213f03dffff2aad68015198c4a392a99080acb6c621cf6c3a5"
+    },
+    {
+      "case": "chromium-fr-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "510d9fe3256b5d3a03ac283fc8d665a25260ec5d53f17d1041539228cd03d3d2"
+    },
+    {
+      "case": "chromium-ar-390x844-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "e2949fd674fa055e00ca2f8956f4381edec29171ce79260b688b586c9683bfc2"
+    },
+    {
+      "case": "chromium-ar-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "fafedbec41286abb161d344ae47762067178442435cde7064d529455e190de25"
+    },
+    {
+      "case": "chromium-ar-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "ee755e898c4f22c4e968922c65b42a700577187bea658ff12eed51366334243b"
+    },
+    {
+      "case": "chromium-ar-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "5ec5243554054f9034355caeb08bab3f533d9cb6f378aaca6f5e4bc81f7b6caf"
+    },
+    {
+      "case": "chromium-ar-390x844-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "b426c238c213f9634716277dca6c240a0c3bfc1bfc843ee65bee15801dfac4ff"
+    },
+    {
+      "case": "chromium-ar-430x932-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "c2167944db1d6e7f1a7e71f6afd55b0a544023ee435bd26eca3b87f6977510af"
+    },
+    {
+      "case": "chromium-ar-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "7fa5f8aeb3c41a46a67e5812e7e020f47e89ba3eb129cc3fbf874ff3e816d75a"
+    },
+    {
+      "case": "chromium-ar-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "81ad58de1450da82d11509b82d52df777f3cafb5bc1609d297588aed18b71067"
+    },
+    {
+      "case": "chromium-ar-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "231fc9759b5a5fd9b4bab71c3e229a94ee1535baa5473cddd6d160b759caa35f"
+    },
+    {
+      "case": "chromium-ar-430x932-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "04c100cbbdacada30ac1c4ef7b9537d40811f906ac589a2d67d5232a894511ac"
+    },
+    {
+      "case": "chromium-ar-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 768,
+      "height": 1024,
+      "sha256": "33a7294067de506b2294917864cad66e0fd6fb1d140773d193398f2081eac9a4"
+    },
+    {
+      "case": "chromium-ar-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 768,
+      "height": 1024,
+      "sha256": "f872b4e7179fb864fe937b9757172ff33a071414e4691427ed18e4348ce8f3b0"
+    },
+    {
+      "case": "chromium-ar-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 768,
+      "height": 1024,
+      "sha256": "9286c32afb8c76736059a190846519cc65a6ef185fd3f39dbac0cf522f1dd122"
+    },
+    {
+      "case": "chromium-ar-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 768,
+      "height": 1024,
+      "sha256": "7ae9f606dfc0bdee34fcc26698252c3aa7e47f103c87a61bdad20be5479efc5a"
+    },
+    {
+      "case": "chromium-ar-768x1024-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 768,
+      "height": 1024,
+      "sha256": "70b88e9a04ebbb8e9021da535579d13fc53a997d6087c621a79ac4dd7e7817e2"
+    },
+    {
+      "case": "chromium-ar-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 1280,
+      "height": 900,
+      "sha256": "b5917d06bf65cd0f591eec86fad43e5bcb698c530c237f1ae0877dad74a1a65c"
+    },
+    {
+      "case": "chromium-ar-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 1280,
+      "height": 900,
+      "sha256": "97f8f21299652b9cc8734efc5a08a84946e3fc70aab5bb316b580a4058abf511"
+    },
+    {
+      "case": "chromium-ar-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 1280,
+      "height": 900,
+      "sha256": "17de08f6624f8d23a5ced929119b26e373cb52b45e5d705e14ac1737da4c964a"
+    },
+    {
+      "case": "chromium-ar-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 1280,
+      "height": 900,
+      "sha256": "e24d3ad1e5c9a94f996197ecd54b3923e432d5a44f355ebc2e4427f060844463"
+    },
+    {
+      "case": "chromium-ar-1280x900-scale1",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 1280,
+      "height": 900,
+      "sha256": "9689b621d5d622f4f0bc541dd8ccd6002d9e59b2b856087a591286658473d0ec"
+    },
+    {
+      "case": "chromium-ar-390x844-scale2",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "55d3a88b8f4aae6bfd120882ca7063ed97ce72cfb9119d2bb0a9796e05eadb84"
+    },
+    {
+      "case": "chromium-ar-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "06300007da0b1a3b8c4912cc38902d4ac5f139b64cd0722a7f6f02a7e10fd9ca"
+    },
+    {
+      "case": "chromium-ar-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "038b3f1689d8030d717a5972ed11ec2f207146e3138db252ae0d12db30138f3e"
+    },
+    {
+      "case": "chromium-ar-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "5e491b841cce60126d5751c3186873b25112a97f7c66adf3926a366507f99a4c"
+    },
+    {
+      "case": "chromium-ar-390x844-scale2",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "74c43a1e2ea0f1ef59a80b99c1cdbad1be19a9d23f99ea65f7fbf19fce8623d8"
+    },
+    {
+      "case": "chromium-ar-430x932-scale2",
+      "engine": "chromium",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "2b245b4b722ff3997e39f5a732e334496e71764080175108bf4faaa496663c34"
+    },
+    {
+      "case": "chromium-ar-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "e62ccc1a3e02b6180021994c1bf76fc848d08b3ed55b05d89cc184334d3a9c70"
+    },
+    {
+      "case": "chromium-ar-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "a4489099a810a2c136800e5754032883269fa3d1cc31eb99741287b3f0de4fbe"
+    },
+    {
+      "case": "chromium-ar-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "3723a7e533aa8979e419cf17a64a4f99686d1fe8c5e8b72d5cdd850bc3f53cb9"
+    },
+    {
+      "case": "chromium-ar-430x932-scale2",
+      "engine": "chromium",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "45bcf5d334bff38b933a11c499b64920f5a04e82111b80900dc1404cf86f4efb"
+    },
+    {
+      "case": "webkit-fr-390x844-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "a6c86144faf257f80972a38de8975d1392d77fdbd30f26eaa66329b70f7829c7"
+    },
+    {
+      "case": "webkit-fr-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "11e996f7727f42542a289770b13e29c85b86fdb14cbf66c9623944f2ae4a90b9"
+    },
+    {
+      "case": "webkit-fr-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "6f3c0c9a6b438b78a61f40566ecdd96a7ffe2f9333db77d00060ffe17078e924"
+    },
+    {
+      "case": "webkit-fr-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "2320a042261df24d4803bd1e87eb694dc97bde849dffd692166da69ab32e2825"
+    },
+    {
+      "case": "webkit-fr-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "81eecc3c628788d24f8f44a7d34262b4721195dc8c805b3ce204fa5ff178928a"
+    },
+    {
+      "case": "webkit-fr-430x932-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "f3c19df3daa65b07e529789b84f5f2ab70797dd114a18309ec64e882fdbd8337"
+    },
+    {
+      "case": "webkit-fr-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "2a0c589f292e597aa8358c143ae1240c6591569e44c4cf95936c6624b06ebff4"
+    },
+    {
+      "case": "webkit-fr-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "fecfa7d111fee3e96d651f3378826c6e5823d8449cedc739e058324363401f7a"
+    },
+    {
+      "case": "webkit-fr-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "4a7b6aba6e0dcf5a749f983438f1f7acb35485abe732f10294bc3058e8f6f087"
+    },
+    {
+      "case": "webkit-fr-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "062543aa456a9f282e2115c512558c147501e9a7f17afaea26e1b91eff9f9b39"
+    },
+    {
+      "case": "webkit-fr-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 768,
+      "height": 1024,
+      "sha256": "1db52780ac7c9dd9360859a0655f227f4083c43513b2a335e26efe31799f2152"
+    },
+    {
+      "case": "webkit-fr-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 768,
+      "height": 1024,
+      "sha256": "de541dcd6963cccac209df7cdf8bfe401316e5cdb5f7c93e962212d6ff1f6b26"
+    },
+    {
+      "case": "webkit-fr-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 768,
+      "height": 1024,
+      "sha256": "65369d54081459b84a08d23390c4099c045248b767f9a197ac604111f7ba9b86"
+    },
+    {
+      "case": "webkit-fr-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 768,
+      "height": 1024,
+      "sha256": "db1ac0d4a3dd80b1d0493b55192f1120223782a6eedb387b4ab29c22a490dddd"
+    },
+    {
+      "case": "webkit-fr-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 768,
+      "height": 1024,
+      "sha256": "fc4718f7bfc13991a7e77e5585f51308af27bf2c1dd18e12d27998893a927f73"
+    },
+    {
+      "case": "webkit-fr-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 1280,
+      "height": 900,
+      "sha256": "9b984fbef2a691108f0baa0d81fd8ee3bd7244c7915dd99e349e176bae7c1057"
+    },
+    {
+      "case": "webkit-fr-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 1280,
+      "height": 900,
+      "sha256": "810ab4327cefbc7fb0617bb8868a509746e0d1b696ba3fb6e573b6b2e6473dcf"
+    },
+    {
+      "case": "webkit-fr-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 1280,
+      "height": 900,
+      "sha256": "cf3788147d71da975ec57b0ada8fb7f7900572f1ac0dc7b87878f0ba05617163"
+    },
+    {
+      "case": "webkit-fr-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 1280,
+      "height": 900,
+      "sha256": "d6213410455aa8206dd3268b24561ef29eae862c87f30cf32dec181921a52a12"
+    },
+    {
+      "case": "webkit-fr-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 1280,
+      "height": 900,
+      "sha256": "ec00867b035c4c32cb7768d59a7ebd31cdc17ada2124ac62f5211075416ae3df"
+    },
+    {
+      "case": "webkit-fr-390x844-scale2",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "168d687caf6825df13c3de5998fe2fc9fd2b28791aa71619ca044fe2af2b640a"
+    },
+    {
+      "case": "webkit-fr-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "168d687caf6825df13c3de5998fe2fc9fd2b28791aa71619ca044fe2af2b640a"
+    },
+    {
+      "case": "webkit-fr-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "64747e3ad6f88d21ce398c7519bf96936b761cec247dd8f070305e023c97276a"
+    },
+    {
+      "case": "webkit-fr-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "f07eecad0d64c38c9f6d92c05ec2c77e23d72a012bd1c3b57e47de11893b9b15"
+    },
+    {
+      "case": "webkit-fr-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "32382c2f13c92103538d80674cdff96f1f4370e832235b916bd20141272269bf"
+    },
+    {
+      "case": "webkit-fr-430x932-scale2",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "4db288b84f435b4e94affc69a869f4c9d923c61fb15706f582ff6748b78406ca"
+    },
+    {
+      "case": "webkit-fr-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "c676806d2c69bd3698c2e5a4deb6c10febd4fc54bed9e0dca656e5ddce73e6ad"
+    },
+    {
+      "case": "webkit-fr-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "7dc23689dce08635756780bd2724eda2f1e97e1eec9befea8fb92275f598a7d8"
+    },
+    {
+      "case": "webkit-fr-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "b7802210b0c2a9883d001bd3ef45c2044f9b363d0f04c638b6eef686dda01668"
+    },
+    {
+      "case": "webkit-fr-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "cbbdde5b877d45dc20ce6447fb37be16a72aab6ded86a75c55feac839c8a3a72"
+    },
+    {
+      "case": "webkit-ar-390x844-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "a18a836ff412551a559c31b94c669bbdfb2d94956573fab54f085058e4a65b41"
+    },
+    {
+      "case": "webkit-ar-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "c73d6300a43f8a68d7c4ac7431a6e1db9ac16e41c2c28d952a8cd88eaec2afd9"
+    },
+    {
+      "case": "webkit-ar-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "cec47b23e0ab9b585e04891872305fad9c8eb56cb1e7dcc5cf2a406eb94d561b"
+    },
+    {
+      "case": "webkit-ar-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "f0a860f4c3eebb83a56883fdbabc4514d0c5fb74bb12c58075c1c3604eac31c9"
+    },
+    {
+      "case": "webkit-ar-390x844-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "e58e9bd269f1a30e4478505354c8683c524ac4635ec7aeecd5c82f127fac879c"
+    },
+    {
+      "case": "webkit-ar-430x932-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "74ca29b42c2a1036720fb799e419375d0aaf07572fa0d7cef1105d7c249e4a5c"
+    },
+    {
+      "case": "webkit-ar-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "84328a1baf399c9c701baf5b227304477422528b2ab1968128af8947aeee9673"
+    },
+    {
+      "case": "webkit-ar-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "94ae67a8d29308127f941856f5295b14b95eb88d952d3d316a2db20ef4d7d180"
+    },
+    {
+      "case": "webkit-ar-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "4c0016cb27871c0d6d37a91e688e357bf84f18e4cb90d0d6354d853e1e1b0ea3"
+    },
+    {
+      "case": "webkit-ar-430x932-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "1e971352e9d4109cbe44fa3868f2b964b6e31fc373b10fb2b5997fe66dcf697e"
+    },
+    {
+      "case": "webkit-ar-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 768,
+      "height": 1024,
+      "sha256": "a24cf44c153252ec0e875a418b2a7915d77988b0bc99ea4209a1b678d2e881b9"
+    },
+    {
+      "case": "webkit-ar-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 768,
+      "height": 1024,
+      "sha256": "4dba25cf9cf90bed5fdd55071d27d089c48cc30039424e0f1f015a4fa9f60a9c"
+    },
+    {
+      "case": "webkit-ar-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 768,
+      "height": 1024,
+      "sha256": "2ae2a2c944717fe9b2196e2038e7c8d533b5fa584d8bd99e3d6e0ba9ddd61d28"
+    },
+    {
+      "case": "webkit-ar-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 768,
+      "height": 1024,
+      "sha256": "5fa5be60ce9c946d1bc0031378113d8589b281598922dd441991ca9b6b9a6a52"
+    },
+    {
+      "case": "webkit-ar-768x1024-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 768,
+      "height": 1024,
+      "sha256": "03a993bd81fdfa088bf3feb747bc00ab86770e53974cc9a0ecff89bb99453372"
+    },
+    {
+      "case": "webkit-ar-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 1280,
+      "height": 900,
+      "sha256": "471d497cb7b7d43e60b7bfb8afb0e2edf1230543d1c4d8d58fe2a88e012a8844"
+    },
+    {
+      "case": "webkit-ar-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 1280,
+      "height": 900,
+      "sha256": "b53add501cb2494c1fc1a10343999c53306cf6a94bc5ba3264d4cb82d25da3bb"
+    },
+    {
+      "case": "webkit-ar-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 1280,
+      "height": 900,
+      "sha256": "76f450f11979688d1a092b3095f3f64fd9485b89fa116c11d4549cc978127311"
+    },
+    {
+      "case": "webkit-ar-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 1280,
+      "height": 900,
+      "sha256": "f4b45971dd596b6f2654ee9241b6622e0792ef49fbcc0a60e86d19a2117982e0"
+    },
+    {
+      "case": "webkit-ar-1280x900-scale1",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 1280,
+      "height": 900,
+      "sha256": "9d6becabe639d558d5045e7a93c1f2af4f579aaf8bbd25c6670dedf4bdaf5a28"
+    },
+    {
+      "case": "webkit-ar-390x844-scale2",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 390,
+      "height": 844,
+      "sha256": "4e05caf00166b2c0f979b3d6b3818bf9e132dde4adbd950462112b7f966a25d1"
+    },
+    {
+      "case": "webkit-ar-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 390,
+      "height": 844,
+      "sha256": "a4ec4f827762d9fd893ef1c4f2a2e8c9ddde4bf367f164bdea16ae54aa9be0a4"
+    },
+    {
+      "case": "webkit-ar-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 390,
+      "height": 844,
+      "sha256": "a724523b72bfb47ca38fe17859c17eba96384748e8babd831819bfe2c2386d98"
+    },
+    {
+      "case": "webkit-ar-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 390,
+      "height": 844,
+      "sha256": "8ff0f9dda1eb7c23a906e9e8a77c4f59687235753576dbc5d43c97cd466aa9d4"
+    },
+    {
+      "case": "webkit-ar-390x844-scale2",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 390,
+      "height": 844,
+      "sha256": "c5f59ff35c5052ae55bb0cd6076217fc91f917afb62a895ab0dd15e134088d57"
+    },
+    {
+      "case": "webkit-ar-430x932-scale2",
+      "engine": "webkit",
+      "frame": "before-modeled",
+      "width": 430,
+      "height": 932,
+      "sha256": "4b73258dabb0e6f3837f96a8c396a8cec6571e29d1ad2e184ce055e897b8483b"
+    },
+    {
+      "case": "webkit-ar-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-default",
+      "width": 430,
+      "height": 932,
+      "sha256": "d0aaae2c8443e4430dca26e8335a7077d2c31e6a582dc7ba4ac81c379ceb1b21"
+    },
+    {
+      "case": "webkit-ar-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-history",
+      "width": 430,
+      "height": 932,
+      "sha256": "3c30b835a7178d60cbb39e6ef76549c622dca9d3635abe94bfe5558415e61615"
+    },
+    {
+      "case": "webkit-ar-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-on",
+      "width": 430,
+      "height": 932,
+      "sha256": "5400b797861b8ca792bf6a103edda67f0620cf912c8d6547cf5f75855cfda48f"
+    },
+    {
+      "case": "webkit-ar-430x932-scale2",
+      "engine": "webkit",
+      "frame": "after-off",
+      "width": 430,
+      "height": 932,
+      "sha256": "c6183d45505bad004e18571adc2233f848f56a471c0a8cadacd813c5264f7e13"
+    }
+  ]
+}
