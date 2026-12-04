@@ -184,8 +184,11 @@ try:
             cmd(a, "enable")
             cmd(b, "enable")
             assert cmd(a, "status")["enabled"] and cmd(b, "status")["enabled"]
+            # Playwright v1.55.0 crPage.ts enables focus emulation by default.
+            # Disable it only on the target of the lifecycle experiment.
+            session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
             a.bring_to_front()
-            a.wait_for_timeout(500)
+            a.wait_for_timeout(1000)
             hidden_before_freeze = b.evaluate("document.visibilityState")
             baseline_start = heartbeat()
             a.wait_for_timeout(3000)
@@ -199,8 +202,8 @@ try:
                 frozen_end = heartbeat()
             finally:
                 session.send("Page.setWebLifecycleState", {"state": "active"})
+                b.bring_to_front()
             resumed = cmd(b, "status")
-            b.bring_to_front()
             a.wait_for_timeout(1500)
             resumed_end = heartbeat()
             events = b.evaluate("window.__d10Lifecycle")
@@ -217,6 +220,7 @@ try:
             lifecycle["realFreeze"] = {
                 "mechanism": "headed Chromium hidden tab CDP freeze with independent timer observer",
                 "visibilityBeforeFreeze": hidden_before_freeze,
+                "focusEmulationDisabled": True,
                 "events": events, "firstObservedEnabled": resumed["enabled"],
                 "baselineStart": baseline_start, "baselineEnd": baseline_end,
                 "frozenStart": frozen_start, "frozenEnd": frozen_end,
@@ -226,6 +230,7 @@ try:
             }
             extra_gate("Chromium renderer freeze/resume after peer revoke",
                        paused and off)
+            session.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
             session.detach()
             cmd(b, "revoke")
         else:
