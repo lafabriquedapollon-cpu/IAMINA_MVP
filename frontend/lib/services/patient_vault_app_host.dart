@@ -118,7 +118,9 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
 
   void _onVaultChanged() {
     if (_bindings != null &&
-        widget.controller.activeDatabase == _bindings?.db) return;
+        widget.controller.activeDatabase == _bindings?.db) {
+      return;
+    }
     // Clear A's country before B can enter the patient-facing widget tree.
     unawaited(widget.locale.bindCountryScope(null));
     final old = _bindings;
@@ -149,7 +151,9 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
     }
     if (!mounted || generation != _generation ||
         widget.controller.activeDatabase != db ||
-        epoch != AuthService.authEpoch) return;
+        epoch != AuthService.authEpoch) {
+      return;
+    }
     try {
       await seedOfflineDemoAuditData(
         db, auditAllowed: widget.auditAllowed, offlineDemo: kOfflineDemo,
@@ -157,7 +161,9 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
       final profile = await db.getProfileForLocalUserId(db.activeProfileRowId);
       if (!mounted || generation != _generation ||
           widget.controller.activeDatabase != db ||
-          epoch != AuthService.authEpoch) return;
+          epoch != AuthService.authEpoch) {
+        return;
+      }
       final consent = ConsentService(hasVerifiedEvidence: hasVerifiedEvidence)
         ..seedInitialProfile(profile)
         ..attachStream(db.watchProfileForLocalUserId(db.activeProfileRowId));
