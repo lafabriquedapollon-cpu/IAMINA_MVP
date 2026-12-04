@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/data/meal_food_catalog.dart';
 import '../data/drift/patient_vault_scope.dart';
@@ -30,10 +31,8 @@ final class SecureLocalMealPreferenceStorage
       storage.write(key: key, value: value);
 }
 
-/// Unwired D10-B1 candidate. Host must supply admission bound to the active,
-/// unlocked physical vault and notify on every admission change.
-/// ON is deliberately session-only: a persisted receipt never authorizes
-/// profiling, including after failed revocation or a process restart.
+/// Unwired candidate. Admission must be bound to the unlocked physical vault.
+/// A durable generation is a denial boundary, never an authorization grant.
 final class LocalMealPersonalizationStore extends ChangeNotifier
     implements MealFoodFavoritesRepository {
   LocalMealPersonalizationStore({
@@ -65,24 +64,36 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
   bool _retired = false;
   bool _enabled = false;
   int _revision = 0;
+  String? _admittedGeneration;
+  static final _generationPattern = RegExp(
+    r'^rev-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+  );
 
-  // Serialize even across recreated instances so a started A write cannot
-  // overtake a later A read after A -> B -> A. Never access a global legacy key.
+  // In-process serialization; not a cross-tab favorites transaction.
   static Future<void> _tail = Future<void>.value();
 
   String get _favoritesKey =>
       'iamina.meal_food_favorites.v2.${_scope.databaseName}';
   String get _receiptKey =>
       'iamina.local_meal_habits.receipt.v1.${_scope.databaseName}';
+  String get _generationKey =>
+      'iamina.local_meal_habits.revocation.v1.${_scope.databaseName}';
+
+  String _newGeneration() => 'rev-v1:${const Uuid().v4()}';
+  bool _validGeneration(String? value) =>
+      value != null && _generationPattern.hasMatch(value);
 
   bool get _active =>
       !_retired && AuthEpoch.value == _epoch && _canUseVault();
-  bool get habitsEnabled => _active && _enabled;
+
+  /// Cached UI hint only; never use as authority for processing or display.
+  bool get hasLocalOptIn => _active && _enabled;
 
   void _checkAdmission() {
     if (!_active && !_retired) {
       _retired = true;
       _enabled = false;
+      _admittedGeneration = null;
       _revision++;
       notifyListeners();
     }
@@ -92,6 +103,7 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     if (_retired) return;
     _revision++;
     _enabled = false;
+    _admittedGeneration = null;
     notifyListeners();
   }
 
@@ -99,9 +111,9 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     if (!_active) throw StateError('Patient session retired');
   }
 
-  Future<T> _serial<T>(Future<T> Function() work) {
+  Future<T> _serial<T>(Future<T> Function() work, {bool stopOnly = false}) {
     final result = _tail.then((_) async {
-      _requireActive();
+      if (!stopOnly) _requireActive();
       final value = await work();
       _requireActive();
       return value;
@@ -131,42 +143,101 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     return _serial(() => _storage.write(_favoritesKey, jsonEncode(snapshot)));
   }
 
-  /// Caller must obtain explicit informed user action before calling.
+  /// Explicit user action only. Shared lock serializes generation initialization
+  /// and revocation. No persisted receipt automatically restores ON.
   Future<void> enableForSession() {
     if (!_revocations.available) {
-      return Future<void>.error(StateError('Revocation channel unavailable'));
+      return Future<void>.error(StateError('Revocation coordination unavailable'));
     }
+    _requireActive();
     final revision = ++_revision;
-    return _serial(() async {
-      if (revision != _revision) throw StateError('Preference superseded');
-      await _storage.write(_receiptKey, 'session-opt-in-v1');
+    _enabled = false;
+    _admittedGeneration = null;
+    notifyListeners();
+    return _serial(() => _revocations.exclusive(() async {
       _requireActive();
       if (revision != _revision) throw StateError('Preference superseded');
+      var generation = await _storage.read(_generationKey);
+      _requireActive();
+      if (revision != _revision) throw StateError('Preference superseded');
+      if (generation == null) {
+        generation = _newGeneration();
+        await _storage.write(_generationKey, generation);
+      }
+      if (!_validGeneration(generation)) {
+        throw StateError('Invalid revocation generation');
+      }
+      _requireActive();
+      if (revision != _revision) throw StateError('Preference superseded');
+      await _storage.write(_receiptKey, 'session-opt-in-v1');
+      final observed = await _storage.read(_generationKey);
+      _requireActive();
+      if (revision != _revision || observed != generation) {
+        throw StateError('Preference superseded');
+      }
+      _admittedGeneration = generation;
       _enabled = true;
       notifyListeners();
-    });
+    }));
   }
 
-  /// OFF is synchronous even when storage is slow or fails.
-  /// A failed receipt write is reported, never represented as durable success.
-  Future<void> revoke() {
+  /// Check before using or displaying derived habits. Missing, changed or
+  /// unreadable generation invalidates the local grant. Never restores ON.
+  Future<bool> verifyHabitsEnabled() async {
+    if (!hasLocalOptIn) return false;
+    final revision = _revision;
+    final generation = _admittedGeneration;
+    try {
+      final observed = await _serial(() => _storage.read(_generationKey));
+      if (revision != _revision || !hasLocalOptIn) return false;
+      if (_validGeneration(generation) && observed == generation) return true;
+    } catch (_) {
+      // Read/admission errors are denial, never authorization.
+    }
+    if (!_retired && revision == _revision) _stopFromPeer();
+    return false;
+  }
+
+  /// Side-effect-free local derivation only. Caller must not publish inside
+  /// work, must clear rendered data on lifecycle/admission changes, and must
+  /// check again before use. This is not an external egress authorization.
+  Future<T?> withVerifiedHabits<T>(Future<T> Function() work) async {
+    if (!await verifyHabitsEnabled()) return null;
+    final revision = _revision;
+    final result = await work();
+    if (revision != _revision || !await verifyHabitsEnabled() ||
+        revision != _revision) return null;
+    return result;
+  }
+
+  /// OFF locally before await. Complete the owner-bound denial even if the
+  /// initiating session retires. A signal failure must not skip persistence.
+  /// If persistence and signal both fail, remote delivery is not guaranteed.
+  Future<void> revoke() async {
     _requireActive();
-    _revision++;
-    _enabled = false;
-    notifyListeners();
-    // Publish before any queued storage operation; failure never restores ON.
+    _stopFromPeer();
+    Object? signalError;
     try {
       _revocations.stop();
-    } catch (error, stack) {
-      return Future<void>.error(error, stack);
+    } catch (error) {
+      signalError = error;
     }
-    return _serial(() => _storage.write(_receiptKey, 'off-v1'));
+    await _serial(() => _revocations.exclusive(() async {
+      final generation = _newGeneration();
+      await _storage.write(_generationKey, generation);
+      if (await _storage.read(_generationKey) != generation) {
+        throw StateError('Revocation persistence not verified');
+      }
+      await _storage.write(_receiptKey, 'off-v1');
+    }), stopOnly: true);
+    if (signalError != null) throw StateError('Stop notification failed');
   }
 
   @override
   void dispose() {
     _retired = true;
     _enabled = false;
+    _admittedGeneration = null;
     _revision++;
     _admissionChanges.removeListener(_checkAdmission);
     AuthEpoch.changes.removeListener(_checkAdmission);

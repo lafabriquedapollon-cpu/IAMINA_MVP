@@ -71,15 +71,17 @@ Future<JSString> execute(JSString input) async {
       default:
         throw ArgumentError('Unknown synthetic operation');
     }
-    final enabled = current?.habitsEnabled ?? false;
+    final cachedBeforeCheck = current?.hasLocalOptIn ?? false;
+    final enabled = await current?.verifyHabitsEnabled() ?? false;
     status.value = 'Synthetic QA — owner ${owner ?? "none"} — habits ${enabled ? "ON" : "OFF"}';
     return jsonEncode({
       'ok': true, 'owner': owner, 'enabled': enabled, 'value': value,
+      'cachedBeforeCheck': cachedBeforeCheck,
     }).toJS;
   } catch (error) {
     return jsonEncode({
       'ok': false, 'type': error.runtimeType.toString(),
-      'enabled': current?.habitsEnabled ?? false,
+      'enabled': false,
     }).toJS;
   }
 }

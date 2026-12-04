@@ -197,11 +197,14 @@ try:
         cmd(a, "revoke")
         b.wait_for_function("window.__d10Dropped > 0", timeout=5000)
         dropped = b.evaluate("window.__d10Dropped")
-        missed_enabled = cmd(b, "status")["enabled"]
+        missed = cmd(b, "status")
+        missed_enabled = missed["enabled"]
         lifecycle["missedSignal"] = {"dropped": dropped,
+                                      "cachedBeforeCheck": missed["cachedBeforeCheck"],
                                       "otherTabStillEnabled": missed_enabled,
                                       "verdict": "FAIL" if missed_enabled else "PASS"}
-        extra_gate("fail closed despite dropped stop callback", not missed_enabled)
+        extra_gate("fail closed despite dropped stop callback",
+                   not missed_enabled and missed["cachedBeforeCheck"])
         snap(b, "missed-stop")
         cmd(b, "revoke")
         # Restore an unmodified browser page before concurrency experiments.

@@ -2,6 +2,7 @@
 final class MealRevocationSignal {
   MealRevocationSignal(String namespace, void Function() onStop);
   bool get available => true;
+  Future<T> exclusive<T>(Future<T> Function() work) => work();
   void stop() {}
   void close() {}
 }
