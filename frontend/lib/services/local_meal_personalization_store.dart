@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -68,7 +69,9 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
   );
 
   // In-process ordering complements the owner-bound browser locks.
-  static Future<void> _tail = Future<void>.value();
+  // Keep only pending work. A completed Future can retain its originating
+  // Zone (including a retired widget-test FakeAsync scheduler).
+  static Future<void>? _tail;
 
   String get _favoritesKey =>
       'iamina.meal_food_favorites.v2.${_scope.databaseName}';
@@ -110,14 +113,25 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
   }
 
   Future<T> _serial<T>(Future<T> Function() work, {bool stopOnly = false}) {
-    final result = _tail.then((_) async {
-      if (!stopOnly) _requireActive();
-      final value = await work();
-      _requireActive();
-      return value;
+    final previous = _tail;
+    final completion = Completer<void>();
+    final marker = completion.future;
+    // Reserve our position before scheduling work, including reentrant calls.
+    _tail = marker;
+    return Future<T>.microtask(() async {
+      try {
+        if (previous != null) await previous;
+        if (!stopOnly) _requireActive();
+        final value = await work();
+        _requireActive();
+        return value;
+      } finally {
+        // Only the last queued operation may clear the tail. A failed or
+        // retired operation still releases its successor, not its result.
+        if (identical(_tail, marker)) _tail = null;
+        completion.complete();
+      }
     });
-    _tail = result.then<void>((_) {}, onError: (Object e, StackTrace s) {});
-    return result;
   }
 
   Future<Set<String>> _readFavorites({required bool strict}) async {
