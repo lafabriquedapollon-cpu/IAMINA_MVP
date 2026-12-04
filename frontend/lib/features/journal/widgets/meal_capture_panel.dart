@@ -9,7 +9,8 @@ import '../../../data/drift/database.dart';
 import '../../../data/models/ai_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../services/api_client.dart';
-import '../../../services/meal_food_favorites_repository.dart';
+import '../../../services/local_meal_personalization_store.dart';
+import '../../../services/patient_meal_session.dart';
 import 'food_category_rail.dart';
 import 'food_pictogram.dart';
 
@@ -20,7 +21,6 @@ class MealCapturePanel extends StatefulWidget {
   final ValueChanged<List<String>> onChanged;
   final bool canUsePhotoRecognition;
   final MealPhotoRecognition? photoRecognition;
-  final MealFoodFavoritesRepository? favoritesRepository;
 
   const MealCapturePanel({
     super.key,
@@ -28,7 +28,6 @@ class MealCapturePanel extends StatefulWidget {
     required this.onChanged,
     required this.canUsePhotoRecognition,
     this.photoRecognition,
-    this.favoritesRepository,
   });
 
   @override
@@ -39,7 +38,11 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
   static const int _pageSize = 24;
 
   final _searchController = TextEditingController();
-  late final MealFoodFavoritesRepository _favoritesRepository;
+  PatientMealSession? _mealSession;
+  LocalMealPersonalizationStore? _store;
+  int _sessionRevision = 0;
+  bool _favoritesReady = false;
+  bool _favoriteBusy = false;
   String _query = '';
   MealFoodCategory? _category;
   bool _browseAll = false;
@@ -51,46 +54,81 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
   Future<List<LogEntryData>>? _historyFuture;
 
   @override
-  void initState() {
-    super.initState();
-    _favoritesRepository =
-        widget.favoritesRepository ??
-        const SecureMealFoodFavoritesRepository();
-    _loadFavorites();
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _historyFuture ??= context.read<AppDatabase>().getRecentLogs(limit: 100);
+    final session = context.watch<PatientMealSession?>();
+    final store = session?.current;
+    if (identical(session, _mealSession) && identical(store, _store)) return;
+    _mealSession = session;
+    _store = store;
+    final revision = ++_sessionRevision;
+    _favoriteIds = <String>{};
+    _favoritesReady = false;
+    _favoriteBusy = false;
+    _historyFuture = null;
+    if (store != null) {
+      _historyFuture = context.read<AppDatabase>().getRecentLogs(limit: 100);
+      _loadFavorites(store, revision);
+    }
   }
+
+  bool _isCurrent(LocalMealPersonalizationStore store, int revision) =>
+      mounted && revision == _sessionRevision &&
+      identical(_store, store) && identical(_mealSession?.current, store);
+
+  bool get _canMutateFavorites =>
+      _store != null && _favoritesReady && !_favoriteBusy &&
+      identical(_mealSession?.current, _store);
 
   @override
   void dispose() {
+    ++_sessionRevision;
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadFavorites() async {
+  Future<void> _loadFavorites(
+    LocalMealPersonalizationStore store, int revision,
+  ) async {
     try {
-      final ids = await _favoritesRepository.load();
-      if (!mounted) return;
-      setState(() => _favoriteIds = ids);
+      final ids = await store.load();
+      if (!_isCurrent(store, revision)) return;
+      setState(() {
+        _favoriteIds = ids;
+        _favoritesReady = true;
+      });
     } catch (_) {
-      // Favorites are a convenience layer. Capture must remain usable if local
-      // preference storage is temporarily unavailable.
+      // Fail closed; manual meal capture remains available.
+      if (_isCurrent(store, revision)) {
+        setState(() {
+          _favoriteIds = <String>{};
+          _favoritesReady = false;
+        });
+      }
     }
   }
 
   Future<void> _toggleFavorite(String id) async {
-    final previous = Set<String>.from(_favoriteIds);
-    final next = Set<String>.from(_favoriteIds);
-    if (!next.add(id)) next.remove(id);
-    setState(() => _favoriteIds = next);
+    final store = _store;
+    final revision = _sessionRevision;
+    if (store == null || !_canMutateFavorites) return;
+    final remove = _favoriteIds.contains(id);
+    setState(() => _favoriteBusy = true);
     try {
-      await _favoritesRepository.save(next);
+      if (remove) {
+        await store.removeFavorite(id);
+      } else {
+        await store.addFavorite(id);
+      }
     } catch (_) {
-      if (mounted) setState(() => _favoriteIds = previous);
+      // No optimistic snapshot or rollback over another tab's mutation.
+    } finally {
+      if (_isCurrent(store, revision)) {
+        await _loadFavorites(store, revision);
+        if (_isCurrent(store, revision)) {
+          setState(() => _favoriteBusy = false);
+        }
+      }
     }
   }
 
@@ -311,8 +349,10 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
             l10n: l10n,
             hasMore: hasMore,
           )
-        else if (selected.isEmpty)
+        else if (selected.isEmpty && _store != null &&
+            identical(_mealSession?.current, _store))
           FutureBuilder<List<LogEntryData>>(
+            key: ValueKey(_sessionRevision),
             future: _historyFuture,
             builder: (context, snapshot) {
               final logs = snapshot.data ?? const <LogEntryData>[];
@@ -322,16 +362,9 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
                   .where((item) => !favoriteIds.contains(item.id))
                   .take(5)
                   .toList(growable: false);
-              final hidden = <String>{
-                ...favoriteIds,
-                ...recent.map((item) => item.id),
-              };
-              final habitual = _habitualItems(logs)
-                  .where((item) => !hidden.contains(item.id))
-                  .take(5)
-                  .toList(growable: false);
-
-              if (favorites.isEmpty && recent.isEmpty && habitual.isEmpty) {
+              // B1-B.1: declared history only. Derived habits remain OFF
+              // until the explicit session opt-in UI is qualified.
+              if (favorites.isEmpty && recent.isEmpty) {
                 return const SizedBox.shrink();
               }
 
@@ -356,17 +389,6 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
                       items: recent,
                       locale: locale,
                       rowKeyPrefix: 'meal-history',
-                    ),
-                  if ((favorites.isNotEmpty || recent.isNotEmpty) &&
-                      habitual.isNotEmpty)
-                    const SizedBox(height: 14),
-                  if (habitual.isNotEmpty)
-                    _foodListSection(
-                      title: l10n.journalMealHabitual,
-                      icon: Icons.repeat_rounded,
-                      items: habitual,
-                      locale: locale,
-                      rowKeyPrefix: 'meal-habitual',
                     ),
                 ],
               );
@@ -585,7 +607,8 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
     required Key key,
   }) {
     final selected = widget.selectedIds.contains(item.id);
-    final favorite = _favoriteIds.contains(item.id);
+    final favorite = _store != null &&
+        identical(_mealSession?.current, _store) && _favoriteIds.contains(item.id);
     final accent = AminaTheme.accent(context);
 
     return Material(
@@ -656,7 +679,9 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
                 IconButton(
                   key: Key('meal-favorite-${item.id}'),
                   tooltip: _favoriteTooltip(locale, favorite),
-                  onPressed: () => _toggleFavorite(item.id),
+                  onPressed: _canMutateFavorites
+                      ? () => _toggleFavorite(item.id)
+                      : null,
                   visualDensity: VisualDensity.compact,
                   icon: Icon(
                     favorite ? Icons.star_rounded : Icons.star_border_rounded,
@@ -745,21 +770,4 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
     return ids.map(mealFoodById).whereType<MealFoodItem>().toList();
   }
 
-  List<MealFoodItem> _habitualItems(List<LogEntryData> logs) {
-    final counts = <String, int>{};
-    final recency = <String, int>{};
-    for (var index = 0; index < logs.length; index++) {
-      for (final id in decodeMealItemIds(logs[index].mealItemsJson)) {
-        counts[id] = (counts[id] ?? 0) + 1;
-        recency.putIfAbsent(id, () => index);
-      }
-    }
-    final ids = counts.keys.where((id) => counts[id]! >= 2).toList()
-      ..sort((a, b) {
-        final count = counts[b]!.compareTo(counts[a]!);
-        if (count != 0) return count;
-        return recency[a]!.compareTo(recency[b]!);
-      });
-    return ids.take(6).map(mealFoodById).whereType<MealFoodItem>().toList();
-  }
 }

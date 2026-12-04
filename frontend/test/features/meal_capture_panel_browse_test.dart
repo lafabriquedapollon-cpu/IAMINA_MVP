@@ -1,19 +1,10 @@
 import 'package:amina/data/drift/database.dart';
 import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
 import 'package:amina/l10n/app_localizations.dart';
-import 'package:amina/services/meal_food_favorites_repository.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-
-class _EmptyFavoritesRepository implements MealFoodFavoritesRepository {
-  @override
-  Future<Set<String>> load() async => <String>{};
-
-  @override
-  Future<void> save(Set<String> ids) async {}
-}
 
 Finder _searchRows() => find.byWidgetPredicate((widget) {
   final key = widget.key;
@@ -38,7 +29,6 @@ void main() {
             selectedIds: const <String>[],
             onChanged: (_) {},
             canUsePhotoRecognition: false,
-            favoritesRepository: _EmptyFavoritesRepository(),
           ),
         ),
       ),

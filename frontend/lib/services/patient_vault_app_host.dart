@@ -17,6 +17,7 @@ import 'locale_preference_service.dart';
 import 'modules_provider.dart';
 import 'offline_demo_audit_seed.dart';
 import 'patient_vault_session_controller.dart';
+import 'patient_meal_session.dart';
 import 'sync_service.dart';
 
 /// Each subtree holds ONLY ONE physical patient vault and its own consent,
@@ -30,12 +31,14 @@ class _VaultBindings {
   final SyncService sync;
   final AppRouterHolder router;
   final int authEpoch;
+  final PatientMealSession meals;
   bool syncStarted = false;
 
   _VaultBindings(this.db, this.scope, this.evidence, this.consent,
-      this.sync, this.router, this.authEpoch);
+      this.sync, this.router, this.authEpoch, this.meals);
 
   void dispose() {
+    meals.dispose();
     router.dispose();
     consent.dispose();
     sync.dispose();
@@ -109,6 +112,7 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
   void _retire(_VaultBindings old) {
     // First remove providers from the widget tree, then dispose stream/router
     // clients after the frame. Auth epoch already stops stale sync egress.
+    old.meals.retire();
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
@@ -173,8 +177,31 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
         consentService: consent,
         appLockService: widget.appLock,
       );
+      final meals = PatientMealSession(
+        scope: scope,
+        admissionChanges: Listenable.merge([
+          widget.controller, widget.appLock, widget.auth,
+        ]),
+        canUseVault: () =>
+            mounted &&
+            widget.auth.isInitialized &&
+            widget.auth.isAuthenticated &&
+            !widget.auth.isAnonymous &&
+            !widget.auth.isAuditSession &&
+            widget.appLock.isInitialized &&
+            widget.appLock.isConfigured &&
+            widget.appLock.isUnlocked &&
+            !widget.appLock.isExplicitlySkipped &&
+            identical(widget.controller.activeDatabase, db) &&
+            widget.controller.activeScope?.databaseName == scope.databaseName &&
+            AuthService.authEpoch == epoch &&
+            (scope.nativeDjangoUserId == null
+                ? !widget.auth.hasRemoteApiCredential
+                : widget.auth.boundNativeAccountId == scope.nativeDjangoUserId &&
+                    widget.auth.hasRemoteApiCredential),
+      );
       final bundle = _VaultBindings(
-        db, scope, evidence, consent, sync, router, epoch,
+        db, scope, evidence, consent, sync, router, epoch, meals,
       );
       if (!mounted || generation != _generation ||
           widget.controller.activeDatabase != db ||
@@ -246,6 +273,7 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
           ChangeNotifierProvider<AppLockService>.value(value: widget.appLock),
           Provider<ApiClient>.value(value: widget.api),
           Provider<SyncService>.value(value: bundle.sync),
+          ChangeNotifierProvider<PatientMealSession>.value(value: bundle.meals),
           Provider<ConsentEvidenceStore>.value(value: bundle.evidence),
           ChangeNotifierProvider<ConsentService>.value(value: bundle.consent),
           ChangeNotifierProvider<LocalePreferenceService>.value(
