@@ -44,6 +44,11 @@ def ready(page):
     assert page.evaluate("Boolean(window.crypto && window.crypto.subtle)"), "WebCrypto unavailable"
 
 def snap(page, name):
+    if ENGINE == "chromium":
+        # Headed Chromium may not render a background tab's compositor.
+        # All snapshots occur outside the frozen observation interval.
+        page.bring_to_front()
+        page.wait_for_function("document.visibilityState === 'visible'", timeout=5000)
     image = page.screenshot(path=str(PROOF / (name + ".png")))
     receipt.setdefault("screenshots", []).append({
         "file": name + ".png", "sha256": hashlib.sha256(image).hexdigest()})
