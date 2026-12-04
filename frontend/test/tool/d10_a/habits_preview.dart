@@ -78,6 +78,7 @@ class _HabitsPreviewState extends State<HabitsPreview> {
       key: key,
       style: TextStyle(
         fontSize: size,
+        height: widget.before ? null : (key == null ? 1.3 : 1.15),
         fontWeight: FontWeight.w700,
         color: widget.before ? null : AminaTheme.ink900,
       ),
@@ -85,6 +86,8 @@ class _HabitsPreviewState extends State<HabitsPreview> {
   );
   Widget section(String title, String body, List<Widget> content) => Card(
     semanticContainer: false,
+    // Match the reference's content inset without shrinking tap targets.
+    margin: widget.before ? null : const EdgeInsets.symmetric(horizontal: 1, vertical: 4),
     shape: widget.before ? null : RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AminaVisualLanguage.cardRadius),
       side: const BorderSide(color: Color(0xFFF0F3F2)),
@@ -123,6 +126,20 @@ class _HabitsPreviewState extends State<HabitsPreview> {
               )
               .toList(),
         );
+  // Use the reference's base body size, while inheriting the full user text scale.
+  TextStyle get habitLabelStyle => TextStyle(
+    fontSize: 13,
+    height: widget.ar ? 1.65 : 1.45,
+    color: AminaVisualLanguage.secondaryText,
+  );
+
+  TextStyle get outlineLabelStyle => const TextStyle(
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w700,
+    fontFamilyFallback: kOfflineFontFallbacks,
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = AminaVisualLanguage.harmonize(AminaTheme.light);
@@ -258,6 +275,8 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                             focusNode: historyFocus,
                             style: OutlinedButton.styleFrom(
                               minimumSize: const Size(48, 48),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              textStyle: outlineLabelStyle,
                               visualDensity: VisualDensity.standard,
                               tapTargetSize: MaterialTapTargetSize.padded,
                             ),
@@ -299,14 +318,16 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                               horizontal: 8,
                               vertical: 4,
                             ),
-                            minTileHeight: 48,
+                            minTileHeight: 64,
                             title: Text(
                               tr('Afficher les habitudes', 'عرض العادات'),
+                              style: habitLabelStyle,
                             ),
                             subtitle: Text(
                               model.enabled
                                   ? tr('Simulation active', 'المحاكاة مفعلة')
                                   : tr('Désactivé', 'معطّلة'),
+                              style: habitLabelStyle,
                             ),
                             value: model.enabled,
                             onChanged: (v) =>
@@ -335,6 +356,8 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                       focusNode: resetFocus,
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(48, 48),
+                        padding: widget.before ? null : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        textStyle: widget.before ? null : outlineLabelStyle,
                         visualDensity: VisualDensity.standard,
                         tapTargetSize: MaterialTapTargetSize.padded,
                       ),
