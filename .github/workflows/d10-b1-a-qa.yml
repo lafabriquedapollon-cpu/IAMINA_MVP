@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/lib/services/meal_revocation_signal_stub.dart' ':!frontend/lib/services/meal_revocation_signal_web.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py'
+          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/lib/services/meal_revocation_signal_stub.dart' ':!frontend/lib/services/meal_revocation_signal_web.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py' ':!frontend/tool/d10_b1_freeze_direct.py'
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -42,6 +42,8 @@ jobs:
             runner: ubuntu-24.04
           - engine: webkit
             runner: macos-15
+          - engine: chromium-freeze
+            runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
@@ -61,7 +63,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/d10-b1-proof"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/lib/services/meal_revocation_signal_stub.dart' ':!frontend/lib/services/meal_revocation_signal_web.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py'
+          git diff --exit-code 0c81500943e44657fa4c430655d8abf58f6ad8c5 "$EXPECTED_SHA" -- . ':!.github/workflows/d10-b1-a-qa.yml' ':!frontend/lib/services/local_meal_personalization_store.dart' ':!frontend/lib/services/meal_revocation_signal_stub.dart' ':!frontend/lib/services/meal_revocation_signal_web.dart' ':!frontend/test/services/local_meal_personalization_store_test.dart' ':!frontend/test/tool/d10_b1/storage_web.dart' ':!frontend/tool/d10_b1_storage_web.py' ':!frontend/tool/d10_b1_freeze_direct.py'
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -93,7 +95,7 @@ jobs:
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/d10-b1-venv"
           "$RUNNER_TEMP/d10-b1-venv/bin/python" -m pip install playwright==1.55.0
-          if [[ "$D10_ENGINE" = chromium ]]; then
+          if [[ "$D10_ENGINE" = chromium* ]]; then
             "$RUNNER_TEMP/d10-b1-venv/bin/python" -m playwright install --with-deps chromium
           else
             "$RUNNER_TEMP/d10-b1-venv/bin/python" -m playwright install webkit
@@ -101,7 +103,14 @@ jobs:
       - name: Exercise real browser storage and two tabs
         run: |
           set -euo pipefail
-          if [[ "$D10_ENGINE" = chromium ]]; then
+          if [[ "$D10_ENGINE" = chromium-freeze ]]; then
+            PY="$RUNNER_TEMP/d10-b1-venv/bin/python"
+            "$PY" -m pip install websocket-client==1.8.0
+            CHROME="$("$PY" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+            test -x "$CHROME"
+            command -v xvfb-run
+            xvfb-run -a "$PY" frontend/tool/d10_b1_freeze_direct.py --chromium "$CHROME" --out "$RUNNER_TEMP/d10-b1-proof/receipt.json"
+          elif [[ "$D10_ENGINE" = chromium ]]; then
             command -v xvfb-run
             xvfb-run -a "$RUNNER_TEMP/d10-b1-venv/bin/python" frontend/tool/d10_b1_storage_web.py
           else

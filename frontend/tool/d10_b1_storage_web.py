@@ -163,79 +163,13 @@ try:
             receipt["checks"].append({"name": name, "pass": bool(ok), **details})
             print("PASS" if ok else "FAIL", name, flush=True)
 
-        if ENGINE == "chromium":
-            # CDP acknowledgement alone is not evidence of a frozen renderer.
-            # Independent same-origin observer A measures synthetic timer
-            # progress of B without evaluating anything in B during freeze.
-            session = ctx.new_cdp_session(b)
-            b.bring_to_front()
-            b.evaluate("""() => {
-                window.__d10Lifecycle = [];
-                document.addEventListener('freeze', () => window.__d10Lifecycle.push('freeze'));
-                document.addEventListener('resume', () => window.__d10Lifecycle.push('resume'));
-                localStorage.setItem('d10.qa.heartbeat', '0');
-                let tick = 0;
-                window.__d10Heartbeat = setInterval(() => {
-                    localStorage.setItem('d10.qa.heartbeat', String(++tick));
-                }, 50);
-            }""")
-            def heartbeat():
-                return a.evaluate("Number(localStorage.getItem('d10.qa.heartbeat'))")
-            cmd(a, "enable")
-            cmd(b, "enable")
-            assert cmd(a, "status")["enabled"] and cmd(b, "status")["enabled"]
-            # Playwright v1.55.0 crPage.ts enables focus emulation by default.
-            # Disable it only on the target of the lifecycle experiment.
-            session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
-            a.bring_to_front()
-            a.wait_for_timeout(1000)
-            hidden_before_freeze = b.evaluate("document.visibilityState")
-            baseline_start = heartbeat()
-            a.wait_for_timeout(3000)
-            baseline_end = heartbeat()
-            session.send("Page.setWebLifecycleState", {"state": "frozen"})
-            try:
-                a.wait_for_timeout(250)
-                frozen_start = heartbeat()
-                cmd(a, "revoke")
-                a.wait_for_timeout(2200)
-                frozen_end = heartbeat()
-            finally:
-                session.send("Page.setWebLifecycleState", {"state": "active"})
-                b.bring_to_front()
-            resumed = cmd(b, "status")
-            a.wait_for_timeout(1500)
-            resumed_end = heartbeat()
-            events = b.evaluate("window.__d10Lifecycle")
-            b.evaluate("""() => {
-                clearInterval(window.__d10Heartbeat);
-                localStorage.removeItem('d10.qa.heartbeat');
-            }""")
-            # This attests CDP-induced renderer task suspension, not an OS
-            # process kill or iOS lifecycle. Preserve lifecycle event evidence.
-            paused = (hidden_before_freeze == 'hidden' and
-                      baseline_end - baseline_start >= 2 and
-                      frozen_end == frozen_start and resumed_end - frozen_end >= 2)
-            off = not resumed["enabled"]
-            lifecycle["realFreeze"] = {
-                "mechanism": "headed Chromium hidden tab CDP freeze with independent timer observer",
-                "visibilityBeforeFreeze": hidden_before_freeze,
-                "focusEmulationDisabled": True,
-                "events": events, "firstObservedEnabled": resumed["enabled"],
-                "baselineStart": baseline_start, "baselineEnd": baseline_end,
-                "frozenStart": frozen_start, "frozenEnd": frozen_end,
-                "resumedEnd": resumed_end, "frozenObservationMsMinimum": 2200,
-                "timerSuspensionAttested": paused,
-                "verdict": "PASS" if paused and off else "FAIL",
-            }
-            extra_gate("Chromium renderer freeze/resume after peer revoke",
-                       paused and off)
-            session.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
-            session.detach()
-            cmd(b, "revoke")
-        else:
-            lifecycle["realFreeze"] = {
-                "verdict": "NOT_RUN", "reason": "No CDP lifecycle control for WebKit"}
+        # The real Chromium freeze gate runs in the required same-SHA
+        # chromium-freeze matrix job using sandboxed raw CDP (R6-G).
+        # Never count this delegated gate as a local pass.
+        lifecycle["realFreeze"] = {
+            "verdict": "DELEGATED" if ENGINE == "chromium" else "NOT_RUN",
+            "requiredJob": "browser (chromium-freeze, ubuntu-22.04)" if ENGINE == "chromium" else None,
+            "reason": "Raw CDP lifecycle job" if ENGINE == "chromium" else "No WebKit CDP lifecycle control"}
         # Drop only the stop callback, not storage or the channel itself.
         # This is fault injection, not a claim of actual OS suspension.
         b.evaluate("""() => {
