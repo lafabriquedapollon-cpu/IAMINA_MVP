@@ -140,13 +140,124 @@ try:
         cmd(b, "revoke")
         record("both tabs individually revoked",
                not cmd(a, "status")["enabled"] and not cmd(b, "status")["enabled"])
+        # R5: distinguish actual Chromium freeze from an injected missed
+        # notification. WebKit has no CDP lifecycle control in this harness.
+        lifecycle = {"realFreeze": "NOT_RUN", "missedSignal": "NOT_RUN"}
+        receipt["lifecycle"] = lifecycle
+        def extra_gate(name, ok, **details):
+            receipt["checks"].append({"name": name, "pass": bool(ok), **details})
+            print("PASS" if ok else "FAIL", name, flush=True)
+
+        if ENGINE == "chromium":
+            session = ctx.new_cdp_session(b)
+            b.evaluate("""() => {
+                window.__d10Lifecycle = [];
+                document.addEventListener('freeze', () => window.__d10Lifecycle.push('freeze'));
+                document.addEventListener('resume', () => window.__d10Lifecycle.push('resume'));
+            }""")
+            cmd(a, "enable")
+            cmd(b, "enable")
+            assert cmd(a, "status")["enabled"] and cmd(b, "status")["enabled"]
+            session.send("Page.setWebLifecycleState", {"state": "frozen"})
+            try:
+                cmd(a, "revoke")
+            finally:
+                session.send("Page.setWebLifecycleState", {"state": "active"})
+            resumed = cmd(b, "status")
+            events = b.evaluate("window.__d10Lifecycle")
+            lifecycle["realFreeze"] = {
+                "events": events, "firstObservedEnabled": resumed["enabled"],
+                "verdict": "PASS" if events == ["freeze", "resume"] and not resumed["enabled"] else "FAIL",
+            }
+            extra_gate("Chromium real freeze/resume after peer revoke",
+                       events == ["freeze", "resume"] and not resumed["enabled"])
+            session.detach()
+            cmd(b, "revoke")
+        else:
+            lifecycle["realFreeze"] = {
+                "verdict": "NOT_RUN", "reason": "No CDP lifecycle control for WebKit"}
+        # Drop only the stop callback, not storage or the channel itself.
+        # This is fault injection, not a claim of actual OS suspension.
+        b.evaluate("""() => {
+            const Native = window.BroadcastChannel;
+            window.__d10Dropped = 0;
+            window.BroadcastChannel = class extends Native {
+                set onmessage(callback) {
+                    super.onmessage = callback == null ? null : event => {
+                        window.__d10Dropped++;
+                    };
+                }
+                get onmessage() { return super.onmessage; }
+            };
+        }""")
+        cmd(b, "open", owner="A")
+        cmd(a, "enable")
+        cmd(b, "enable")
+        assert cmd(a, "status")["enabled"] and cmd(b, "status")["enabled"]
+        cmd(a, "revoke")
+        b.wait_for_function("window.__d10Dropped > 0", timeout=5000)
+        dropped = b.evaluate("window.__d10Dropped")
+        missed_enabled = cmd(b, "status")["enabled"]
+        lifecycle["missedSignal"] = {"dropped": dropped,
+                                      "otherTabStillEnabled": missed_enabled,
+                                      "verdict": "FAIL" if missed_enabled else "PASS"}
+        extra_gate("fail closed despite dropped stop callback", not missed_enabled)
+        snap(b, "missed-stop")
+        cmd(b, "revoke")
+        # Restore an unmodified browser page before concurrency experiments.
+        ready(b)
+        cmd(b, "open", owner="A")
+        import time
+        def concurrent_save(left, right):
+            at = int(time.time() * 1000) + 1000
+            for page, ids in [(a, left), (b, right)]:
+                page.evaluate("""({at, ids}) => {
+                    window.__d10Pending = new Promise(resolve => {
+                        setTimeout(async () => {
+                            const start = Date.now();
+                            const result = JSON.parse(await window.d10StorageCommand(
+                                JSON.stringify({op: 'save', ids})));
+                            resolve({start, end: Date.now(), result});
+                        }, Math.max(0, at - Date.now()));
+                    });
+                }""", {"at": at, "ids": ids})
+            writes = [page.evaluate("window.__d10Pending") for page in (a, b)]
+            return writes
+
+        cmd(b, "open", owner="B")
+        writes = concurrent_save(["rice"], ["baghrir"])
+        independent_ok = all(w["result"]["ok"] for w in writes) and (
+            cmd(a, "load")["value"] == ["rice"] and cmd(b, "load")["value"] == ["baghrir"])
+        receipt["differentOwnerWrites"] = {"writes": writes, "pass": independent_ok}
+        extra_gate("concurrent different-owner saves remain isolated", independent_ok)
+
+        cmd(b, "open", owner="A")
+        trials = []
+        for trial in range(3):
+            cmd(a, "save", ids=["rice"])
+            left = cmd(a, "load")["value"]
+            right = cmd(b, "load")["value"]
+            assert left == right == ["rice"]
+            writes = concurrent_save(left + ["baghrir"], right + ["msemen"])
+            final_a = cmd(a, "load")["value"]
+            final_b = cmd(b, "load")["value"]
+            overlap = max(w["start"] for w in writes) <= min(w["end"] for w in writes)
+            trials.append({"trial": trial, "writes": writes, "overlapAtMsResolution": overlap,
+                           "finalA": final_a, "finalB": final_b,
+                           "bothIndependentEditsPreserved": final_a == final_b == ["baghrir", "msemen", "rice"]})
+        receipt["sameOwnerWrites"] = trials
+        extra_gate("same-owner snapshot conflict retains both independent additions",
+                   all(t["bothIndependentEditsPreserved"] for t in trials))
+        extra_gate("at least one overlapping same-owner write window",
+                   any(t["overlapAtMsResolution"] for t in trials))
+        snap(a, "after-concurrent-saves")
         # Record both gates, even if one fails.
         network_ok = not receipt["blocked"] and not receipt["errors"]
         receipt["checks"].extend([
             {"name": "no external traffic or page errors", "pass": network_ok},
             {"name": "cross-tab revoke gate", "pass": not other_enabled},
         ])
-        assert network_ok and not other_enabled, ("network/cross-tab", network_ok, other_enabled)
+        assert all(c["pass"] for c in receipt["checks"]), "One or more qualification gates failed"
         receipt["verdict"] = "PASS"
         ctx.close()
         browser.close()
