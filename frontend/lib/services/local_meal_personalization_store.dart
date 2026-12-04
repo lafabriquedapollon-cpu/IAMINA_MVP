@@ -206,7 +206,9 @@ final class LocalMealPersonalizationStore extends ChangeNotifier
     final revision = _revision;
     final result = await work();
     if (revision != _revision || !await verifyHabitsEnabled() ||
-        revision != _revision) return null;
+        revision != _revision) {
+      return null;
+    }
     return result;
   }
 
