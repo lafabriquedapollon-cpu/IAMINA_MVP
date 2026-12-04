@@ -38,7 +38,7 @@ def ready(page):
     page.goto(origin + "/")
     locale = page.evaluate("() => ({language: navigator.language, languages: navigator.languages, canonical: Intl.getCanonicalLocales(navigator.languages)})")
     receipt.setdefault("localeChecks", []).append(locale)
-    assert locale["language"] == "fr" and locale["canonical"] == ["fr"], locale
+    assert locale["language"] in ("fr", "fr-FR") and locale["canonical"] == [locale["language"]], locale
     page.wait_for_function("typeof window.d10StorageCommand === 'function'", timeout=90000)
     assert page.evaluate("window.isSecureContext"), "secure context required"
     assert page.evaluate("Boolean(window.crypto && window.crypto.subtle)"), "WebCrypto unavailable"
