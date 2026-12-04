@@ -394,7 +394,7 @@ Map<String, Object?> inspectFixture() {
       styles[(w.key as ValueKey<String>).value] = {
         'border': w.side?.color.toARGB32(),
         'background': w.backgroundColor?.toARGB32(),
-        'weight': w.labelStyle?.fontWeight?.index,
+        'weight': w.labelStyle?.fontWeight?.value,
       };
     }
     if (r is RenderBox && r.attached && r.hasSize) {

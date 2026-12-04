@@ -105,7 +105,7 @@ def exercise(browser, origin, locale, width, height, scale):
                 selected = key.removeprefix("favorite-") in state["favorites"]
                 assert style["border"] == (0xFF0B735F if selected else 0xFFC5CECC), (key, style)
                 assert style["background"] == 0xFFE4F7F2
-                assert style["weight"] == (6 if selected else 5)
+                assert style["weight"] == (700 if selected else 600)
             assert len(state["favoriteStyles"]) == 4
         receipt.setdefault("measurements",{})[name] = {
             "targets": sizes, "themeTextContrastMin": min(contrasts),
