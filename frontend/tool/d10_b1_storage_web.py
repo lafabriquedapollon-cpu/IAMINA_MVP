@@ -151,28 +151,62 @@ try:
             print("PASS" if ok else "FAIL", name, flush=True)
 
         if ENGINE == "chromium":
+            # CDP acknowledgement alone is not evidence of a frozen renderer.
+            # Independent same-origin observer A measures synthetic timer
+            # progress of B without evaluating anything in B during freeze.
             session = ctx.new_cdp_session(b)
+            b.bring_to_front()
             b.evaluate("""() => {
                 window.__d10Lifecycle = [];
                 document.addEventListener('freeze', () => window.__d10Lifecycle.push('freeze'));
                 document.addEventListener('resume', () => window.__d10Lifecycle.push('resume'));
+                localStorage.setItem('d10.qa.heartbeat', '0');
+                let tick = 0;
+                window.__d10Heartbeat = setInterval(() => {
+                    localStorage.setItem('d10.qa.heartbeat', String(++tick));
+                }, 50);
             }""")
+            def heartbeat():
+                return a.evaluate("Number(localStorage.getItem('d10.qa.heartbeat'))")
             cmd(a, "enable")
             cmd(b, "enable")
             assert cmd(a, "status")["enabled"] and cmd(b, "status")["enabled"]
+            baseline_start = heartbeat()
+            a.wait_for_timeout(1200)
+            baseline_end = heartbeat()
             session.send("Page.setWebLifecycleState", {"state": "frozen"})
             try:
+                a.wait_for_timeout(250)
+                frozen_start = heartbeat()
                 cmd(a, "revoke")
+                a.wait_for_timeout(2200)
+                frozen_end = heartbeat()
             finally:
                 session.send("Page.setWebLifecycleState", {"state": "active"})
             resumed = cmd(b, "status")
+            a.wait_for_timeout(1200)
+            resumed_end = heartbeat()
             events = b.evaluate("window.__d10Lifecycle")
+            b.evaluate("""() => {
+                clearInterval(window.__d10Heartbeat);
+                localStorage.removeItem('d10.qa.heartbeat');
+            }""")
+            # This attests CDP-induced renderer task suspension, not an OS
+            # process kill or iOS lifecycle. Preserve lifecycle event evidence.
+            paused = (baseline_end - baseline_start >= 2 and
+                      frozen_end == frozen_start and resumed_end - frozen_end >= 2)
+            off = not resumed["enabled"]
             lifecycle["realFreeze"] = {
+                "mechanism": "CDP renderer freeze with independent timer observer",
                 "events": events, "firstObservedEnabled": resumed["enabled"],
-                "verdict": "PASS" if events == ["freeze", "resume"] and not resumed["enabled"] else "FAIL",
+                "baselineStart": baseline_start, "baselineEnd": baseline_end,
+                "frozenStart": frozen_start, "frozenEnd": frozen_end,
+                "resumedEnd": resumed_end, "frozenObservationMsMinimum": 2200,
+                "timerSuspensionAttested": paused,
+                "verdict": "PASS" if paused and off else "FAIL",
             }
-            extra_gate("Chromium real freeze/resume after peer revoke",
-                       events == ["freeze", "resume"] and not resumed["enabled"])
+            extra_gate("Chromium renderer freeze/resume after peer revoke",
+                       paused and off)
             session.detach()
             cmd(b, "revoke")
         else:
