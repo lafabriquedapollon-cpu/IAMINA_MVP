@@ -98,10 +98,23 @@ def exercise(browser, origin, locale, width, height, scale):
         assert state["headingScaledFontSize"] == expected_heading_size * scale
         if locale == "fr" and not state["before"]:
             assert state["headingLineCount"] == 1, ("heading wraps", state["headingLineCount"])
+        if not state["before"]:
+            assert state["headingColor"] == 0xFF0D1A17
+            assert state["cardBorderColor"] == 0xFFF0F3F2
+            for key, style in state["favoriteStyles"].items():
+                selected = key.removeprefix("favorite-") in state["favorites"]
+                assert style["border"] == (0xFF0B735F if selected else 0xFFC5CECC), (key, style)
+                assert style["background"] == 0xFFE4F7F2
+                assert style["weight"] == (6 if selected else 5)
+            assert len(state["favoriteStyles"]) == 4
         receipt.setdefault("measurements",{})[name] = {
             "targets": sizes, "themeTextContrastMin": min(contrasts),
             "textPairs": len(contrasts), "unresolvedTextPairs": sum(t["foreground"] is None for t in state["texts"]),
             "headingY": state["rects"]["page-heading"]["y"],
+            "headingColor": state.get("headingColor"),
+            "cardBorderColor": state.get("cardBorderColor"),
+            "favoriteStyles": state.get("favoriteStyles"),
+            "scrollOffset": 24 - state["rects"]["page-heading"]["y"],
             "headingLineCount": state["headingLineCount"],
             "headingBaseFontSize": state["headingBaseFontSize"],
             "headingScaledFontSize": state["headingScaledFontSize"],

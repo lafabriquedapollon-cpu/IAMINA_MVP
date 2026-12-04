@@ -76,11 +76,19 @@ class _HabitsPreviewState extends State<HabitsPreview> {
     child: Text(
       title,
       key: key,
-      style: TextStyle(fontSize: size, fontWeight: FontWeight.w700),
+      style: TextStyle(
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        color: widget.before ? null : AminaTheme.ink900,
+      ),
     ),
   );
   Widget section(String title, String body, List<Widget> content) => Card(
     semanticContainer: false,
+    shape: widget.before ? null : RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AminaVisualLanguage.cardRadius),
+      side: const BorderSide(color: Color(0xFFF0F3F2)),
+    ),
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -176,7 +184,10 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                       [
                         Text(
                           tr('Sélection actuelle', 'الاختيار الحالي'),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: widget.before ? null : AminaTheme.ink900,
+                          ),
                         ),
                         const SizedBox(height: 6),
                         foods(
@@ -187,7 +198,10 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                         const SizedBox(height: 12),
                         Text(
                           tr('Modifier les favoris', 'تعديل المفضلة'),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: widget.before ? null : AminaTheme.ink900,
+                          ),
                         ),
                         const SizedBox(height: 6),
                         Wrap(
@@ -207,6 +221,19 @@ class _HabitsPreviewState extends State<HabitsPreview> {
                                         MaterialTapTargetSize.padded,
                                     visualDensity: VisualDensity.standard,
                                     label: Text(food(id)),
+                                    side: widget.before ? null : BorderSide(
+                                      color: model.favorites.contains(id)
+                                          ? AminaVisualLanguage.actionGreen
+                                          : AminaVisualLanguage.fieldBorder,
+                                    ),
+                                    backgroundColor: widget.before ? null : AminaVisualLanguage.mintSurface,
+                                    selectedColor: widget.before ? null : AminaVisualLanguage.mintSurface,
+                                    labelStyle: widget.before ? null : TextStyle(
+                                      color: AminaVisualLanguage.forest,
+                                      fontSize: 12,
+                                      fontWeight: model.favorites.contains(id)
+                                          ? FontWeight.w700 : FontWeight.w600,
+                                    ),
                                     selected: model.favorites.contains(id),
                                     onSelected: (_) => setState(
                                       () => model.toggleFavorite(id),
@@ -356,6 +383,20 @@ Map<String, Object?> inspectFixture() {
       });
     }
     final r = e.findRenderObject();
+    if (w is Card && !out.containsKey('cardBorderColor')) {
+      final shape = w.shape;
+      if (shape is RoundedRectangleBorder) {
+        out['cardBorderColor'] = shape.side.color.toARGB32();
+      }
+    }
+    if (w is FilterChip && w.key is ValueKey<String>) {
+      final styles = out.putIfAbsent('favoriteStyles', () => <String, Object?>{}) as Map<String, Object?>;
+      styles[(w.key as ValueKey<String>).value] = {
+        'border': w.side?.color.toARGB32(),
+        'background': w.backgroundColor?.toARGB32(),
+        'weight': w.labelStyle?.fontWeight?.index,
+      };
+    }
     if (r is RenderBox && r.attached && r.hasSize) {
       final p = r.localToGlobal(Offset.zero);
       if (p.dx.isFinite && p.dy.isFinite) {
@@ -381,6 +422,7 @@ Map<String, Object?> inspectFixture() {
             );
             final fontSize = r.text.style?.fontSize;
             out['headingText'] = plain;
+            out['headingColor'] = r.text.style?.color?.toARGB32();
             out['headingLineCount'] =
                 boxes.map((box) => (box.top * 100).round()).toSet().length;
             out['headingBaseFontSize'] = fontSize;
