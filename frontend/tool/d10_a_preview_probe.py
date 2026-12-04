@@ -108,6 +108,9 @@ def exercise(browser, origin, locale, width, height, scale):
                 assert style["weight"] == (700 if selected else 600)
             assert len(state["favoriteStyles"]) == 4
         receipt.setdefault("measurements",{})[name] = {
+            # Preserve exact homologous control rectangles for visual audit.
+            # Read-only evidence: no layout, focus or scroll mutation.
+            "anchorRects": {k: state["rects"][k] for k in ["page-heading"] + keys},
             "targets": sizes, "themeTextContrastMin": min(contrasts),
             "textPairs": len(contrasts), "unresolvedTextPairs": sum(t["foreground"] is None for t in state["texts"]),
             "headingY": state["rects"]["page-heading"]["y"],
