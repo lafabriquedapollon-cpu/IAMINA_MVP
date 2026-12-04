@@ -87,16 +87,21 @@ with tempfile.TemporaryDirectory(prefix="d10-r6g-") as profile:
              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
              f"--user-data-dir={profile}", "about:blank"]
     receipt["flags"] = [x for x in flags if not x.startswith("--user-data-dir")]
-    proc = subprocess.Popen([args.chromium, *flags], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+    log_path = pathlib.Path(args.out).with_name("chromium-startup.log")
+    receipt["runner"] = {"uid": os.getuid(), "displayPresent": bool(os.environ.get("DISPLAY"))}
+    log = log_path.open("wb")
+    proc = subprocess.Popen([args.chromium, *flags], stdout=log, stderr=subprocess.STDOUT)
     try:
         marker = pathlib.Path(profile, "DevToolsActivePort")
         for _ in range(100):
             if marker.exists():
                 break
             if proc.poll() is not None:
+                receipt["startupExitCode"] = proc.returncode
                 raise RuntimeError("Chromium exited before CDP initialization")
             time.sleep(.1)
+        if not marker.exists():
+            raise RuntimeError("DevToolsActivePort missing after startup deadline")
         port = int(marker.read_text().splitlines()[0])
         def get(path):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}" + path, timeout=3) as f:
@@ -173,12 +178,19 @@ with tempfile.TemporaryDirectory(prefix="d10-r6g-") as profile:
         receipt["error"] = repr(e)
         print(repr(e), flush=True)
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        receipt["processExitCode"] = proc.returncode
+        log.close()
+        if receipt["verdict"] != "PASS":
+            tail = log_path.read_bytes()[-8192:].decode("utf-8", errors="replace")
+            receipt["startupLogTail"] = tail
+            print(tail, flush=True)
         server.shutdown()
         pathlib.Path(args.out).write_text(json.dumps(receipt, indent=2) + "\n")
 print("VERDICT", receipt["verdict"], flush=True)
