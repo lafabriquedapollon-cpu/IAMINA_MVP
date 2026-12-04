@@ -32,3 +32,23 @@ jobs:
           git diff --exit-code -- pubspec.lock
           flutter analyze --no-pub lib/services/patient_meal_session.dart lib/services/patient_vault_app_host.dart lib/features/journal/widgets/meal_capture_panel.dart test/services/patient_meal_session_test.dart test/features/meal_capture_panel_test.dart test/features/meal_capture_panel_browse_test.dart
           flutter test --no-pub test/services/local_meal_personalization_store_test.dart test/services/patient_meal_session_test.dart test/services/patient_vault_session_controller_test.dart test/services/app_lock_service_test.dart test/features/meal_capture_panel_test.dart test/features/meal_capture_panel_browse_test.dart
+      - name: Diagnose failed favorite scenarios in fresh test processes
+        if: failure()
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          failed=0
+          for scenario in \
+            'favorite can be added from search and surfaces in quick access' \
+            'favorite quick access can remove a stored favorite' \
+            'lock clears rendered favorites; unlock creates fresh scoped session'; do
+            echo "::group::Fresh process: $scenario"
+            if flutter test --no-pub --plain-name "$scenario" test/features/meal_capture_panel_test.dart; then
+              echo "ISOLATED PASS: $scenario"
+            else
+              echo "ISOLATED FAIL: $scenario"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
