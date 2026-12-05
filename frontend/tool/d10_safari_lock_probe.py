@@ -202,20 +202,34 @@ try:
     caps = value["capabilities"]
     assert caps["browserName"].lower() == "safari"
     receipt["browserVersion"] = caps.get("browserVersion", "unknown")
+    advertised = caps.get("webauthn:virtualAuthenticators")
+    receipt["negotiatedVirtualAuthenticators"] = advertised if isinstance(advertised, bool) else "NOT_REPORTED"
     passed("native_session")
 
-    stage("native_virtual_authenticator")
+    stage("native_virtual_authenticator_create")
     aid = cmd("POST", "/webauthn/authenticator", {
         "protocol": "ctap2", "transport": "internal",
         "hasResidentKey": True, "hasUserVerification": True,
         "isUserConsenting": True, "isUserVerified": True})
     assert isinstance(aid, str) and aid
     auth_path = "/webauthn/authenticator/" + urllib.parse.quote(aid, safe="")
+    receipt["authenticatorCreated"] = True
+    stage("native_virtual_authenticator_enumerate_empty")
     # Count only. Never print or persist response contents (private key fields).
-    existing = cmd("GET", auth_path + "/credentials")
-    assert len(existing) == 0
-    del existing
-    passed("native_virtual_authenticator", initiallyEmpty=True)
+    # A driver lacking enumeration is not proof of a failed native ceremony.
+    # Preserve the assertions when supported, and withhold the full PASS otherwise.
+    initial_count_verified = False
+    try:
+        existing = cmd("GET", auth_path + "/credentials")
+        assert len(existing) == 0
+        del existing
+        initial_count_verified = True
+        receipt["initialEnumeration"] = "PASS"
+    except ProbeFailure as exc:
+        if not str(exc).startswith("webdriver_http_501:"):
+            raise
+        receipt["initialEnumeration"] = "NOT_IMPLEMENTED_501"
+    passed("native_virtual_authenticator", initiallyEmptyVerified=initial_count_verified)
 
     stage("capability")
     cmd("POST", "/url", {"url": origin})
@@ -228,10 +242,19 @@ try:
     enroll = press("enroll")
     receipt["enrollment"] = enroll
     assert enroll == {"ok": True, "shape": True}
-    created = cmd("GET", auth_path + "/credentials")
-    assert len(created) == 1
-    del created
-    passed("enrollment", credentialCount=1)
+    stage("native_virtual_authenticator_enumerate_created")
+    created_count_verified = False
+    try:
+        created = cmd("GET", auth_path + "/credentials")
+        assert len(created) == 1
+        del created
+        created_count_verified = True
+        receipt["createdEnumeration"] = "PASS"
+    except ProbeFailure as exc:
+        if not str(exc).startswith("webdriver_http_501:"):
+            raise
+        receipt["createdEnumeration"] = "NOT_IMPLEMENTED_501"
+    passed("enrollment", credentialCountVerified=created_count_verified)
 
     stage("wrong_origin_denied")
     wrong = press("wrong-origin")
@@ -246,6 +269,11 @@ try:
     assert unlocked.get("ok") is True and unlocked.get("counterValid") is True
     passed("reload_and_unlock", signatureValidatedByProduct=True)
     assert len(receipt["stages"]) == 7
+    receipt["nativeCeremony"] = "PASS"
+    if not initial_count_verified or not created_count_verified:
+        receipt["verdict"] = "PARTIAL"
+        stage("enumeration_incomplete")
+        raise ProbeFailure("native_ceremony_pass_but_credential_enumeration_not_implemented")
     receipt["verdict"] = "PASS"
 except Exception as exc:
     # No raw HTTP payload, credential, traceback or session identifier.
