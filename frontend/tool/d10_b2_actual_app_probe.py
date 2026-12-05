@@ -30,6 +30,8 @@ FOOD_QUERY = {"en":"egg","fr":"oeuf","ar":"بيض"}[LANG]
 DIRECTION = "rtl" if LANG == "ar" else "ltr"
 LIFECYCLE = os.environ.get("D10_LIFECYCLE","0") == "1"
 assert not LIFECYCLE or (LANG,WIDTH,HEIGHT)==("fr",390,844)
+HABITS = os.environ.get("D10_HABITS","0") == "1"
+assert not HABITS or LIFECYCLE
 receipt = {"sha": SHA, "base": "49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c",
            "kind": "actual application boot + real local enrollment/lock, Chromium",
            "locale": LANG, "viewport": [WIDTH,HEIGHT], "steps": [], "frames": [],
@@ -425,6 +427,109 @@ try:
             receipt["editDelete"]="PASS"
             pass_step("delete_confirm_and_reload")
             assert len(receipt["steps"])==12 and len(receipt["frames"])==12
+        if HABITS:
+            # Actual application UI only. Derivation excludes the six newest
+            # unique declared foods; keep rice/egg older and repeated, and egg
+            # explicitly favorited. Three real records, no synthetic DB seed.
+            def habitual_keys():
+                return sorted(k for k in observe()["keys"]
+                              if k.startswith("meal-habitual-add-"))
+            def open_meal():
+                if observe()["keys"].get("post-save-add-another"):
+                    click_key("post-save-add-another",footer=True)
+                    wait("!s.keys['post-save-receipt']")
+                else:
+                    navigate("/ajouter")
+                wait("s.localAdmitted&&!!s.keys['add-meal-button']")
+                click_key("add-meal-button")
+                wait("s.panelAdmitted&&s.scopeMatches&&s.phase==='off'&&s.selected.length===0&&!!s.keys['meal-habits-action']?.[0]?.enabled")
+                assert not habitual_keys()
+            def add_food(food_id,query,expected):
+                input_key("meal-food-search",query)
+                wait("!!s.keys["+json.dumps("meal-search-"+food_id)+"]")
+                click_key("meal-search-"+food_id)
+                wait("JSON.stringify([...s.selected].sort())==="+json.dumps(json.dumps(sorted(expected),separators=(",",":"))))
+                # Selecting a food clears search in the real panel.
+                wait("!s.keys['meal-food-search-clear']")
+            def save_meal(expected,count):
+                assert sorted(observe()["selected"])==sorted(expected)
+                input_key("glucose-input","112")
+                wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
+                click_key("save-log-button",footer=True)
+                wait("!!s.keys['post-save-receipt']")
+                saved=records()
+                assert saved["denied"] is False and saved["count"]==count and saved["allSynthetic112"] and sorted(saved["foods"][0])==sorted(expected),saved
+                return saved
+            recent=[("apple","pomme"),("banana","banane"),("carrot","carotte"),
+                    ("tomato","tomate"),("milk","lait"),("whole_grain_bread","pain complet")]
+            old=["egg","rice"]
+            recent_ids=[food_id for food_id,_ in recent]
+            expected_records={"denied":False,"count":3,"allSynthetic112":True}
+            def verify_history():
+                history=records()
+                assert all(history[k]==v for k,v in expected_records.items()),history
+                assert [sorted(row) for row in history["foods"]]==[sorted(recent_ids),sorted(old),sorted(old)],history
+                return history
+            try:
+                stage("habits_real_declared_history")
+                for i in range(2):
+                    open_meal()
+                    wait("!!s.keys['meal-favorite-row-egg']")
+                    click_key("meal-favorite-row-egg")
+                    wait("JSON.stringify(s.selected)==='[\\\"egg\\\"]'")
+                    add_food("rice","riz",old)
+                    save_meal(old,i+1)
+                open_meal()
+                chosen=[]
+                for food_id,query in recent:
+                    chosen.append(food_id)
+                    add_food(food_id,query,chosen)
+                save_meal(recent_ids,3)
+                receipt["habitsHistory"]=verify_history()
+                capture("13-habits-history-saved")
+                pass_step("habits_real_declared_history")
+                stage("habits_off_with_history")
+                open_meal()
+                wait("!!s.keys['meal-favorite-row-egg']&&!s.keys['meal-habits-heading']")
+                assert observe()["selected"]==[] and not habitual_keys()
+                assert verify_history()==receipt["habitsHistory"]
+                click_key("meal-habits-action")
+                wait("s.phase==='on'&&!!s.keys['meal-habitual-add-rice']&&s.selected.length===0")
+                assert habitual_keys()==["meal-habitual-add-rice"],observe()
+                capture("14-habits-on-rice-only")
+                pass_step("habits_off_with_history")
+                stage("habits_explicit_select_and_stop")
+                click_key("meal-habitual-add-rice")
+                wait("s.phase==='on'&&JSON.stringify(s.selected)==='[\\\"rice\\\"]'&&!s.keys['meal-habitual-add-rice']")
+                assert not habitual_keys() and verify_history()==receipt["habitsHistory"]
+                capture("15-habits-explicit-rice")
+                click_key("meal-habits-action")
+                wait("s.phase==='off'&&!!s.keys['meal-habits-action']?.[0]?.enabled&&!s.keys['meal-habits-heading']")
+                assert observe()["selected"]==["rice"] and not habitual_keys()
+                assert verify_history()==receipt["habitsHistory"]
+                capture("16-habits-stopped")
+                pass_step("habits_explicit_select_and_stop")
+                stage("habits_reload_locked_then_off")
+                page.reload(wait_until="domcontentloaded",timeout=60000)
+                semantics()
+                wait("s.authenticated&&s.configured&&!s.unlocked&&!s.localAdmitted&&!!s.keys['app-lock-unlock']")
+                assert records()=={"denied":True} and not habitual_keys()
+                click_key("app-lock-unlock")
+                wait("s.localAdmitted&&s.unlocked&&!s.remote")
+                assert verify_history()==receipt["habitsHistory"]
+                open_meal()
+                wait("!!s.keys['meal-favorite-row-egg']&&!s.keys['meal-habits-heading']")
+                assert observe()["selected"]==[] and not habitual_keys()
+                capture("17-habits-reload-off")
+                pass_step("habits_reload_locked_then_off")
+                assert len(receipt["steps"])==16 and len(receipt["frames"])==17
+                receipt["nonemptyHabits"]="PASS"
+            except Exception:
+                receipt["habitsFailureState"]=observe()
+                receipt["habitsFailureRecords"]=records()
+                page.screenshot(path=str(PROOF/"diagnostic-habits-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
         receipt["verdict"]="PASS"
         ctx.close()
         browser.close()

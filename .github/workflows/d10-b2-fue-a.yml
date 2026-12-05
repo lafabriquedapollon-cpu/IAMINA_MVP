@@ -1,4 +1,4 @@
-name: IAMINA D10 B2-B2-C2 targeted mobile edit and delete
+name: IAMINA D10 B2-B2-C2-B local habits after edit and delete
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -12,7 +12,7 @@ jobs:
         # C2 targeted mobile lifecycle; full C1 matrix preserved in 75d0332.
         include:
           - gate: actual-local-chromium
-            case: fr-390x844-lifecycle
+            case: fr-390x844-habits
             lang: fr
             width: '390'
             height: '844'
@@ -21,6 +21,7 @@ jobs:
     env:
       EXPECTED_SHA: ${{ github.sha }}
       D10_LIFECYCLE: '1'
+      D10_HABITS: '1'
       D10_LANG: ${{ matrix.lang }}
       D10_WIDTH: ${{ matrix.width }}
       D10_HEIGHT: ${{ matrix.height }}
