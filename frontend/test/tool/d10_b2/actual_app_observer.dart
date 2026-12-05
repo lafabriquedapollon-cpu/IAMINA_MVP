@@ -6,6 +6,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:amina/main.dart' as app;
 import 'package:amina/core/data/meal_food_catalog.dart';
+import 'package:amina/core/widgets/first_use_panel.dart';
 import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
 import 'package:amina/features/journal/widgets/meal_habits_card.dart';
 import 'package:amina/services/patient_meal_session.dart';
@@ -55,11 +56,25 @@ Map<String, Object?> observe() {
   List<String> selected = [];
   String? locale;
   String? direction;
+  final journalEmptyPanels = <Map<String, Object?>>[];
   bool countryFocused = false;
   bool countryQueryMatches = false;
   void visit(Element e) {
     final w = e.widget;
     if (w is Offstage && w.offstage) return;
+    if (w is AminaFirstUsePanel && w.title == 'Votre journal est vide' &&
+        localAdmitted(host)) {
+      final r = e.findRenderObject();
+      if (r is RenderBox && r.hasSize && r.attached) {
+        final p = r.localToGlobal(Offset.zero);
+        if (p.dx.isFinite && p.dy.isFinite &&
+            r.size.width.isFinite && r.size.height.isFinite) {
+          journalEmptyPanels.add({
+            'x': p.dx, 'y': p.dy, 'w': r.size.width, 'h': r.size.height,
+          });
+        }
+      }
+    }
     if (w is MealCapturePanel) {
       final session = e.read<PatientMealSession?>();
       panelAdmitted = session?.current != null;
@@ -172,6 +187,7 @@ Map<String, Object?> observe() {
     'selected': selected, 'locale': locale, 'direction': direction, 'keys': keys,
     'countryFocused': countryFocused, 'countryQueryMatches': countryQueryMatches,
     'deleteDialogActions': deleteActions,
+    'journalEmptyPanels': journalEmptyPanels,
   };
 }
 

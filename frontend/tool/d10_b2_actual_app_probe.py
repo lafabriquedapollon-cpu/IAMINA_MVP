@@ -382,16 +382,46 @@ try:
                 raise
             page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
             wait("s.localAdmitted&&!s.keys['edit-glucose-input']&&!s.keys['journal-entry-details-chevron']")
-            page.get_by_text("Votre journal est vide",exact=True).wait_for(timeout=15000)
-            assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
-            capture("12-deleted-journal")
-            page.reload(wait_until="domcontentloaded",timeout=60000)
-            semantics()
-            wait("s.authenticated&&s.configured&&!s.unlocked&&!s.localAdmitted&&!!s.keys['app-lock-unlock']")
-            assert records()=={"denied":True} and lifecycle()=={"denied":True}
-            click_key("app-lock-unlock")
-            wait("s.localAdmitted&&s.unlocked&&!s.remote")
-            assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
+            try:
+                # Check persisted data before presentation, so a semantics
+                # mismatch cannot conceal the result of the actual deletion.
+                receipt["deleteDbAfter"]=records()
+                assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
+                # Observe the actual journal empty-state component and its
+                # exact localized title rather than an unreliable DOM locator.
+                for _ in range(20):
+                    panels=observe()["journalEmptyPanels"]
+                    if len(panels)==1:
+                        panel=panels[0]
+                        if (panel["w"]>0 and panel["h"]>0 and
+                            0<panel["x"]+panel["w"]/2<WIDTH and
+                            80<panel["y"]<HEIGHT-164 and
+                            panel["y"]+min(panel["h"],80)<HEIGHT-80):
+                            receipt["journalEmptyPanel"]=panel
+                            break
+                        page.mouse.move(WIDTH-25,HEIGHT//2)
+                        page.mouse.wheel(0, min(420,max(-420,panel["y"]-150)))
+                    else:
+                        page.mouse.move(WIDTH-25,HEIGHT//2)
+                        page.mouse.wheel(0,180)
+                    page.wait_for_timeout(180)
+                else:
+                    raise AssertionError("actual localized empty journal panel not visible")
+                capture("12-deleted-journal")
+                page.reload(wait_until="domcontentloaded",timeout=60000)
+                semantics()
+                wait("s.authenticated&&s.configured&&!s.unlocked&&!s.localAdmitted&&!!s.keys['app-lock-unlock']")
+                receipt["deleteReloadLocked"]=records()
+                assert records()=={"denied":True} and lifecycle()=={"denied":True}
+                click_key("app-lock-unlock")
+                wait("s.localAdmitted&&s.unlocked&&!s.remote")
+                receipt["deleteReloadUnlocked"]=records()
+                assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
+            except Exception:
+                receipt["postDeleteFailureState"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-post-delete-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
             receipt["editDelete"]="PASS"
             pass_step("delete_confirm_and_reload")
             assert len(receipt["steps"])==12 and len(receipt["frames"])==12
