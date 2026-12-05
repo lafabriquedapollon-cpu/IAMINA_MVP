@@ -155,6 +155,14 @@ Additional expectations:
 - auth migration → identity reconciliation + rollback/recovery tests;
 - schema migration → forward migration + recovery plan validation.
 
+### Hybrid WebAuthn qualification bench — performance without loss of evidence
+
+- Evaluate Playwright's `browserContext.credentials` API (verify support, pinned version and engine/extension compatibility first) for fast, deterministic synthetic regressions across Chromium, Firefox and WebKit where supported. Treat its intercepted credential flows as simulated evidence, not native authenticator evidence.
+- Retain Chromium CDP virtual authenticators for browser-level WebAuthn qualification and applicable lifecycle/security tests. Retain physical iPhone Safari/Face ID and real PRF or hardware-backed evidence wherever required. No synthetic result substitutes for physical evidence.
+- Before adoption, run a controlled benchmark on identical synthetic scenarios and assertions, 30 runs per method, with pinned versions, same environment and exact source SHA. Compare median/p95 elapsed time, CPU, peak RAM, failure/flakiness, log volume and AI token consumption when measurable. Record unsupported cases, evidence provenance and assertion parity; do not claim gains until measured.
+- Reuse qualified artifacts where provenance and impact analysis permit; do not weaken or omit assertions, downgrade mandatory FUE/security/release gates, or classify missing/failed evidence as PASS.
+- This is an optimization candidate, not an authorization to run suspended/refused operations via another method. Preserve existing HOLDs and required approvals; synthetic isolated fixtures only, no patient data, no production changes, no Vercel deployment without separate explicit owner authorization.
+
 ## Documentation ownership
 
 - `ROADMAP.md` — forward work only.
