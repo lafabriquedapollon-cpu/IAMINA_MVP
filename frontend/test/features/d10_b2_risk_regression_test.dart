@@ -63,6 +63,7 @@ void main() {
   late List<String> selected;
   late Completer<MealAnalysisResult?> response;
   late int photoCalls;
+  late bool responseDelivered;
   final scope = PatientVaultScope.nativeDjango(734);
   const proposal = MealAnalysisResult(
     foods: <String>['pain complet', 'œuf'], confidence: 'high', fallback: false,
@@ -78,7 +79,6 @@ void main() {
       canUseVault: () => admitted.value, storage: storage,
     );
     selected = [];
-    response = Completer<MealAnalysisResult?>();
     photoCalls = 0;
     const foods = ['rice','rice','baghrir','msemen','egg',
       'whole_grain_bread','moroccan_bread','rfissa','harees'];
@@ -99,6 +99,10 @@ void main() {
   });
 
   Future<void> mount(WidgetTester tester) async {
+    // Bind the deferred response to the testWidgets FakeAsync zone, not setUp.
+    response = Completer<MealAnalysisResult?>();
+    responseDelivered = false;
+    unawaited(response.future.then<void>((_) { responseDelivered = true; }));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view.physicalSize = const Size(390,844);
     tester.view.devicePixelRatio = 1;
@@ -149,15 +153,17 @@ void main() {
     );
     for (var frame = 0; frame < 40; frame++) {
       await tester.pump(const Duration(milliseconds: 25));
-      if (button.evaluate().length == 1 &&
+      if (responseDelivered && button.evaluate().length == 1 &&
           tester.widget<OutlinedButton>(button).onPressed != null &&
           spinner.evaluate().isEmpty) {
         await tester.pump(const Duration(milliseconds: 25));
+        expect(responseDelivered, isTrue, reason: 'B2_PHOTO_DELIVERED');
         expect(spinner, findsNothing);
         expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
         return;
       }
     }
+    expect(responseDelivered, isTrue, reason: 'B2_PHOTO_FIXTURE_DELIVERY');
     fail('B2_PHOTO_COMPLETION: photo control remained busy or unavailable');
   }
 
@@ -170,6 +176,7 @@ void main() {
     expect(tester.widget<OutlinedButton>(key('meal-photo-button')).onPressed,
         isNull, reason: 'B2_PHOTO_STARTED');
     expect(response.isCompleted, isFalse);
+    expect(responseDelivered, isFalse);
     expect(selected, isEmpty);
   }
 
