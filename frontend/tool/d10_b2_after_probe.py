@@ -15,13 +15,15 @@ ROOT = (Path(os.environ["RUNNER_TEMP"]) / "d10-b1-web").resolve()
 PROOF = Path(os.environ["RUNNER_TEMP"]) / "d10-b1-proof"
 ENGINE = os.environ["D10_ENGINE"]
 SHA = os.environ["EXPECTED_SHA"]
-BASE = "2d1c1c57b6500cd1710e562355adff10a31d83f0"
+BASE = SHA
+PREVIOUS = "0ca144f47fd1a1653f8d71345b3d757bd379b70f"
 BEFORE = "7ddb058b352a3f1b42eec8c0e7873ac3a7947cab"
 TARGET = "073279754a79a13b6e388a67997f56100815d6c2a315d02bc8fefa4fc9d4b548"
 PROOF.mkdir(exist_ok=True)
 receipt = {"sha": SHA, "componentBase": BASE, "engine": ENGINE,
            "kind": "AFTER product component synthetic admission", "beforeSha": BEFORE,
-           "referenceSha256": TARGET, "cases": [], "adversarial": [], "verdict": "FAIL"}
+           "referenceSha256": TARGET, "previousAfterSha": PREVIOUS,
+           "cases": [], "adversarial": [], "verdict": "FAIL"}
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -200,6 +202,35 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
                     assert r["y"]>=card["y"]-1 and r["y"]+r["h"]<=card["y"]+card["h"]+1, (name,r,card)
             else:
                 assert not s["cardTexts"], s
+            # Check every observed existing meal-control target, including
+            # locked/manual-only cases. Horizontal rail clipping of the
+            # next chip is intentional scroll, not text truncation.
+            keys = s["keys"]
+            for key, rows in keys.items():
+                touch = key in ("meal-food-search", "meal-photo-button",
+                                "meal-food-search-clear", "meal-category-all") or (
+                    key.startswith("meal-favorite-") and
+                    any("enabled" in r for r in rows)) or (
+                    key.startswith("meal-category-") and key != "meal-category-rail"
+                    and not key.startswith("meal-category-label-"))
+                if touch:
+                    for r in rows:
+                        assert r["w"]>=48 and r["h"]>=48, (name,key,r)
+                if key.startswith("meal-category-label-"):
+                    for r in rows:
+                        assert r["exceeded"] is False, (name,key,r)
+                        rail = keys["meal-category-rail"][0]
+                        assert r["y"]>=rail["y"]-1 and r["y"]+r["h"]<=rail["y"]+rail["h"]+1,(key,r,rail)
+            search = keys["meal-food-search-label"][0]
+            assert search["exceeded"] is False and search["semanticsLabel"], (name,search)
+            if scale==2:
+                assert search["text"]=={"fr":"Rechercher","en":"Search","ar":"بحث"}[lang],search
+            if "meal-habitual-add-rice" in keys:
+                row=keys["meal-habitual-rice"][0]
+                button=keys["meal-habitual-add-rice"][0]
+                end_gap=(button["x"]-row["x"]) if lang=="ar" else (
+                    row["x"]+row["w"]-button["x"]-button["w"])
+                assert abs(end_gap-13)<=1, (name,end_gap,row,button)
         def top():
             if abs(state()["scrollOffset"]) > 0.5:
                 page.mouse.move(width-12, height/2)

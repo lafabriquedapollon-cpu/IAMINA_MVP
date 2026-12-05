@@ -285,6 +285,15 @@ class _MealCapturePanelState extends State<MealCapturePanel>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    // Short visible label at large scale, with the full accessible name.
+    final searchLabel = largeText
+        ? switch (locale.languageCode) {
+            'ar' => 'بحث',
+            'en' => 'Search',
+            _ => 'Rechercher',
+          }
+        : l10n.journalMealSearch;
     final selected = widget.selectedIds
         .map(mealFoodById)
         .whereType<MealFoodItem>()
@@ -358,14 +367,22 @@ class _MealCapturePanelState extends State<MealCapturePanel>
           }),
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            labelText: l10n.journalMealSearch,
-            hintText: l10n.journalMealSearchHint,
+            label: Text(
+              searchLabel,
+              key: const Key('meal-food-search-label'),
+              semanticsLabel: l10n.journalMealSearch,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            hintText: largeText ? null : l10n.journalMealSearchHint,
             prefixIcon: const Icon(Icons.search_rounded),
             suffixIcon: _query.isEmpty
                 ? null
                 : IconButton(
                     key: const Key('meal-food-search-clear'),
                     tooltip: l10n.cancel,
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    visualDensity: VisualDensity.standard,
                     onPressed: _clearSearch,
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -430,8 +447,8 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                   .where((item) => !favoriteIds.contains(item.id))
                   .take(5)
                   .toList(growable: false);
-              // B1-B.1: declared history only. Derived habits remain OFF
-              // until the explicit session opt-in UI is qualified.
+              // Directly declared recent records and explicit favorites only.
+              // Derived habits are shown solely by the guarded local card.
               if (favorites.isEmpty && recent.isEmpty) {
                 return const SizedBox.shrink();
               }
@@ -475,6 +492,10 @@ class _MealCapturePanelState extends State<MealCapturePanel>
           label: Text(l10n.journalMealPhoto),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(48),
+            visualDensity: VisualDensity.standard,
+            tapTargetSize: MaterialTapTargetSize.padded,
+            foregroundColor: AminaTheme.isDark(context)
+                ? AminaTheme.teal400 : AminaTheme.teal700,
             alignment: AlignmentDirectional.centerStart,
           ),
         ),
@@ -611,7 +632,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
           children: <Widget>[
             Icon(icon, size: 16, color: AminaTheme.accent(context)),
             const SizedBox(width: 6),
-            _subhead(title),
+            Expanded(child: _subhead(title)),
           ],
         ),
         const SizedBox(height: 7),
@@ -683,6 +704,8 @@ class _MealCapturePanelState extends State<MealCapturePanel>
     final favorite = _store != null &&
         identical(_mealSession?.current, _store) && _favoriteIds.contains(item.id);
     final accent = AminaTheme.accent(context);
+    final dark = AminaTheme.isDark(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
 
     return Material(
       key: key,
@@ -730,8 +753,8 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                     children: <Widget>[
                       Text(
                         item.plainLabelFor(locale),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: largeText ? null : 2,
+                        overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
                         style: TextStyle(
                           color: AminaTheme.textPrimary(context),
                           fontSize: 13,
@@ -744,8 +767,8 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                       const SizedBox(height: 2),
                       Text(
                         mealFoodCategoryLabel(item.category, locale),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: largeText ? null : 1,
+                        overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
                         style: TextStyle(
                           color: AminaTheme.textSecondary(context),
                           fontSize: 10.5,
@@ -761,11 +784,17 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                   onPressed: _canMutateFavorites
                       ? () => _toggleFavorite(item.id)
                       : null,
-                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                  visualDensity: VisualDensity.standard,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
                   icon: Icon(
                     favorite ? Icons.star_rounded : Icons.star_border_rounded,
                     color: favorite
-                        ? AminaTheme.accentAmber
+                        ? (dark ? AminaTheme.ambre400 : AminaTheme.ambre700)
                         : AminaTheme.textSecondary(context),
                     size: 21,
                   ),
@@ -775,7 +804,9 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                   width: 30,
                   height: 30,
                   decoration: BoxDecoration(
-                    color: selected ? accent : Colors.transparent,
+                    color: selected
+                        ? (dark ? AminaTheme.teal400 : AminaTheme.teal700)
+                        : Colors.transparent,
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: selected ? accent : AminaTheme.divider(context),
@@ -786,7 +817,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                     selected ? Icons.check_rounded : Icons.add_rounded,
                     size: 17,
                     color: selected
-                        ? Colors.white
+                        ? (dark ? AminaTheme.ink900 : Colors.white)
                         : AminaTheme.textSecondary(context),
                   ),
                 ),

@@ -218,6 +218,14 @@ class _PanelState extends State<_Panel> {
     String? phase;
     bool? controllerVisible;
     final cardTexts = <Map<String, Object?>>[];
+    RenderParagraph? paragraph(RenderObject? r) {
+      if (r is RenderParagraph) return r;
+      RenderParagraph? found;
+      r?.visitChildren((child) {
+        found ??= paragraph(child);
+      });
+      return found;
+    }
     void visit(Element e, {bool inCard = false}) {
       final w = e.widget;
       final inside = inCard || w is MealHabitsCard;
@@ -251,7 +259,11 @@ class _PanelState extends State<_Panel> {
               'x': p.dx, 'y': p.dy, 'w': render.size.width, 'h': render.size.height,
               if (item is IconButton) 'enabled': item.onPressed != null,
               if (item is OutlinedButton) 'enabled': item.onPressed != null,
-              if (item is Text) 'text': item.data,
+              if (item is Text) ...{
+                'text': item.data,
+                'semanticsLabel': item.semanticsLabel,
+                'exceeded': paragraph(render)?.didExceedMaxLines,
+              },
             });
           }
         }

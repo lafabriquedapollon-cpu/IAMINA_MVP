@@ -111,7 +111,8 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}"
 receipt = {"sha": os.environ["EXPECTED_SHA"], "experiment": "Actual MealCapturePanel raw CDP headed Chromium",
-           "componentBase": "2d1c1c57b6500cd1710e562355adff10a31d83f0",
+           "componentBase": os.environ["EXPECTED_SHA"],
+           "previousAfterSha": "0ca144f47fd1a1653f8d71345b3d757bd379b70f",
            "beforeSha": "7ddb058b352a3f1b42eec8c0e7873ac3a7947cab",
            "scope": "synthetic admission, real component, same-origin peer store",
            "synthetic": True, "storage": "FlutterSecureStorage", "trials": [],

@@ -86,17 +86,27 @@ class MealHabitsCard extends StatelessWidget {
         fontSize: 13, fontWeight: FontWeight.w600,
         color: AminaTheme.textPrimary(context),
       );
+      // Explicit foreground/border contrast instead of inheriting the
+      // bright accent used by the compact app-wide button theme.
+      final border = AminaTheme.isDark(context)
+          ? AminaTheme.dark300 : AminaTheme.teal700;
       final buttonStyle = OutlinedButton.styleFrom(
+        foregroundColor: AminaTheme.textPrimary(context),
+        disabledForegroundColor: AminaTheme.textSecondary(context),
+        side: BorderSide(color: border),
         minimumSize: const Size(48, 48),
         visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.padded,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-      );
+      ).copyWith(side: WidgetStateProperty.resolveWith((states) =>
+        BorderSide(color: states.contains(WidgetState.disabled)
+            ? AminaTheme.divider(context) : border),
+      ));
       final items = controller.items.map(mealFoodById).whereType<MealFoodItem>().toList();
       return Padding(
-        padding: const EdgeInsets.only(top: 5, bottom: 12),
+        padding: const EdgeInsets.only(top: 8, bottom: 12),
         child: Container(
           key: const Key('meal-habits-card'),
           padding: const EdgeInsets.all(12),
@@ -148,7 +158,7 @@ class MealHabitsCard extends StatelessWidget {
                     child: Container(
                       key: Key('meal-habitual-${item.id}'),
                       constraints: const BoxConstraints(minHeight: 64),
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
                         border: Border.all(color: AminaTheme.divider(context)),
                         borderRadius: BorderRadius.circular(12),
@@ -156,16 +166,19 @@ class MealHabitsCard extends StatelessWidget {
                       child: Row(
                         children: [
                           Expanded(child: Text(item.labelFor(locale), style: bodyStyle)),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Flexible(
-                            child: OutlinedButton(
-                              key: Key('meal-habitual-add-${item.id}'),
-                              style: buttonStyle,
-                              onPressed: () => unawaited(controller.select(
-                                item.id, () => onSelected(item.id),
-                              )),
-                              child: Text(_tr('Ajouter', 'Add', 'إضافة'),
-                                  textAlign: TextAlign.center),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: OutlinedButton(
+                                key: Key('meal-habitual-add-${item.id}'),
+                                style: buttonStyle,
+                                onPressed: () => unawaited(controller.select(
+                                  item.id, () => onSelected(item.id),
+                                )),
+                                child: Text(_tr('Ajouter', 'Add', 'إضافة'),
+                                    textAlign: TextAlign.center),
+                              ),
                             ),
                           ),
                         ],

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/data/meal_food_catalog.dart';
@@ -63,10 +65,41 @@ class FoodCategoryRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context);
-    final accent = AminaTheme.accent(context);
+    final dark = AminaTheme.isDark(context);
+    final accent = dark ? AminaTheme.teal400 : AminaTheme.teal700;
+    final selectedText = dark ? AminaTheme.ink900 : Colors.white;
+    final inherited = DefaultTextStyle.of(context).style;
+    final scaler = MediaQuery.textScalerOf(context);
+    // The horizontally scrollable rail does not truncate a full chip label.
+    // Measure text at the actual locale and scale before fixing its height.
+    double textHeight(String value, double size, FontWeight weight) {
+      final painter = TextPainter(
+        text: TextSpan(text: value, style: inherited.merge(
+          TextStyle(fontSize: size, fontWeight: weight),
+        )),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        locale: locale,
+      )..layout();
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    var contentHeight = math.max(
+      textHeight(_allLabel(locale), 12, FontWeight.w700),
+      textHeight('✦', 15, inherited.fontWeight ?? FontWeight.w400),
+    );
+    for (final category in primaryCategories) {
+      contentHeight = math.max(contentHeight, math.max(
+        textHeight(mealFoodCategoryLabel(category, locale), 12, FontWeight.w700),
+        textHeight(_visual(category), 15, inherited.fontWeight ?? FontWeight.w400),
+      ));
+    }
+    final railHeight = math.max(48.0, contentHeight + 12).ceilToDouble();
 
     return SizedBox(
-      height: 46,
+      height: railHeight,
       child: ListView.separated(
         key: const Key('meal-category-rail'),
         scrollDirection: Axis.horizontal,
@@ -116,9 +149,10 @@ class FoodCategoryRail extends StatelessWidget {
                       const SizedBox(width: 7),
                       Text(
                         label,
+                        key: Key('meal-category-label-${category?.name ?? 'all'}'),
                         style: TextStyle(
                           color: active
-                              ? Colors.white
+                              ? selectedText
                               : AminaTheme.textPrimary(context),
                           fontSize: 12,
                           fontWeight: active
