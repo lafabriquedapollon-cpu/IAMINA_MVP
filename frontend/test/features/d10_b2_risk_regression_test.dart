@@ -141,12 +141,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // Wait for photo-specific completion, not global animation quiescence.
+  Future<void> finishPhoto(WidgetTester tester) async {
+    final button = key('meal-photo-button');
+    final spinner = find.descendant(
+      of: button, matching: find.byType(CircularProgressIndicator),
+    );
+    for (var frame = 0; frame < 40; frame++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      if (button.evaluate().length == 1 &&
+          tester.widget<OutlinedButton>(button).onPressed != null &&
+          spinner.evaluate().isEmpty) {
+        await tester.pump(const Duration(milliseconds: 25));
+        expect(spinner, findsNothing);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+        return;
+      }
+    }
+    fail('B2_PHOTO_COMPLETION: photo control remained busy or unavailable');
+  }
+
   Future<void> startPhoto(WidgetTester tester) async {
     await tester.ensureVisible(key('meal-photo-button'));
     await tester.tap(key('meal-photo-button'));
     // Spinner is intentionally running; pumpAndSettle would be invalid.
     await tester.pump();
     expect(photoCalls, 1);
+    expect(tester.widget<OutlinedButton>(key('meal-photo-button')).onPressed,
+        isNull, reason: 'B2_PHOTO_STARTED');
     expect(response.isCompleted, isFalse);
     expect(selected, isEmpty);
   }
@@ -171,7 +193,7 @@ void main() {
           expect(identical(session.current, before), isFalse);
         }
         response.complete(proposal);
-        await tester.pumpAndSettle();
+        await finishPhoto(tester);
         // A late suggestion must not be exposed or selectable. Failure is a
         // real product-panel finding, not an expected-failure waiver.
         expect(selected, isEmpty);
@@ -189,11 +211,13 @@ void main() {
     try {
       await startPhoto(tester);
       response.complete(proposal);
-      await tester.pumpAndSettle();
+      await finishPhoto(tester);
       expect(key('meal-photo-proposal'), findsOneWidget);
       expect(selected, isEmpty);
       photoAllowed.value = false;
-      await tester.pumpAndSettle();
+      // Consent is a synchronous widget input; flush its rebuild explicitly.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(key('meal-photo-proposal'), findsNothing,
           reason: 'B2_PHOTO_STALE_PROPOSAL');
       expect(selected, isEmpty);
