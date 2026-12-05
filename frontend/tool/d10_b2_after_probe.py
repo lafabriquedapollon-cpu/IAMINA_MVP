@@ -56,29 +56,65 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
     ctx.route("**/*", guard)
     pending = set()
     item["requestFailures"] = []
+    item["manifestCancellations"] = []
+    item["manifestAttestations"] = {}
+    page_names = {}
+    manifest_path = "/assets/FontManifest.json"
+    manifest_sha = hashlib.sha256((ROOT / manifest_path.lstrip("/")).read_bytes()).hexdigest()
     ctx.on("request", lambda req: pending.add(req))
     ctx.on("requestfinished", lambda req: pending.discard(req))
     def request_failed(req):
         pending.discard(req)
-        item["requestFailures"].append({"path": urlsplit(req.url).path,
-                                        "reason": req.failure})
+        failure = {"path": urlsplit(req.url).path, "reason": req.failure}
+        # A canceled browser read of this exact public static asset is not
+        # proof that the asset is missing. Preserve the event, and require
+        # a successful byte-for-byte read from the same page below.
+        if (ENGINE == "chromium" and req.url == origin + manifest_path
+                and req.method == "GET" and req.failure == "net::ERR_ABORTED"):
+            try:
+                name = page_names.get(req.frame.page)
+            except Exception:
+                name = None
+            if name is not None:
+                item["manifestCancellations"].append({**failure, "page": name})
+                return
+        item["requestFailures"].append(failure)
     ctx.on("requestfailed", request_failed)
     ctx.on("response", lambda res: item["requestFailures"].append(
         {"path": urlsplit(res.url).path, "status": res.status}) if res.status >= 400 else None)
     def pending_paths():
         return sorted(urlsplit(req.url).path for req in pending)
     peer = None
-    def new_page():
+    def new_page(name):
         p = ctx.new_page()
+        page_names[p] = name
         p.on("pageerror", lambda e: item["errors"].append(str(e)[:1000]))
         p.on("websocket", lambda _: item["blocked"].append({"type": "websocket"}))
         return p
-    page = new_page()
+    def attest_manifest(p, name):
+        result = p.evaluate("""async path => {
+          const response = await fetch(path, {cache:'no-store'});
+          const bytes = await response.arrayBuffer();
+          const digest = await crypto.subtle.digest('SHA-256', bytes);
+          return {status:response.status, sha256:Array.from(new Uint8Array(digest),
+            b=>b.toString(16).padStart(2,'0')).join(''), bytes:bytes.byteLength};
+        }""", manifest_path)
+        assert result["status"] == 200 and result["sha256"] == manifest_sha and result["bytes"] > 0, result
+        item["manifestAttestations"][name] = result
+
+    def check_requests():
+        assert not item["blocked"] and not item["errors"] and not item["requestFailures"], item
+        for event in item["manifestCancellations"]:
+            attestation = item["manifestAttestations"].get(event["page"], {})
+            assert attestation.get("status") == 200 and attestation.get("sha256") == manifest_sha, event
+
+    page = new_page("panel")
     try:
         if mode in ("peer", "missed"):
-            peer = new_page()
+            peer = new_page("peer")
             peer.goto(origin + "/?peer=1")
             peer.wait_for_function("typeof d10AfterPeerRevoke === 'function'", timeout=90000)
+            attest_manifest(peer, "peer")
             if mode == "missed":
                 page.add_init_script("""(() => {
                   const Native = window.BroadcastChannel;
@@ -97,13 +133,15 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
         page.wait_for_function("typeof d10PanelRead === 'function' || typeof d10PanelStartupError === 'string'", timeout=90000)
         assert not page.evaluate("typeof d10PanelStartupError === 'string'"), page.evaluate("window.d10PanelStartupError")
         assert page.evaluate("window.isSecureContext && !!crypto.subtle && !!navigator.locks")
+        attest_manifest(page, "panel")
         seeded = scenario != "empty"
         labels = {
-            "fr": {"off":"Désactivées", "on":"Activées", "pending":"Arrêt en cours…", "error":"Arrêt non confirmé"},
-            "en": {"off":"Off", "on":"On", "pending":"Stopping…", "error":"Stop not confirmed"},
-            "ar": {"off":"متوقفة", "on":"مفعّلة", "pending":"جارٍ الإيقاف…", "error":"الإيقاف غير مؤكد"},
+            "fr": {"off":"Désactivées", "on":"Activées", "pending":"Arrêt en cours…", "error":"Arrêt non confirmé", "unavailable":"Désactivées"},
+            "en": {"off":"Off", "on":"On", "pending":"Stopping…", "error":"Stop not confirmed", "unavailable":"Off"},
+            "ar": {"off":"متوقفة", "on":"مفعّلة", "pending":"جارٍ الإيقاف…", "error":"الإيقاف غير مؤكد", "unavailable":"متوقفة"},
         }[lang]
-        predicate = """({phase,seeded,status,selection,top}) => {
+        retry_label = {"fr":"Réessayer la vérification", "en":"Retry checking", "ar":"إعادة محاولة التحقق"}[lang]
+        predicate = """({phase,seeded,status,selection,top,retryLabel}) => {
           const s=JSON.parse(d10PanelRead()); const k=s.keys;
           const locked=phase==='locked', on=phase==='on';
           const card=!!k['meal-habits-card'];
@@ -122,8 +160,9 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
              rice!==(on&&seeded&&!selection.includes('rice')) ||
              habitRows.length!==(rice?1:0)) return false;
           if(!selection.length && (favorite!==seeded || recent!==seeded)) return false;
-          if(status!==null && k['meal-habits-status']?.[0]?.text!==status) return false;
+          if(k['meal-habits-status']?.[0]?.text!==status) return false;
           if(!action || action.enabled!==(phase!=='stopping')) return false;
+          if(phase==='unavailable' && !s.cardTexts.some(t=>t.text===retryLabel)) return false;
           if(on && !seeded && !k['meal-habits-empty']) return false;
           if(phase==='stopping' && (!s.writeWaiting || !s.withdrawalUnconfirmed)) return false;
           if(phase==='stopUnconfirmed' && (s.writeWaiting || !s.withdrawalUnconfirmed)) return false;
@@ -131,8 +170,9 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
         }"""
         def args(name, selection=None, top=False):
             phase = {"pending":"stopping", "error":"stopUnconfirmed"}.get(name, name)
-            return dict(phase=phase, seeded=seeded, status=labels.get(name),
-                        selection=selection or [], top=top)
+            status = "" if name == "locked" else labels[name]
+            return dict(phase=phase, seeded=seeded, status=status,
+                        selection=selection or [], top=top, retryLabel=retry_label)
         def state():
             return page.evaluate("JSON.parse(d10PanelRead())")
         def frame():
@@ -144,7 +184,7 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
             # sides of capture. Do not race the next periodic revalidation.
             assert s["errors"] == 0
             assert s["direction"] == ("rtl" if lang == "ar" else "ltr") and s["scale"] == scale
-            assert not item["blocked"] and not item["errors"] and not item["requestFailures"], item
+            check_requests()
             for key in ("meal-habits-action", "meal-habitual-add-rice"):
                 if key in s["keys"]:
                     assert len(s["keys"][key]) == 1
@@ -312,7 +352,7 @@ def run_case(browser, lang, width, height, scale, theme, scenario, mode="matrix"
             item["lateActivationDenied"]=True
         else:
             raise AssertionError(mode)
-        assert not item["blocked"] and not item["errors"] and not item["requestFailures"],item
+        check_requests()
         item["finalObservation"]=state()
         item["verdict"]="PASS"
         print("PASS",label,mode,flush=True)
