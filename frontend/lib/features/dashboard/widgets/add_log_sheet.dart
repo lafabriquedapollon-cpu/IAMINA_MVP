@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -726,7 +725,9 @@ class AddLogSheetState extends State<AddLogSheet> {
       // A lost acknowledgement retains exactly the same immutable snapshot.
       // A retry may not select another database or create a new UUID.
       if (!mounted || !identical(context.read<AppDatabase>(), db) ||
-          !identical(_pendingDb, db)) return;
+          !identical(_pendingDb, db)) {
+        return;
+      }
       await db.saveManualLogOnce(_pendingSave!);
       if (!mounted || !identical(context.read<AppDatabase>(), db)) return;
       final receipt = _pendingReceipt!;
