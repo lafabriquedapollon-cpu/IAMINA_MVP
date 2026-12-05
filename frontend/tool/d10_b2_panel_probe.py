@@ -53,6 +53,19 @@ def run_case(browser, lang, width, height, scale, theme, scenario):
     page = ctx.new_page()
     page.on("pageerror", lambda e: item["errors"].append(str(e)[:1000]))
     page.on("websocket", lambda _: item["blocked"].append({"type": "websocket"}))
+    pending = set()
+    item["requestFailures"] = []
+    page.on("request", lambda req: pending.add(req))
+    page.on("requestfinished", lambda req: pending.discard(req))
+    def request_failed(req):
+        pending.discard(req)
+        item["requestFailures"].append({"path": urlsplit(req.url).path,
+                                        "reason": req.failure})
+    page.on("requestfailed", request_failed)
+    page.on("response", lambda res: item["requestFailures"].append(
+        {"path": urlsplit(res.url).path, "status": res.status}) if res.status >= 400 else None)
+    def pending_paths():
+        return sorted(urlsplit(req.url).path for req in pending)
     try:
         page.goto(origin + "/?" + urlencode(dict(lang=lang, scale=scale, theme=theme, scenario=scenario)))
         page.wait_for_function("typeof d10PanelRead === 'function' || typeof d10PanelStartupError === 'string'", timeout=90000)
@@ -70,16 +83,39 @@ def run_case(browser, lang, width, height, scale, theme, scenario):
             }""", arg={"admitted": admitted, "seeded": scenario != "empty"}, timeout=30000)
         def shot(name, admitted):
             wait(admitted)
-            page.wait_for_load_state("networkidle")
-            page.evaluate("() => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
-            s = state()
+            # A worker-backed SQLite connection can outlive a rendered page.
+            # Do not use Playwright's generic networkidle as a rendering oracle.
+            # Require three consecutive identical images AND component states.
+            previous = None
+            stable = 0
+            samples = []
+            for attempt in range(12):
+                wait(admitted)
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+                before = state()
+                raw = page.screenshot(animations="disabled", timeout=10000)
+                s = state()
+                digest = hashlib.sha256(raw).hexdigest()
+                same_state = before == s
+                signature = (digest, json.dumps(s, sort_keys=True))
+                stable = (stable + 1 if signature == previous else 1) if same_state else 0
+                previous = signature if same_state else None
+                samples.append({"sha256": digest, "sameState": same_state,
+                                "consecutive": stable, "pendingPaths": pending_paths()})
+                if stable >= 3:
+                    break
+                page.wait_for_timeout(250)
+            item.setdefault("stability", {})[name] = samples
+            assert stable >= 3, ("unstable render", name, samples)
+            assert s["admitted"] == admitted and "meal-food-search" in s["keys"], s
+            assert bool(s["keys"].get("meal-favorite-row-egg")) == (admitted and scenario != "empty"), s
+            assert any(k.startswith("meal-history-") for k in s["keys"]) == (admitted and scenario != "empty"), s
             assert s["errors"] == 0 and s["enabledHint"] is False and s["selected"] == [], s
             assert s["direction"] == ("rtl" if lang == "ar" else "ltr") and s["scale"] == scale, s
             assert not any(k.startswith("meal-habitual-") for k in s["keys"]), s
-            assert not item["blocked"] and not item["errors"], item
+            assert not item["blocked"] and not item["errors"] and not item["requestFailures"], item
             path = PROOF / f"{label}-{name}.png"
-            page.screenshot(path=str(path), animations="disabled", timeout=20000)
-            raw = path.read_bytes()
+            path.write_bytes(raw)
             assert raw[:8] == b"\x89PNG\r\n\x1a\n"
             assert struct.unpack(">II", raw[16:24]) == (width, height)
             item["frames"].append({"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
@@ -90,6 +126,7 @@ def run_case(browser, lang, width, height, scale, theme, scenario):
         assert page.evaluate("d10PanelAdmission(true)")
         wait(True)
         assert state()["enabledHint"] is False
+        assert not item["blocked"] and not item["errors"] and not item["requestFailures"], item
         item["verdict"] = "PASS"
         print("PASS", label, flush=True)
     except Exception:
