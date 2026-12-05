@@ -153,19 +153,28 @@ try:
         stage("real_onboarding")
         click_role("checkbox",LANG_LABEL,True)
         country=page.get_by_role("textbox",name=COUNTRY_SEARCH,exact=True)
-        country.click(timeout=25000)
-        # Flutter semantics may replace the textbox after focus. Verify the
-        # actual browser editing target, then send real keyboard input without
-        # re-resolving the pre-focus accessibility locator.
-        page.wait_for_function("""() => {
-            const el = document.activeElement;
-            return !!el && (el.tagName === 'INPUT' ||
-                el.tagName === 'TEXTAREA' || el.isContentEditable);
-        }""", timeout=10000)
-        if COUNTRY_LABEL.isascii():
-            page.keyboard.type(COUNTRY_LABEL,delay=100)
+        if (LANG,WIDTH,HEIGHT)==("fr",390,844):
+            # Flutter owns focus; DOM activeElement alone is not an oracle.
+            # Use the existing key geometry and actual pointer events, not
+            # semantics locator re-resolution or controller mutation.
+            try:
+                click_key("onboarding-country-search")
+                wait("s.countryFocused===true",timeout=10000)
+                receipt["countryInput"]={"flutterFocus":True}
+                page.keyboard.type(COUNTRY_LABEL,delay=100)
+                wait("s.countryQueryMatches===true",timeout=10000)
+                receipt["countryInput"]["queryMatches"]=True
+            except Exception:
+                receipt["countryInputFailureState"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-country-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
         else:
-            page.keyboard.insert_text(COUNTRY_LABEL)
+            country.click(timeout=25000)
+            if COUNTRY_LABEL.isascii():
+                country.press_sequentially(COUNTRY_LABEL,delay=100)
+            else:
+                page.keyboard.insert_text(COUNTRY_LABEL)
         click_role("button",COUNTRY_LABEL,True)
         click_role("checkbox","mg/dL",True)
         click_role("button",START_LABEL,True)

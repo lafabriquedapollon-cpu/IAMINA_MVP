@@ -53,6 +53,8 @@ Map<String, Object?> observe() {
   List<String> selected = [];
   String? locale;
   String? direction;
+  bool countryFocused = false;
+  bool countryQueryMatches = false;
   void visit(Element e) {
     final w = e.widget;
     if (w is Offstage && w.offstage) return;
@@ -66,6 +68,20 @@ Map<String, Object?> observe() {
       direction = Directionality.of(e).name;
     }
     if (w is MealHabitsCard) phase = w.controller.phase.name;
+    // Observe the real EditableText inside the keyed country dropdown.
+    // Do not export arbitrary field text or mutate the focus/controller.
+    if (w is DropdownMenu && w.key == const Key('onboarding-country-search')) {
+      void inspectCountry(Element child) {
+        final field = child.widget;
+        if (field is EditableText) {
+          countryFocused = countryFocused || field.focusNode.hasFocus;
+          countryQueryMatches = countryQueryMatches ||
+              field.controller.text == 'Maroc';
+        }
+        child.visitChildren(inspectCountry);
+      }
+      e.visitChildren(inspectCountry);
+    }
     final k = w.key;
     if (k is ValueKey<String> && (k.value.startsWith('meal-') ||
         k.value.startsWith('app-lock-') || k.value.startsWith('onboarding-') ||
@@ -99,6 +115,7 @@ Map<String, Object?> observe() {
     'panelAdmitted': panelAdmitted, 'scopeMatches': scopeMatches,
     'photoAllowed': photoAllowed, 'phase': phase,
     'selected': selected, 'locale': locale, 'direction': direction, 'keys': keys,
+    'countryFocused': countryFocused, 'countryQueryMatches': countryQueryMatches,
   };
 }
 

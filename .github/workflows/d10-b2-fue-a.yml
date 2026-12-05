@@ -1,4 +1,4 @@
-name: IAMINA D10 B2-B2-C1 responsive actual Web qualification
+name: IAMINA D10 B2-B2-C1-R2 FR mobile diagnostic only
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -9,54 +9,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Diagnostic only: retain full baseline matrix in afffe4b.
+        # Restore all nine cases and component gate after this case passes.
         include:
-          - gate: component-risks
-            case: component-risks
           - gate: actual-local-chromium
-            case: en-390x844
-            lang: en
-            width: '390'
-            height: '844'
-          - gate: actual-local-chromium
-            case: fr-390x844
+            case: fr-390x844-diagnostic
             lang: fr
             width: '390'
             height: '844'
-          - gate: actual-local-chromium
-            case: ar-390x844
-            lang: ar
-            width: '390'
-            height: '844'
-          - gate: actual-local-chromium
-            case: en-768x1024
-            lang: en
-            width: '768'
-            height: '1024'
-          - gate: actual-local-chromium
-            case: fr-768x1024
-            lang: fr
-            width: '768'
-            height: '1024'
-          - gate: actual-local-chromium
-            case: ar-768x1024
-            lang: ar
-            width: '768'
-            height: '1024'
-          - gate: actual-local-chromium
-            case: en-1440x1000
-            lang: en
-            width: '1440'
-            height: '1000'
-          - gate: actual-local-chromium
-            case: fr-1440x1000
-            lang: fr
-            width: '1440'
-            height: '1000'
-          - gate: actual-local-chromium
-            case: ar-1440x1000
-            lang: ar
-            width: '1440'
-            height: '1000'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
