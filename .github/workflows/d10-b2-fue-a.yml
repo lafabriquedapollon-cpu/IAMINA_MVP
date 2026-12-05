@@ -1,4 +1,4 @@
-name: IAMINA D10 B2-B2-C2-B local habits after edit and delete
+name: IAMINA D10 B2-B2-C2-C keyboard and WebKit admission boundary
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -9,19 +9,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # C2 targeted mobile lifecycle; full C1 matrix preserved in 75d0332.
+        # Independent gates so a keyboard or engine failure does not hide
+        # other evidence. WebKit covers pre-admission only.
         include:
           - gate: actual-local-chromium
-            case: fr-390x844-habits
+            case: fr-390x844-keyboard-habits
             lang: fr
             width: '390'
             height: '844'
+            engine: chromium
+            lifecycle: '1'
+            habits: '1'
+            keyboard: '1'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-390x844-country-keyboard
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '1'
+          - gate: actual-local-webkit
+            case: fr-390x844-webkit-pre-admission
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: webkit
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
       EXPECTED_SHA: ${{ github.sha }}
-      D10_LIFECYCLE: '1'
-      D10_HABITS: '1'
+      D10_LIFECYCLE: ${{ matrix.lifecycle }}
+      D10_HABITS: ${{ matrix.habits }}
+      D10_ENGINE: ${{ matrix.engine }}
+      D10_KEYBOARD: ${{ matrix.keyboard }}
+      D10_COUNTRY_KEYBOARD: ${{ matrix.country_keyboard }}
       D10_LANG: ${{ matrix.lang }}
       D10_WIDTH: ${{ matrix.width }}
       D10_HEIGHT: ${{ matrix.height }}
@@ -64,7 +93,7 @@ jobs:
           flutter analyze --no-pub lib/features/journal/widgets/meal_capture_panel.dart lib/services/consent_service.dart lib/features/dashboard/widgets/add_log_sheet.dart test/features/d10_b2_risk_regression_test.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/analyze.log"
           flutter test --no-pub --reporter expanded test/features/d10_b2_risk_regression_test.dart test/features/meal_capture_panel_test.dart test/services/consent_service_test.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/risk-tests.log"
       - name: Compile real application entrypoint with read-only observation
-        if: matrix.gate == 'actual-local-chromium'
+        if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -84,7 +113,7 @@ jobs:
           test -s "$RUNNER_TEMP/d10-b2-actual-web/sqlite3.wasm"
           git diff --exit-code -- pubspec.lock
       - name: Stage attested local fonts and browser
-        if: matrix.gate == 'actual-local-chromium'
+        if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
         run: |
           set -euo pipefail
           ln -s "$RUNNER_TEMP/d10-b2-actual-web" "$RUNNER_TEMP/d9-a-web"
@@ -92,9 +121,9 @@ jobs:
           python3 frontend/tool/d9_b_prepare_fonts.py
           python3 -m venv "$RUNNER_TEMP/d10-b2-venv"
           "$RUNNER_TEMP/d10-b2-venv/bin/python" -m pip install playwright==1.55.0
-          "$RUNNER_TEMP/d10-b2-venv/bin/python" -m playwright install --with-deps chromium
+          "$RUNNER_TEMP/d10-b2-venv/bin/python" -m playwright install --with-deps "$D10_ENGINE"
       - name: Real app local enrollment and meal capture
-        if: matrix.gate == 'actual-local-chromium'
+        if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/d10-b2-venv/bin/python" frontend/tool/d10_b2_actual_app_probe.py

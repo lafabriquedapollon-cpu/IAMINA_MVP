@@ -32,6 +32,13 @@ LIFECYCLE = os.environ.get("D10_LIFECYCLE","0") == "1"
 assert not LIFECYCLE or (LANG,WIDTH,HEIGHT)==("fr",390,844)
 HABITS = os.environ.get("D10_HABITS","0") == "1"
 assert not HABITS or LIFECYCLE
+ENGINE = os.environ.get("D10_ENGINE","chromium")
+KEYBOARD = os.environ.get("D10_KEYBOARD","0") == "1"
+COUNTRY_KEYBOARD = os.environ.get("D10_COUNTRY_KEYBOARD","0") == "1"
+assert ENGINE in ("chromium","webkit")
+assert not KEYBOARD or (HABITS and ENGINE=="chromium")
+assert not COUNTRY_KEYBOARD or (not LIFECYCLE and not HABITS and ENGINE=="chromium" and LANG=="fr")
+assert ENGINE!="webkit" or (not LIFECYCLE and not HABITS and not KEYBOARD and not COUNTRY_KEYBOARD)
 receipt = {"sha": SHA, "base": "49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c",
            "kind": "actual application boot + real local enrollment/lock, Chromium",
            "locale": LANG, "viewport": [WIDTH,HEIGHT], "steps": [], "frames": [],
@@ -49,7 +56,10 @@ origin = f"http://localhost:{server.server_port}"
 
 try:
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = (pw.chromium if ENGINE=="chromium" else pw.webkit).launch(headless=True)
+        receipt["engine"]=ENGINE
+        receipt["browserVersion"]=browser.version
+        receipt["kind"]="actual local application; "+ENGINE
         ctx = browser.new_context(viewport={"width":WIDTH,"height":HEIGHT},
                                   locale={"en":"en-US","fr":"fr-FR","ar":"ar-MA"}[LANG],device_scale_factor=1,
                                   service_workers="block",accept_downloads=False)
@@ -68,12 +78,13 @@ try:
                 receipt["blocked"].append({"host":u.hostname,"path":u.path,"method":req.method})
                 route.abort()
         ctx.route("**/*",guard)
-        cdp=ctx.new_cdp_session(page)
-        cdp.send("WebAuthn.enable",{"enableUI":False})
-        auth=cdp.send("WebAuthn.addVirtualAuthenticator",{"options":{
-            "protocol":"ctap2","transport":"internal","hasResidentKey":True,
-            "hasUserVerification":True,"isUserVerified":True,"automaticPresenceSimulation":True
-        }})["authenticatorId"]
+        if ENGINE=="chromium":
+            cdp=ctx.new_cdp_session(page)
+            cdp.send("WebAuthn.enable",{"enableUI":False})
+            auth=cdp.send("WebAuthn.addVirtualAuthenticator",{"options":{
+                "protocol":"ctap2","transport":"internal","hasResidentKey":True,
+                "hasUserVerification":True,"isUserVerified":True,"automaticPresenceSimulation":True
+            }})["authenticatorId"]
         def observe():
             return page.evaluate("JSON.parse(d10ActualRead())")
         def wait(expr,timeout=30000):
@@ -122,6 +133,23 @@ try:
                 page.keyboard.type(value,delay=55)
             else:
                 page.keyboard.insert_text(value)
+        def is_focused(key):
+            rows=observe()["keys"].get(key,[])
+            return len(rows)==1 and rows[0].get("keyboardFocused",False)
+        def tab_to(key):
+            # Bounded real keyboard traversal, never direct DOM/Flutter focus.
+            trail=[]
+            for attempt in range(80):
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(100)
+                state=observe()
+                trail.append(sorted(k for k,rows in state["keys"].items()
+                                    if any(r.get("keyboardFocused",False) for r in rows)))
+                if is_focused(key):
+                    receipt.setdefault("keyboardTraversal",[]).append({"target":key,"tabs":attempt+1,"trail":trail})
+                    return
+            receipt.setdefault("keyboardTraversal",[]).append({"target":key,"tabs":80,"trail":trail})
+            raise AssertionError("keyboard could not reach "+key)
         def capture(name):
             # Exact PNG and observation, not a visual score.
             s=observe()
@@ -141,6 +169,46 @@ try:
         assert records()=={"denied":True}
         capture("01-guest")
         pass_step("fresh_guest")
+        if ENGINE=="webkit":
+            # Native platform capability only; no CDP, fake credential,
+            # skip-lock action, fixture or injected authentication.
+            stage("webkit_guest_protected_route")
+            navigate("/ajouter")
+            page.wait_for_url(re.compile("/login"),timeout=30000)
+            wait("s.ready&&!s.authenticated&&!s.localAdmitted&&!s.audit&&!s.remote")
+            assert records()=={"denied":True}
+            capture("02-webkit-guest-denied")
+            pass_step("webkit_guest_protected_route")
+            stage("webkit_local_enrollment_lock_gate")
+            click_role("button",re.compile(r"Continue without an account|Continuer sans compte|المتابعة بدون حساب",re.I))
+            wait("s.authenticated&&!s.remote&&!s.localAdmitted&&!!s.keys['app-lock-activate']")
+            capability=page.evaluate("""async()=>({
+              secureContext:window.isSecureContext,
+              publicKeyCredential:typeof PublicKeyCredential!=="undefined",
+              uvpa:typeof PublicKeyCredential!=="undefined"&&typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable==="function"
+                ? await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(()=>false):false
+            })""")
+            receipt["webkitCapability"]=capability
+            assert records()=={"denied":True}
+            if not capability["uvpa"]:
+                wait("s.keys['app-lock-activate']?.[0]?.enabled===false")
+            capture("03-webkit-lock-gate")
+            pass_step("webkit_local_enrollment_lock_gate")
+            stage("webkit_protected_route_requires_lock")
+            navigate("/ajouter")
+            page.wait_for_url(re.compile("/app-lock/setup"),timeout=30000)
+            wait("s.authenticated&&!s.localAdmitted&&!s.configured&&!s.remote&&!!s.keys['app-lock-activate']")
+            assert records()=={"denied":True}
+            assert not observe()["keys"].get("meal-habits-card")
+            capture("04-webkit-admission-denied")
+            pass_step("webkit_protected_route_requires_lock")
+            receipt["webkit"]="PRE_ADMISSION_PASS"
+            receipt["webkitFullAdmission"]="NOT_RUN_NO_PLATFORM_AUTHENTICATOR_EXERCISED"
+            assert len(receipt["steps"])==4 and len(receipt["frames"])==4
+            receipt["verdict"]="PASS"
+            ctx.close()
+            browser.close()
+            raise SystemExit(0)
         stage("local_enrollment_and_webauthn")
         click_role("button",re.compile(r"Continue without an account|Continuer sans compte|المتابعة بدون حساب",re.I))
         wait("s.authenticated&&!s.remote&&!s.localAdmitted&&!!s.keys['app-lock-activate']")
@@ -157,7 +225,28 @@ try:
         stage("real_onboarding")
         click_role("checkbox",LANG_LABEL,True)
         country=page.get_by_role("textbox",name=COUNTRY_SEARCH,exact=True)
-        if (LANG,WIDTH,HEIGHT)==("fr",390,844):
+        if COUNTRY_KEYBOARD:
+            # Independent diagnostic, after selecting the language. No
+            # pointer fallback: failed keyboard search remains a RED result.
+            try:
+                tab_to("onboarding-country-search")
+                wait("s.countryFocused===true")
+                capture("02-country-keyboard-focus")
+                page.keyboard.press("ControlOrMeta+a")
+                page.keyboard.insert_text("Maroc")
+                wait("s.countryQueryMatches===true")
+                page.get_by_role("button",name=COUNTRY_LABEL,exact=True).wait_for(timeout=10000)
+                capture("03-country-keyboard-query")
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                wait("s.countryQueryMatches===true")
+                receipt["countryInput"]={"keyboardSearch":"PASS","keyboardSelectionAttempt":True}
+            except Exception:
+                receipt["countryKeyboardFailure"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-country-keyboard-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
+        elif (LANG,WIDTH,HEIGHT)==("fr",390,844):
             # R2 evidence: click opens the actual menu but Flutter field
             # remains unfocused. Keep keyboard search as a separate RED
             # finding, and test the legitimate pointer-based country choice.
@@ -193,7 +282,8 @@ try:
                 country.press_sequentially(COUNTRY_LABEL,delay=100)
             else:
                 page.keyboard.insert_text(COUNTRY_LABEL)
-        click_role("button",COUNTRY_LABEL,True)
+        if not COUNTRY_KEYBOARD:
+            click_role("button",COUNTRY_LABEL,True)
         if (LANG,WIDTH,HEIGHT)==("fr",390,844):
             wait("s.countryQueryMatches===true",timeout=10000)
             receipt["countryInput"]["selectedLabelMatches"]=True
@@ -204,6 +294,13 @@ try:
         assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]}
         capture("02-dashboard")
         pass_step("real_onboarding")
+        if COUNTRY_KEYBOARD:
+            receipt["countryInput"]["onboardingCompleted"]=True
+            assert len(receipt["steps"])==3 and len(receipt["frames"])==4
+            receipt["verdict"]="PASS"
+            ctx.close()
+            browser.close()
+            raise SystemExit(0)
         stage("actual_add_log_initial_off")
         navigate("/ajouter")
         wait("s.localAdmitted&&!!s.keys['glucose-input']&&!!s.keys['add-meal-button']")
@@ -528,6 +625,43 @@ try:
                 receipt["habitsFailureState"]=observe()
                 receipt["habitsFailureRecords"]=records()
                 page.screenshot(path=str(PROOF/"diagnostic-habits-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
+        if KEYBOARD:
+            try:
+                stage("keyboard_habits_activation")
+                tab_to("meal-habits-action")
+                capture("18-keyboard-off-focus")
+                page.keyboard.press("Shift+Tab")
+                page.wait_for_timeout(150)
+                assert not is_focused("meal-habits-action"),observe()
+                page.keyboard.press("Tab")
+                wait("s.keys['meal-habits-action']?.[0]?.keyboardFocused===true")
+                page.keyboard.press("Enter")
+                wait("s.phase==='on'&&!!s.keys['meal-habitual-add-rice']&&s.selected.length===0")
+                assert habitual_keys()==["meal-habitual-add-rice"]
+                capture("19-keyboard-on")
+                pass_step("keyboard_habits_activation")
+                stage("keyboard_habit_selection")
+                tab_to("meal-habitual-add-rice")
+                capture("20-keyboard-rice-focus")
+                page.keyboard.press("Enter")
+                wait("s.phase==='on'&&JSON.stringify(s.selected)==='[\\\"rice\\\"]'&&!s.keys['meal-habitual-add-rice']")
+                assert verify_history()==receipt["habitsHistory"]
+                pass_step("keyboard_habit_selection")
+                stage("keyboard_habits_stop")
+                tab_to("meal-habits-action")
+                page.keyboard.press("Space")
+                wait("s.phase==='off'&&!!s.keys['meal-habits-action']?.[0]?.enabled&&!s.keys['meal-habits-heading']")
+                assert observe()["selected"]==["rice"] and not habitual_keys()
+                assert verify_history()==receipt["habitsHistory"]
+                capture("21-keyboard-off")
+                pass_step("keyboard_habits_stop")
+                assert len(receipt["steps"])==19 and len(receipt["frames"])==21
+                receipt["keyboardHabits"]="PASS"
+            except Exception:
+                receipt["keyboardFailureState"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-keyboard-failure.png"),
                                 animations="disabled",timeout=15000)
                 raise
         receipt["verdict"]="PASS"

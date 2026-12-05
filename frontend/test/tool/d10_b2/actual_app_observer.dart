@@ -49,6 +49,16 @@ Map<String, Object?> observe() {
   if (element == null) return {'ready': false, 'errors': errors};
   final host = element.widget as PatientVaultAppHost;
   final keys = <String, List<Map<String, Object?>>>{};
+  // Observe the ancestry of actual Flutter focus; never request focus.
+  final focusAncestors = <Element>{};
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext is Element) {
+    focusAncestors.add(focusContext);
+    focusContext.visitAncestorElements((ancestor) {
+      focusAncestors.add(ancestor);
+      return true;
+    });
+  }
   bool panelAdmitted = false;
   bool scopeMatches = false;
   bool? photoAllowed;
@@ -125,6 +135,7 @@ Map<String, Object?> observe() {
         if (p.dx.isFinite && p.dy.isFinite && r.size.width.isFinite && r.size.height.isFinite) {
           keys.putIfAbsent(k.value, () => []).add({
             'x': p.dx, 'y': p.dy, 'w': r.size.width, 'h': r.size.height,
+            'keyboardFocused': focusAncestors.contains(e),
             if (w is ButtonStyleButton) 'enabled': w.onPressed != null,
             if (w is IconButton) 'enabled': w.onPressed != null,
             if (w is TextField && k.value == 'glucose-input') 'text': w.controller?.text,
