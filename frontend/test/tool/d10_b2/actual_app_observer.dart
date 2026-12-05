@@ -184,7 +184,33 @@ Map<String, Object?> observe() {
     e.visitChildren(visitDialogs);
   }
   final root = WidgetsBinding.instance.rootElement;
-  if (root != null && localAdmitted(host)) visitDialogs(root);
+  bool updatedFeedback = false;
+  bool deletedFeedback = false;
+  void visitFeedback(Element e) {
+    final w = e.widget;
+    if (w is Offstage && w.offstage) return;
+    if (w is SnackBar && w.content is Text) {
+      final text = (w.content as Text).data;
+      final r = e.findRenderObject();
+      if (r is RenderBox && r.hasSize && r.attached) {
+        final p = r.localToGlobal(Offset.zero);
+        final viewport = MediaQuery.sizeOf(e);
+        final visible = p.dx.isFinite && p.dy.isFinite &&
+            r.size.width > 0 && r.size.height > 0 &&
+            p.dx < viewport.width && p.dy < viewport.height &&
+            p.dx + r.size.width > 0 && p.dy + r.size.height > 0;
+        if (visible) {
+          updatedFeedback = updatedFeedback || text == 'Mesure mise à jour.';
+          deletedFeedback = deletedFeedback || text == 'Mesure supprimée';
+        }
+      }
+    }
+    e.visitChildren(visitFeedback);
+  }
+  if (root != null && localAdmitted(host)) {
+    visitDialogs(root);
+    visitFeedback(root);
+  }
   return {
     'ready': true, 'errors': errors,
     'authenticated': host.auth.isAuthenticated,
@@ -199,6 +225,7 @@ Map<String, Object?> observe() {
     'countryFocused': countryFocused, 'countryQueryMatches': countryQueryMatches,
     'deleteDialogActions': deleteActions,
     'journalEmptyPanels': journalEmptyPanels,
+    'journalFeedback': {'updated': updatedFeedback, 'deleted': deletedFeedback},
   };
 }
 

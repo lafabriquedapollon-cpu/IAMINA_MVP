@@ -563,6 +563,7 @@ class _EditLogScreenState extends State<EditLogScreen> {
       final db = context.read<AppDatabase>();
       await db.deleteLog(widget.logId);
       if (!mounted) return;
+      _message(l10n.entryDeleted);
       _leavePage();
     } finally {
       if (mounted) setState(() => _deleting = false);
@@ -579,7 +580,12 @@ class _EditLogScreenState extends State<EditLogScreen> {
   }
 
   void _message(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    // A completed action must supersede any previous or queued feedback.
+    // In particular, an edit confirmation must not outlive a deletion.
+    messenger.clearSnackBars();
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(
       SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
     );
   }

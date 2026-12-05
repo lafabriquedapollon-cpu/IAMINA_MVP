@@ -877,7 +877,8 @@ class _GlassNavDestination extends StatelessWidget {
         ? 'Readings'
         : label;
     final activeColor = dark ? AminaTheme.teal400 : AminaTheme.teal700;
-    final inactiveColor = dark ? AminaTheme.dark400 : AminaTheme.ink400;
+    final inactiveColor = dark ? AminaTheme.dark200 : AminaTheme.ink700;
+    final labelSize = MediaQuery.sizeOf(context).width < 360 ? 10.5 : 11.0;
 
     return Semantics(
       button: true,
@@ -913,8 +914,8 @@ class _GlassNavDestination extends StatelessWidget {
                 ),
                 curve: AminaMotion.enter,
                 style: TextStyle(
-                  fontSize: 9.2,
-                  height: 1.05,
+                  fontSize: labelSize,
+                  height: 1.15,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                   color: selected ? activeColor : inactiveColor,
                   // Primary font for RTL mobile labels must support Arabic.
@@ -927,7 +928,7 @@ class _GlassNavDestination extends StatelessWidget {
                 ),
                 child: Text(
                   compactLabel,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                 ),

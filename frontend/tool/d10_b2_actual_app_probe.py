@@ -513,6 +513,8 @@ try:
             page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
             wait("s.localAdmitted&&!s.keys['edit-glucose-input']&&!!s.keys['journal-entry-details-chevron']")
             assert lifecycle()==edited,lifecycle()
+            wait("s.journalFeedback.updated===true&&!s.journalFeedback.deleted")
+            receipt["journalUpdateFeedback"]=observe()["journalFeedback"]
             capture("10-edited-journal")
             pass_step("journal_open_and_edit")
             stage("delete_cancel_preserves_record")
@@ -524,6 +526,7 @@ try:
             page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(state="hidden",timeout=15000)
             wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
             assert lifecycle()==edited,lifecycle()
+            assert not observe()["journalFeedback"]["deleted"]
             pass_step("delete_cancel_preserves_record")
             stage("delete_confirm_and_reload")
             click_key("delete-edit-log-button",footer=True)
@@ -566,6 +569,8 @@ try:
                 # mismatch cannot conceal the result of the actual deletion.
                 receipt["deleteDbAfter"]=records()
                 assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
+                wait("s.journalFeedback.deleted===true&&!s.journalFeedback.updated")
+                receipt["journalDeleteFeedback"]=observe()["journalFeedback"]
                 # Observe the actual journal empty-state component and its
                 # exact localized title rather than an unreliable DOM locator.
                 for _ in range(20):
@@ -586,6 +591,7 @@ try:
                     page.wait_for_timeout(180)
                 else:
                     raise AssertionError("actual localized empty journal panel not visible")
+                assert not observe()["journalFeedback"]["updated"]
                 capture("12-deleted-journal")
                 page.reload(wait_until="domcontentloaded",timeout=60000)
                 semantics()

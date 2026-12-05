@@ -21,7 +21,8 @@ void main() {
     }
   });
   for (final width in <double>[320, 390]) {
-    testWidgets('D10 English journal label fits $width and opens journal',
+    for (final locale in const [Locale('en'), Locale('fr'), Locale('ar')]) {
+      testWidgets('D10 ${locale.languageCode} navigation fits $width and opens journal',
         (tester) async {
       tester.view.physicalSize = Size(width, 844);
       tester.view.devicePixelRatio = 1;
@@ -53,7 +54,7 @@ void main() {
             value: modules,
             child: MaterialApp.router(
               routerConfig: router,
-              locale: const Locale('en'),
+              locale: locale,
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
             ),
@@ -61,10 +62,31 @@ void main() {
         );
         await tester.pumpAndSettle();
         final target = find.byKey(const ValueKey('mobile-nav-/journal'));
-        final label = find.descendant(of: target, matching: find.text('Readings'));
+        final visibleJournalLabel = switch (locale.languageCode) {
+          'fr' => 'Mesures',
+          'ar' => 'القياسات',
+          _ => 'Readings',
+        };
+        final label = find.descendant(
+          of: target, matching: find.text(visibleJournalLabel),
+        );
         expect(label, findsOneWidget);
         expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse);
-        expect(find.bySemanticsLabel(RegExp('Readings, Measurements')), findsWidgets);
+        final accessibleJournalLabel = locale.languageCode == 'en'
+            ? 'Readings, Measurements' : visibleJournalLabel;
+        expect(find.bySemanticsLabel(RegExp(accessibleJournalLabel)), findsWidgets);
+        expect(Directionality.of(tester.element(target)),
+            locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+        for (final route in ['/dashboard', '/journal', '/summary', '/settings']) {
+          final destination = find.byKey(ValueKey('mobile-nav-$route'));
+          final text = find.descendant(of: destination, matching: find.byType(Text));
+          expect(text, findsOneWidget);
+          final paragraph = tester.renderObject<RenderParagraph>(text);
+          expect(paragraph.didExceedMaxLines, isFalse, reason: route);
+          expect(paragraph.text.style?.fontSize, width < 360 ? 10.5 : 11.0);
+          expect(tester.getSize(destination).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(destination).height, greaterThanOrEqualTo(48));
+        }
         expect(tester.getSize(target).width, greaterThanOrEqualTo(48));
         expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
         await tester.tap(target);
@@ -74,7 +96,8 @@ void main() {
       } finally {
         semantics.dispose();
       }
-    });
+      });
+    }
   }
 
   for (final locale in const [Locale('fr'), Locale('en'), Locale('ar')]) {
