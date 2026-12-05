@@ -154,8 +154,16 @@ try:
         click_role("checkbox",LANG_LABEL,True)
         country=page.get_by_role("textbox",name=COUNTRY_SEARCH,exact=True)
         country.click(timeout=25000)
+        # Flutter semantics may replace the textbox after focus. Verify the
+        # actual browser editing target, then send real keyboard input without
+        # re-resolving the pre-focus accessibility locator.
+        page.wait_for_function("""() => {
+            const el = document.activeElement;
+            return !!el && (el.tagName === 'INPUT' ||
+                el.tagName === 'TEXTAREA' || el.isContentEditable);
+        }""", timeout=10000)
         if COUNTRY_LABEL.isascii():
-            country.press_sequentially(COUNTRY_LABEL,delay=100)
+            page.keyboard.type(COUNTRY_LABEL,delay=100)
         else:
             page.keyboard.insert_text(COUNTRY_LABEL)
         click_role("button",COUNTRY_LABEL,True)
