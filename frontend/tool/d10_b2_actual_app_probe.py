@@ -349,7 +349,37 @@ try:
             stage("delete_confirm_and_reload")
             click_key("delete-edit-log-button",footer=True)
             page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(timeout=15000)
-            page.get_by_role("dialog").get_by_role("button",name="Supprimer",exact=True).click(timeout=15000)
+            # Flutter Web does not expose a reliable nested ARIA dialog
+            # locator here. Use the actual matching AlertDialog action's
+            # read-only geometry, never the background delete button.
+            try:
+                previous=None
+                for _ in range(30):
+                    actions=observe()["deleteDialogActions"]
+                    if len(actions)==1:
+                        action=actions[0]
+                        geometry=tuple(round(action[k],1) for k in ("x","y","w","h"))
+                        x=action["x"]+action["w"]/2
+                        y=action["y"]+action["h"]/2
+                        if geometry==previous and action["w"]>0 and action["h"]>0 and 0<x<WIDTH and 0<y<HEIGHT:
+                            assert lifecycle()==edited,lifecycle()
+                            receipt["deleteConfirmationAction"]=action
+                            page.screenshot(path=str(PROOF/"diagnostic-confirm-before.png"),
+                                            animations="disabled",timeout=15000)
+                            page.mouse.click(x,y)
+                            break
+                        previous=geometry
+                    else:
+                        previous=None
+                    page.wait_for_timeout(100)
+                else:
+                    raise AssertionError("unique visible delete dialog action not stable")
+                page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(state="hidden",timeout=15000)
+            except Exception:
+                receipt["deleteConfirmationFailureState"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-confirm-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
             page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
             wait("s.localAdmitted&&!s.keys['edit-glucose-input']&&!s.keys['journal-entry-details-chevron']")
             page.get_by_text("Votre journal est vide",exact=True).wait_for(timeout=15000)

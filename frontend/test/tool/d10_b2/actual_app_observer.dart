@@ -126,6 +126,39 @@ Map<String, Object?> observe() {
     e.visitChildren(visit);
   }
   visit(element);
+  // Find only the explicit destructive action in the real modal, never
+  // the identically labelled button under the modal. Geometry only.
+  final deleteActions = <Map<String, Object?>>[];
+  void visitDialogs(Element e) {
+    final w = e.widget;
+    if (w is Offstage && w.offstage) return;
+    if (w is AlertDialog && w.title is Text &&
+        (w.title as Text).data == 'Supprimer cette mesure ?') {
+      void visitActions(Element child) {
+        final action = child.widget;
+        if (action is TextButton && action.child is Text &&
+            (action.child as Text).data == 'Supprimer' &&
+            action.onPressed != null) {
+          final r = child.findRenderObject();
+          if (r is RenderBox && r.hasSize && r.attached) {
+            final p = r.localToGlobal(Offset.zero);
+            if (p.dx.isFinite && p.dy.isFinite &&
+                r.size.width.isFinite && r.size.height.isFinite) {
+              deleteActions.add({
+                'x': p.dx, 'y': p.dy, 'w': r.size.width, 'h': r.size.height,
+              });
+            }
+          }
+        }
+        child.visitChildren(visitActions);
+      }
+      e.visitChildren(visitActions);
+      return;
+    }
+    e.visitChildren(visitDialogs);
+  }
+  final root = WidgetsBinding.instance.rootElement;
+  if (root != null && localAdmitted(host)) visitDialogs(root);
   return {
     'ready': true, 'errors': errors,
     'authenticated': host.auth.isAuthenticated,
@@ -138,6 +171,7 @@ Map<String, Object?> observe() {
     'photoAllowed': photoAllowed, 'phase': phase,
     'selected': selected, 'locale': locale, 'direction': direction, 'keys': keys,
     'countryFocused': countryFocused, 'countryQueryMatches': countryQueryMatches,
+    'deleteDialogActions': deleteActions,
   };
 }
 
