@@ -598,7 +598,9 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                           selected: _proposalSelection.contains(item.id),
                           onSelected: (value) {
                             if (!_photoIsCurrent(photoRevision) ||
-                                !_photoCandidates.contains(item)) return;
+                                !_photoCandidates.contains(item)) {
+                              return;
+                            }
                             setState(() {
                               if (value) {
                                 _proposalSelection.add(item.id);
