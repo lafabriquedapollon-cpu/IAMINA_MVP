@@ -237,10 +237,26 @@ try:
                 wait("s.countryQueryMatches===true")
                 page.get_by_role("button",name=COUNTRY_LABEL,exact=True).wait_for(timeout=10000)
                 capture("03-country-keyboard-query")
+                # The previous receipt proves that typing populated the
+                # query but Flutter focus was lost. The pinned DropdownMenu
+                # excludes menu rows from focus; ArrowDown and submission
+                # must be delivered to the actual EditableText.
+                receipt["countryKeyboardAfterQuery"]=observe()
+                if not observe()["countryFocused"]:
+                    tab_to("onboarding-country-search")
+                wait("s.countryFocused===true&&s.countryQueryMatches===true")
+                receipt["countryKeyboardRefocused"]=observe()
                 page.keyboard.press("ArrowDown")
+                page.wait_for_timeout(200)
+                wait("s.countryFocused===true&&s.countryQueryMatches===true")
+                receipt["countryKeyboardBeforeEnter"]=observe()
                 page.keyboard.press("Enter")
                 wait("s.countryQueryMatches===true")
+                receipt["countryKeyboardAfterEnter"]=observe()
                 receipt["countryInput"]={"keyboardSearch":"PASS","keyboardSelectionAttempt":True}
+                # Confirm the selection through the next actual onboarding
+                # step, not merely the query text. No pointer country fallback.
+                page.get_by_role("checkbox",name="mg/dL",exact=True).wait_for(timeout=15000)
             except Exception:
                 receipt["countryKeyboardFailure"]=observe()
                 page.screenshot(path=str(PROOF/"diagnostic-country-keyboard-failure.png"),

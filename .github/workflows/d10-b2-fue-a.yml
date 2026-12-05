@@ -1,4 +1,4 @@
-name: IAMINA D10 B2-B2-C2-C keyboard and WebKit admission boundary
+name: IAMINA D10 B2-B2-C2-C1-R1 country keyboard confirmation
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -13,16 +13,6 @@ jobs:
         # other evidence. WebKit covers pre-admission only.
         include:
           - gate: actual-local-chromium
-            case: fr-390x844-keyboard-habits
-            lang: fr
-            width: '390'
-            height: '844'
-            engine: chromium
-            lifecycle: '1'
-            habits: '1'
-            keyboard: '1'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
             case: fr-390x844-country-keyboard
             lang: fr
             width: '390'
@@ -32,16 +22,6 @@ jobs:
             habits: '0'
             keyboard: '0'
             country_keyboard: '1'
-          - gate: actual-local-webkit
-            case: fr-390x844-webkit-pre-admission
-            lang: fr
-            width: '390'
-            height: '844'
-            engine: webkit
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
