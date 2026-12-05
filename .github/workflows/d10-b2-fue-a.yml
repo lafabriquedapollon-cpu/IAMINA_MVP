@@ -1,4 +1,4 @@
-name: IAMINA D10 C-POLISH-01-R2 component lifecycle
+name: IAMINA D10 C-POLISH-01-R3 consolidated qualification
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -12,6 +12,116 @@ jobs:
         # Independent gates so a keyboard or engine failure does not hide
         # other evidence. WebKit covers pre-admission only.
         include:
+          - gate: actual-local-chromium
+            case: fr-390x844-keyboard-habits
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '1'
+            habits: '1'
+            keyboard: '1'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-390x844-country-keyboard
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '1'
+          - gate: actual-local-webkit
+            case: fr-390x844-webkit-pre-admission
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: webkit
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-768x1024-polish
+            lang: fr
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-1440x1000-polish
+            lang: fr
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-390x844-polish
+            lang: en
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-768x1024-polish
+            lang: en
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-1440x1000-polish
+            lang: en
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-390x844-polish
+            lang: ar
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-768x1024-polish
+            lang: ar
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-1440x1000-polish
+            lang: ar
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
           - gate: component-risks
             case: polish-component-risks
             lang: fr
