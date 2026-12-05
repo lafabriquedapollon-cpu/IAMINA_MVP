@@ -1,4 +1,4 @@
-name: IAMINA D10 B2-B2-C2-C1-R2 consolidated qualification
+name: IAMINA D10 C2-C2 native Safari capability and regression
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -68,9 +68,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/d10-b2-actual-proof"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c "$EXPECTED_SHA" -- . ':!frontend/test/features/d10_b2_risk_regression_test.dart' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md' ':!frontend/lib/features/journal/widgets/meal_capture_panel.dart' ':!frontend/lib/services/consent_service.dart' ':!frontend/lib/features/dashboard/widgets/add_log_sheet.dart' ':!frontend/test/features/meal_capture_panel_test.dart'
-          git diff --exit-code e72ba5ebdb6d5eed995a058f490edd6f0a1f7aa6 "$EXPECTED_SHA" -- . ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
-          git diff --exit-code 75d0332a14857d3aa97756d74380a6e73e1050eb "$EXPECTED_SHA" -- . ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
+          git diff --exit-code 49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c "$EXPECTED_SHA" -- . ':!frontend/test/features/d10_b2_risk_regression_test.dart' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/tool/d10_safari_lock_probe.py' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md' ':!frontend/lib/features/journal/widgets/meal_capture_panel.dart' ':!frontend/lib/services/consent_service.dart' ':!frontend/lib/features/dashboard/widgets/add_log_sheet.dart' ':!frontend/test/features/meal_capture_panel_test.dart'
+          git diff --exit-code e72ba5ebdb6d5eed995a058f490edd6f0a1f7aa6 "$EXPECTED_SHA" -- . ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/tool/d10_safari_lock_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
+          git diff --exit-code 75d0332a14857d3aa97756d74380a6e73e1050eb "$EXPECTED_SHA" -- . ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/tool/d10_safari_lock_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
           python3 -m py_compile frontend/tool/d10_b2_actual_app_probe.py
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
@@ -133,5 +133,36 @@ jobs:
         with:
           name: d10-b2-c2-${{ matrix.case }}-${{ github.sha }}
           path: ${{ runner.temp }}/d10-b2-actual-proof/
+          if-no-files-found: warn
+          retention-days: 14
+
+  native-safari-lock:
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Attest test-only diff and native Safari driver
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d10-native-safari-proof"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code df049bd88fcc966a7749da2cdf018a029edcf6e7 "$EXPECTED_SHA" -- . ':!frontend/tool/d10_safari_lock_probe.py' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
+          python3 -m py_compile frontend/tool/d10_safari_lock_probe.py
+          /usr/bin/safaridriver --version
+          sudo -n /usr/bin/safaridriver --enable
+      - name: Native WebDriver isolated lock ceremony
+        run: python3 frontend/tool/d10_safari_lock_probe.py
+      - name: Preserve bounded nonsecret receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d10-native-safari-lock-${{ github.sha }}
+          path: ${{ runner.temp }}/d10-native-safari-proof/
           if-no-files-found: warn
           retention-days: 14
