@@ -213,6 +213,26 @@ void main() {
     });
   }
 
+  testWidgets('late photo result denied after permission withdrawn and restored',
+      (tester) async {
+    await mount(tester);
+    try {
+      await startPhoto(tester);
+      photoAllowed.value = false;
+      await tester.pump();
+      photoAllowed.value = true;
+      await tester.pump();
+      response.complete(proposal);
+      await finishPhoto(tester);
+      expect(selected, isEmpty);
+      expect(key('meal-photo-proposal'), findsNothing,
+          reason: 'B2_PHOTO_REGRANT_STALE');
+      expect(key('meal-photo-confirm'), findsNothing);
+    } finally {
+      await disposePanel(tester);
+    }
+  });
+
   testWidgets('withdrawal clears already displayed unconfirmed photo proposal', (tester) async {
     await mount(tester);
     try {

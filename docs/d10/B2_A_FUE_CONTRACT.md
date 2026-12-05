@@ -12,3 +12,6 @@ Five strict native widget tests on actual panel, isolated scoped DB and syntheti
 
 ## Next
 Verify both jobs and artifacts. If baseline risks reproduce, implement minimal guards/focus remediation with targeted tests and rerun affected exact-HEAD proof. If actual app smoke fails, diagnose gate/route/transport vs harness. Then real FR/AR responsive FUE with declared history, edit/delete, route return, withdrawal/retry, keyboard/AT, lock and owner isolation. FUE_NO_GO until complete. No merge or deployment.
+
+## B2-B1 — correction after reproduced RED
+Baseline cde16e7a629494286c5f8debd6f56f5ffd1e4315, CI 47524677621: A1 PASS; A2 four actual oracle failures, keyboard PASS. Preserve the R2 tests and add consent withdrawal/regrant while response is pending. Explicitly extend the isolated diff allowlist to only meal_capture_panel.dart. Candidate invalidates pending/visible photo proposals on permission change or session identity change, checks current scope/permission before picker read, upload and result handling, and guards proposal selection/confirmation by revision. No changes to auth, backend, actual-app observer or local smoke. This qualifies local widget semantics only, not network cancellation or a remote consent service. No deployment or merge; exact HEAD A1/A2 must pass before further FUE.

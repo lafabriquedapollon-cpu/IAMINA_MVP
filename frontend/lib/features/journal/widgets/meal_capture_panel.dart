@@ -55,6 +55,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
   bool _browseAll = false;
   int _browseLimit = _pageSize;
   bool _recognizing = false;
+  int _photoRevision = 0;
   List<MealFoodItem> _photoCandidates = const <MealFoodItem>[];
   final Set<String> _proposalSelection = <String>{};
   Set<String> _favoriteIds = <String>{};
@@ -76,6 +77,27 @@ class _MealCapturePanelState extends State<MealCapturePanel>
     _habits?.setForeground(_habitsForeground);
   }
 
+  void _invalidatePhoto() {
+    ++_photoRevision;
+    _photoCandidates = const <MealFoodItem>[];
+    _proposalSelection.clear();
+  }
+
+  bool _photoIsCurrent(int revision) {
+    final store = _store;
+    return mounted && revision == _photoRevision &&
+        widget.canUsePhotoRecognition && store != null &&
+        _isCurrent(store, _sessionRevision);
+  }
+
+  @override
+  void didUpdateWidget(covariant MealCapturePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.canUsePhotoRecognition != widget.canUsePhotoRecognition) {
+      _invalidatePhoto();
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -88,6 +110,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
       _habits?.setForeground(_habitsForeground);
       return;
     }
+    _invalidatePhoto();
     _habits?.dispose();
     _habits = null;
     _habitsDb = db;
@@ -204,14 +227,16 @@ class _MealCapturePanelState extends State<MealCapturePanel>
     }
   }
 
-  Future<MealAnalysisResult?> _pickAndRecognize() async {
+  Future<MealAnalysisResult?> _pickAndRecognize(int revision) async {
+    if (!_photoIsCurrent(revision)) return null;
     final file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       imageQuality: 85,
       maxWidth: 1600,
     );
-    if (file == null) return null;
+    if (file == null || !_photoIsCurrent(revision)) return null;
     final bytes = await file.readAsBytes();
+    if (!_photoIsCurrent(revision)) return null;
     final lower = file.name.toLowerCase();
     final mime = lower.endsWith('.png')
         ? 'image/png'
@@ -226,10 +251,18 @@ class _MealCapturePanelState extends State<MealCapturePanel>
       _message(l10n.journalMealPhotoConsent);
       return;
     }
-    setState(() => _recognizing = true);
+    if (_recognizing || !_photoIsCurrent(_photoRevision)) return;
+    setState(() {
+      _invalidatePhoto();
+      _recognizing = true;
+    });
+    final revision = _photoRevision;
     try {
-      final result = await (widget.photoRecognition ?? _pickAndRecognize)();
-      if (!mounted) return;
+      final recognize = widget.photoRecognition;
+      final result = await (recognize != null
+          ? recognize()
+          : _pickAndRecognize(revision));
+      if (!_photoIsCurrent(revision)) return;
       if (result == null || result.fallback || result.foods.isEmpty) {
         setState(() {
           _photoCandidates = const <MealFoodItem>[];
@@ -249,8 +282,8 @@ class _MealCapturePanelState extends State<MealCapturePanel>
     }
   }
 
-  void _confirmProposal() {
-    if (_proposalSelection.isEmpty) return;
+  void _confirmProposal(int revision) {
+    if (!_photoIsCurrent(revision) || _proposalSelection.isEmpty) return;
     final next = <String>{...widget.selectedIds, ..._proposalSelection};
     widget.onChanged(next.toList(growable: false));
     setState(() {
@@ -285,6 +318,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context);
+    final photoRevision = _photoRevision;
     final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
     // Short visible label at large scale, with the full accessible name.
     final searchLabel = largeText
@@ -526,7 +560,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
             height: 1.35,
           ),
         ),
-        if (_photoCandidates.isNotEmpty) ...<Widget>[
+        if (_photoIsCurrent(photoRevision) && _photoCandidates.isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
           Container(
             key: const Key('meal-photo-proposal'),
@@ -562,13 +596,17 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                           ),
                           label: Text(item.plainLabelFor(locale)),
                           selected: _proposalSelection.contains(item.id),
-                          onSelected: (value) => setState(() {
-                            if (value) {
-                              _proposalSelection.add(item.id);
-                            } else {
-                              _proposalSelection.remove(item.id);
-                            }
-                          }),
+                          onSelected: (value) {
+                            if (!_photoIsCurrent(photoRevision) ||
+                                !_photoCandidates.contains(item)) return;
+                            setState(() {
+                              if (value) {
+                                _proposalSelection.add(item.id);
+                              } else {
+                                _proposalSelection.remove(item.id);
+                              }
+                            });
+                          },
                         ),
                       )
                       .toList(),
@@ -578,7 +616,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                   key: const Key('meal-photo-confirm'),
                   onPressed: _proposalSelection.isEmpty
                       ? null
-                      : _confirmProposal,
+                      : () => _confirmProposal(photoRevision),
                   child: Text(l10n.journalMealPhotoConfirm),
                 ),
               ],
