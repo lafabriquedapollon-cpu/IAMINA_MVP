@@ -28,49 +28,52 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      final modules = ModulesProvider(ApiClient(baseUrl: 'http://127.0.0.1:1'));
-      addTearDown(modules.dispose);
-      final router = GoRouter(
-        initialLocation: '/dashboard',
-        routes: [
-          ShellRoute(
-            builder: (_, __, child) => MainShell(child: child),
-            routes: [
-              for (final path in ['/dashboard', '/journal', '/summary', '/settings'])
-                GoRoute(
-                  path: path,
-                  builder: (_, __) => Scaffold(body: Text('route:$path')),
-                ),
-            ],
+      try {
+        final modules = ModulesProvider(ApiClient(baseUrl: 'http://127.0.0.1:1'));
+        addTearDown(modules.dispose);
+        final router = GoRouter(
+          initialLocation: '/dashboard',
+          routes: [
+            ShellRoute(
+              builder: (_, __, child) => MainShell(child: child),
+              routes: [
+                for (final path in ['/dashboard', '/journal', '/summary', '/settings'])
+                  GoRoute(
+                    path: path,
+                    builder: (_, __) => Scaffold(body: Text('route:$path')),
+                  ),
+              ],
+            ),
+            GoRoute(path: '/ajouter', builder: (_, __) => const SizedBox()),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ModulesProvider>.value(
+            value: modules,
+            child: MaterialApp.router(
+              routerConfig: router,
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+            ),
           ),
-          GoRoute(path: '/ajouter', builder: (_, __) => const SizedBox()),
-        ],
-      );
-      addTearDown(router.dispose);
-      await tester.pumpWidget(
-        ChangeNotifierProvider<ModulesProvider>.value(
-          value: modules,
-          child: MaterialApp.router(
-            routerConfig: router,
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final target = find.byKey(const ValueKey('mobile-nav-/journal'));
-      final label = find.descendant(of: target, matching: find.text('Readings'));
-      expect(label, findsOneWidget);
-      expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse);
-      expect(find.bySemanticsLabel(RegExp('Readings, Measurements')), findsWidgets);
-      expect(tester.getSize(target).width, greaterThanOrEqualTo(48));
-      expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
-      await tester.tap(target);
-      await tester.pumpAndSettle();
-      expect(router.routeInformationProvider.value.uri.path, '/journal');
-      expect(tester.takeException(), isNull);
+        );
+        await tester.pumpAndSettle();
+        final target = find.byKey(const ValueKey('mobile-nav-/journal'));
+        final label = find.descendant(of: target, matching: find.text('Readings'));
+        expect(label, findsOneWidget);
+        expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse);
+        expect(find.bySemanticsLabel(RegExp('Readings, Measurements')), findsWidgets);
+        expect(tester.getSize(target).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+        expect(router.routeInformationProvider.value.uri.path, '/journal');
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
     });
   }
 
