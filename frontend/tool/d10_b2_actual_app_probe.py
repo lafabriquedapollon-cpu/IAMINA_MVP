@@ -17,12 +17,23 @@ ROOT = (Path(os.environ["RUNNER_TEMP"]) / "d10-b2-actual-web").resolve()
 PROOF = Path(os.environ["RUNNER_TEMP"]) / "d10-b2-actual-proof"
 PROOF.mkdir(exist_ok=True)
 SHA = os.environ["EXPECTED_SHA"]
+LANG = os.environ.get("D10_LANG", "en")
+WIDTH = int(os.environ.get("D10_WIDTH", "390"))
+HEIGHT = int(os.environ.get("D10_HEIGHT", "844"))
+assert LANG in ("en", "fr", "ar")
+assert (WIDTH, HEIGHT) in ((390,844),(768,1024),(1440,1000))
+LANG_LABEL = {"en":"English","fr":"Français","ar":"العربية"}[LANG]
+COUNTRY_LABEL = {"en":"Morocco","fr":"Maroc","ar":"المغرب"}[LANG]
+COUNTRY_SEARCH = {"en":"Search for a country","fr":"Rechercher un pays","ar":"ابحث عن بلد"}[LANG]
+START_LABEL = {"en":"Start","fr":"Commencer","ar":"ابدأ"}[LANG]
+FOOD_QUERY = {"en":"egg","fr":"oeuf","ar":"بيض"}[LANG]
+DIRECTION = "rtl" if LANG == "ar" else "ltr"
 receipt = {"sha": SHA, "base": "49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c",
            "kind": "actual application boot + real local enrollment/lock, Chromium",
-           "locale": "en", "viewport": [390,844], "steps": [], "frames": [],
+           "locale": LANG, "viewport": [WIDTH,HEIGHT], "steps": [], "frames": [],
            "blocked": [], "pageErrors": [], "verdict": "FAIL",
            "remoteAccount": "NOT_RUN", "editDelete": "NOT_RUN",
-           "FR_AR_and_other_viewports": "NOT_RUN", "fullFUE": "NOT_RUN"}
+           "webkit": "NOT_RUN", "nonemptyHabits": "NOT_RUN", "fullFUE": "NOT_RUN"}
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -35,8 +46,8 @@ origin = f"http://localhost:{server.server_port}"
 try:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
-        ctx = browser.new_context(viewport={"width":390,"height":844},
-                                  locale="en-US",device_scale_factor=1,
+        ctx = browser.new_context(viewport={"width":WIDTH,"height":HEIGHT},
+                                  locale={"en":"en-US","fr":"fr-FR","ar":"ar-MA"}[LANG],device_scale_factor=1,
                                   service_workers="block",accept_downloads=False)
         page = ctx.new_page()
         page.on("pageerror",lambda _: receipt["pageErrors"].append("uncaught browser error"))
@@ -90,24 +101,29 @@ try:
                     continue
                 r=rows[0]
                 x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
-                if (0<x<390 and (8 if footer else 80)<y<(836 if footer else 680)
+                if (0<x<WIDTH and (8 if footer else 80)<y<(HEIGHT-8 if footer else HEIGHT-164)
                     and r.get("enabled",True) and r["w"]>0 and r["h"]>0):
                     page.mouse.click(x,y)
                     return
-                page.mouse.move(365,400)
-                page.mouse.wheel(0,max(-420,min(420,y-410)))
+                # Use target column when wide; preserve proven mobile scroll lane.
+                scroll_x = 365 if WIDTH == 390 else max(24,min(WIDTH-24,x))
+                page.mouse.move(scroll_x,HEIGHT//2)
+                page.mouse.wheel(0,max(-420,min(420,y-(HEIGHT//2-12))))
                 page.wait_for_timeout(160)
             raise AssertionError(("actual control not reachable",key,observe()))
         def input_key(key,value):
             click_key(key)
             page.keyboard.press("ControlOrMeta+a")
-            page.keyboard.type(value,delay=55)
+            if value.isascii():
+                page.keyboard.type(value,delay=55)
+            else:
+                page.keyboard.insert_text(value)
         def capture(name):
             # Exact PNG and observation, not a visual score.
             s=observe()
             png=page.screenshot(animations="disabled",timeout=15000)
             assert png[:8]==b"\x89PNG\r\n\x1a\n"
-            assert struct.unpack(">II",png[16:24])==(390,844)
+            assert struct.unpack(">II",png[16:24])==(WIDTH,HEIGHT)
             file=name+".png"
             (PROOF/file).write_bytes(png)
             receipt["frames"].append({"file":file,"sha256":hashlib.sha256(png).hexdigest(),
@@ -135,13 +151,16 @@ try:
         del creds
         pass_step("local_enrollment_and_webauthn")
         stage("real_onboarding")
-        click_role("checkbox","English",True)
-        country=page.get_by_role("textbox",name="Search for a country")
-        country.click()
-        country.press_sequentially("Morocco",delay=100)
-        click_role("button","Morocco",True)
+        click_role("checkbox",LANG_LABEL,True)
+        country=page.get_by_role("textbox",name=COUNTRY_SEARCH,exact=True)
+        country.click(timeout=25000)
+        if COUNTRY_LABEL.isascii():
+            country.press_sequentially(COUNTRY_LABEL,delay=100)
+        else:
+            page.keyboard.insert_text(COUNTRY_LABEL)
+        click_role("button",COUNTRY_LABEL,True)
         click_role("checkbox","mg/dL",True)
-        click_role("button","Start",True)
+        click_role("button",START_LABEL,True)
         page.wait_for_url(re.compile("/dashboard"),timeout=45000)
         wait("s.localAdmitted&&!s.remote")
         assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]}
@@ -152,7 +171,13 @@ try:
         wait("s.localAdmitted&&!!s.keys['glucose-input']&&!!s.keys['add-meal-button']")
         click_key("add-meal-button")
         wait("s.panelAdmitted&&s.scopeMatches&&s.phase==='off'&&s.photoAllowed===false&&!!s.keys['meal-habits-action']?.[0]?.enabled")
-        assert observe()["selected"]==[]
+        state=observe()
+        assert state["selected"]==[] and state["locale"]==LANG and state["direction"]==DIRECTION, state
+        column=state["keys"]["add-log-responsive-column"]
+        assert len(column)==1 and 0<column[0]["w"]<=WIDTH+1 and column[0]["x"]>=-1, column
+        assert column[0]["x"]+column[0]["w"]<=WIDTH+1,column
+        if WIDTH==768: assert column[0]["w"]<=641,column
+        if WIDTH==1440: assert column[0]["w"]<=1121,column
         capture("03-off")
         pass_step("actual_add_log_initial_off")
         stage("explicit_opt_in_and_stop")
@@ -163,7 +188,7 @@ try:
         wait("s.phase==='off'&&!!s.keys['meal-habits-action']?.[0]?.enabled&&!s.keys['meal-habits-heading']")
         pass_step("explicit_opt_in_and_stop")
         stage("manual_search_favorite_and_declared_selection")
-        input_key("meal-food-search","egg")
+        input_key("meal-food-search",FOOD_QUERY)
         wait("!!s.keys['meal-search-egg']&&s.keys['meal-favorite-egg']?.[0]?.enabled")
         click_key("meal-favorite-egg")
         wait("s.keys['meal-favorite-egg']?.[0]?.enabled")
@@ -204,6 +229,7 @@ try:
         click_key("add-meal-button")
         wait("s.panelAdmitted&&s.scopeMatches&&s.phase==='off'&&!!s.keys['meal-favorite-row-egg']&&s.selected.length===0")
         assert records()==actual and not observe()["keys"].get("meal-habits-heading")
+        assert observe()["locale"]==LANG and observe()["direction"]==DIRECTION
         capture("08-return-off")
         pass_step("actual_add_log_return_off_and_persisted_favorite")
         assert len(receipt["steps"])==9 and len(receipt["frames"])==8

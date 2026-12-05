@@ -52,6 +52,7 @@ Map<String, Object?> observe() {
   String? phase;
   List<String> selected = [];
   String? locale;
+  String? direction;
   void visit(Element e) {
     final w = e.widget;
     if (w is Offstage && w.offstage) return;
@@ -62,6 +63,7 @@ Map<String, Object?> observe() {
       selected = List.of(w.selectedIds);
       photoAllowed = w.canUsePhotoRecognition;
       locale = Localizations.localeOf(e).languageCode;
+      direction = Directionality.of(e).name;
     }
     if (w is MealHabitsCard) phase = w.controller.phase.name;
     final k = w.key;
@@ -96,7 +98,7 @@ Map<String, Object?> observe() {
     'localAdmitted': localAdmitted(host),
     'panelAdmitted': panelAdmitted, 'scopeMatches': scopeMatches,
     'photoAllowed': photoAllowed, 'phase': phase,
-    'selected': selected, 'locale': locale, 'keys': keys,
+    'selected': selected, 'locale': locale, 'direction': direction, 'keys': keys,
   };
 }
 
