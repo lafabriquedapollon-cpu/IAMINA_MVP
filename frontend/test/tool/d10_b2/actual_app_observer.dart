@@ -1,0 +1,139 @@
+// Loopback-only diagnostic entrypoint. Run the unmodified actual app boot.
+// Read-only observation; no route, admission, store or data mutation.
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:amina/main.dart' as app;
+import 'package:amina/core/data/meal_food_catalog.dart';
+import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
+import 'package:amina/features/journal/widgets/meal_habits_card.dart';
+import 'package:amina/services/patient_meal_session.dart';
+import 'package:amina/services/patient_vault_app_host.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+@JS('d10ActualRead')
+external set read(JSFunction value);
+@JS('d10ActualRecords')
+external set records(JSFunction value);
+
+int errors = 0;
+
+Element? hostElement() {
+  Element? result;
+  void walk(Element e) {
+    if (e.widget is PatientVaultAppHost) result = e;
+    if (result == null) e.visitChildren(walk);
+  }
+  final root = WidgetsBinding.instance.rootElement;
+  if (root != null) walk(root);
+  return result;
+}
+
+bool localAdmitted(PatientVaultAppHost host) =>
+    !host.auditAllowed && host.auth.isInitialized &&
+    host.auth.isAuthenticated && !host.auth.isAnonymous &&
+    !host.auth.isAuditSession && !host.auth.hasRemoteApiCredential &&
+    host.appLock.isInitialized && host.appLock.isConfigured &&
+    host.appLock.isUnlocked && !host.appLock.isExplicitlySkipped &&
+    host.controller.activeScope != null &&
+    host.controller.activeScope!.nativeDjangoUserId == null &&
+    host.controller.activeDatabase != null;
+
+Map<String, Object?> observe() {
+  final element = hostElement();
+  if (element == null) return {'ready': false, 'errors': errors};
+  final host = element.widget as PatientVaultAppHost;
+  final keys = <String, List<Map<String, Object?>>>{};
+  bool panelAdmitted = false;
+  bool scopeMatches = false;
+  bool? photoAllowed;
+  String? phase;
+  List<String> selected = [];
+  String? locale;
+  void visit(Element e) {
+    final w = e.widget;
+    if (w is Offstage && w.offstage) return;
+    if (w is MealCapturePanel) {
+      final session = e.read<PatientMealSession?>();
+      panelAdmitted = session?.current != null;
+      scopeMatches = session?.ownsScope(host.controller.activeDatabase?.patientVaultScope) ?? false;
+      selected = List.of(w.selectedIds);
+      photoAllowed = w.canUsePhotoRecognition;
+      locale = Localizations.localeOf(e).languageCode;
+    }
+    if (w is MealHabitsCard) phase = w.controller.phase.name;
+    final k = w.key;
+    if (k is ValueKey<String> && (k.value.startsWith('meal-') ||
+        k.value.startsWith('app-lock-') || k.value.startsWith('onboarding-') ||
+        k.value.startsWith('post-save-') || k.value.startsWith('d30-') ||
+        const {'glucose-input','add-meal-button','save-log-button',
+          'add-log-responsive-column','remove-meal-button'}.contains(k.value))) {
+      final r = e.findRenderObject();
+      if (r is RenderBox && r.hasSize && r.attached) {
+        final p = r.localToGlobal(Offset.zero);
+        if (p.dx.isFinite && p.dy.isFinite && r.size.width.isFinite && r.size.height.isFinite) {
+          keys.putIfAbsent(k.value, () => []).add({
+            'x': p.dx, 'y': p.dy, 'w': r.size.width, 'h': r.size.height,
+            if (w is ButtonStyleButton) 'enabled': w.onPressed != null,
+            if (w is IconButton) 'enabled': w.onPressed != null,
+            if (w is TextField && k.value == 'glucose-input') 'text': w.controller?.text,
+          });
+        }
+      }
+    }
+    e.visitChildren(visit);
+  }
+  visit(element);
+  return {
+    'ready': true, 'errors': errors,
+    'authenticated': host.auth.isAuthenticated,
+    'remote': host.auth.hasRemoteApiCredential,
+    'audit': host.auditAllowed || host.auth.isAuditSession,
+    'configured': host.appLock.isConfigured,
+    'unlocked': host.appLock.isUnlocked,
+    'localAdmitted': localAdmitted(host),
+    'panelAdmitted': panelAdmitted, 'scopeMatches': scopeMatches,
+    'photoAllowed': photoAllowed, 'phase': phase,
+    'selected': selected, 'locale': locale, 'keys': keys,
+  };
+}
+
+Future<JSString> readRecords() async {
+  final element = hostElement();
+  if (element == null) return jsonEncode({'denied': true}).toJS;
+  final host = element.widget as PatientVaultAppHost;
+  if (!localAdmitted(host)) return jsonEncode({'denied': true}).toJS;
+  final db = host.controller.activeDatabase!;
+  final logs = await db.getRecentLogs(limit: 100);
+  if (!localAdmitted(host) || !identical(db, host.controller.activeDatabase)) {
+    return jsonEncode({'denied': true}).toJS;
+  }
+  // This lab starts from an empty disposable browser profile. Never return
+  // arbitrary record text, credentials, IDs, notes or non-synthetic data.
+  return jsonEncode({
+    'denied': false,
+    'count': logs.length,
+    'allSynthetic112': logs.every((r) => r.bloodSugar == 112),
+    'foods': logs.map((r) => decodeMealItemIds(r.mealItemsJson)).toList(),
+  }).toJS;
+}
+
+Future<void> main() async {
+  if (!const {'localhost','127.0.0.1','::1'}.contains(Uri.base.host)) {
+    throw StateError('Local laboratory only');
+  }
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (details) {
+    errors++;
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    errors++;
+    return false;
+  };
+  read = (() => jsonEncode(observe()).toJS).toJS;
+  records = (() => readRecords().toJS).toJS;
+  await app.main();
+}

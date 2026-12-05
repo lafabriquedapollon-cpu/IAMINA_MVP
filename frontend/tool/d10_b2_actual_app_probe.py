@@ -1,0 +1,219 @@
+"""B2-A actual application local-first admission and save/reload (not full FUE)."""
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import threading
+import traceback
+from functools import partial
+from urllib.parse import urlsplit, unquote
+
+from playwright.sync_api import sync_playwright
+
+ROOT = (Path(os.environ["RUNNER_TEMP"]) / "d10-b2-actual-web").resolve()
+PROOF = Path(os.environ["RUNNER_TEMP"]) / "d10-b2-actual-proof"
+PROOF.mkdir(exist_ok=True)
+SHA = os.environ["EXPECTED_SHA"]
+receipt = {"sha": SHA, "base": "49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c",
+           "kind": "actual application boot + real local enrollment/lock, Chromium",
+           "locale": "en", "viewport": [390,844], "steps": [], "frames": [],
+           "blocked": [], "pageErrors": [], "verdict": "FAIL",
+           "remoteAccount": "NOT_RUN", "editDelete": "NOT_RUN",
+           "FR_AR_and_other_viewports": "NOT_RUN", "fullFUE": "NOT_RUN"}
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1",0), partial(Handler,directory=str(ROOT)))
+threading.Thread(target=server.serve_forever,daemon=True).start()
+origin = f"http://localhost:{server.server_port}"
+
+try:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        ctx = browser.new_context(viewport={"width":390,"height":844},
+                                  locale="en-US",device_scale_factor=1,
+                                  service_workers="block",accept_downloads=False)
+        page = ctx.new_page()
+        page.on("pageerror",lambda _: receipt["pageErrors"].append("uncaught browser error"))
+        page.on("websocket",lambda _: receipt["blocked"].append({"type":"websocket"}))
+        def guard(route):
+            req=route.request
+            u=urlsplit(req.url)
+            dest=(ROOT/unquote(u.path).lstrip("/")).resolve()
+            if ((u.scheme,u.netloc)==("http",urlsplit(origin).netloc)
+                and req.method=="GET" and dest.is_relative_to(ROOT)
+                and (dest==ROOT or dest.is_file())) or req.url.startswith(("data:","blob:")):
+                route.continue_()
+            else:
+                receipt["blocked"].append({"host":u.hostname,"path":u.path,"method":req.method})
+                route.abort()
+        ctx.route("**/*",guard)
+        cdp=ctx.new_cdp_session(page)
+        cdp.send("WebAuthn.enable",{"enableUI":False})
+        auth=cdp.send("WebAuthn.addVirtualAuthenticator",{"options":{
+            "protocol":"ctap2","transport":"internal","hasResidentKey":True,
+            "hasUserVerification":True,"isUserVerified":True,"automaticPresenceSimulation":True
+        }})["authenticatorId"]
+        def observe():
+            return page.evaluate("JSON.parse(d10ActualRead())")
+        def wait(expr,timeout=30000):
+            page.wait_for_function("()=>{if(typeof d10ActualRead!=='function')return false;const s=JSON.parse(d10ActualRead());return ("+expr+");}",timeout=timeout)
+        def stage(name):
+            receipt["currentStage"]=name
+            print("B2-A",name,flush=True)
+        def pass_step(name):
+            s=observe()
+            assert s["errors"]==0 and not receipt["pageErrors"] and not receipt["blocked"],receipt
+            receipt["steps"].append({"name":name,"state":s})
+        def semantics():
+            page.wait_for_selector("flutter-view, flt-glass-pane",timeout=90000)
+            placeholder=page.locator("flt-semantics-placeholder")
+            if placeholder.count():
+                placeholder.first.evaluate("(el)=>el.click()")
+        def click_role(role,name,exact=False):
+            page.get_by_role(role,name=name,exact=exact).first.click(timeout=25000)
+        def navigate(path):
+            # A real browser route transition; no router or controller calls.
+            page.goto(origin+"/#"+path,wait_until="domcontentloaded",timeout=60000)
+        def click_key(key,footer=False):
+            wait("!!s.keys?.["+json.dumps(key)+"]?.length")
+            for _ in range(30):
+                s=observe()
+                rows=s["keys"].get(key,[])
+                if len(rows)!=1:
+                    page.wait_for_timeout(120)
+                    continue
+                r=rows[0]
+                x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                if (0<x<390 and (8 if footer else 80)<y<(836 if footer else 680)
+                    and r.get("enabled",True) and r["w"]>0 and r["h"]>0):
+                    page.mouse.click(x,y)
+                    return
+                page.mouse.move(365,400)
+                page.mouse.wheel(0,max(-420,min(420,y-410)))
+                page.wait_for_timeout(160)
+            raise AssertionError(("actual control not reachable",key,observe()))
+        def input_key(key,value):
+            click_key(key)
+            page.keyboard.press("ControlOrMeta+a")
+            page.keyboard.type(value,delay=55)
+        def capture(name):
+            # Exact PNG and observation, not a visual score.
+            s=observe()
+            png=page.screenshot(animations="disabled",timeout=15000)
+            assert png[:8]==b"\x89PNG\r\n\x1a\n"
+            assert struct.unpack(">II",png[16:24])==(390,844)
+            file=name+".png"
+            (PROOF/file).write_bytes(png)
+            receipt["frames"].append({"file":file,"sha256":hashlib.sha256(png).hexdigest(),
+                                      "state":s,"route":urlsplit(page.url).fragment})
+        def records():
+            return page.evaluate("async()=>JSON.parse(await d10ActualRecords())")
+        stage("fresh_guest")
+        page.goto(origin,wait_until="domcontentloaded",timeout=60000)
+        semantics()
+        wait("s.ready&&!s.authenticated&&!s.localAdmitted&&!s.audit&&!s.remote")
+        assert records()=={"denied":True}
+        capture("01-guest")
+        pass_step("fresh_guest")
+        stage("local_enrollment_and_webauthn")
+        click_role("button",re.compile(r"Continue without an account|Continuer sans compte|المتابعة بدون حساب",re.I))
+        wait("s.authenticated&&!s.remote&&!s.localAdmitted&&!!s.keys['app-lock-activate']")
+        assert records()=={"denied":True}
+        click_role("button",re.compile(r"Enable secure lock|Activer le verrou sécurisé|تفعيل القفل الآمن",re.I))
+        page.wait_for_url(re.compile("/onboarding"),timeout=40000)
+        wait("s.localAdmitted&&s.configured&&s.unlocked&&!s.audit")
+        creds=cdp.send("WebAuthn.getCredentials",{"authenticatorId":auth})["credentials"]
+        assert len(creds)==1
+        # Never export credential IDs, private keys, user handles or raw CDP result.
+        receipt["virtualAuthenticator"]={"credentialCount":len(creds),"userVerification":True}
+        del creds
+        pass_step("local_enrollment_and_webauthn")
+        stage("real_onboarding")
+        click_role("checkbox","English",True)
+        country=page.get_by_role("textbox",name="Search for a country")
+        country.click()
+        country.press_sequentially("Morocco",delay=100)
+        click_role("button","Morocco",True)
+        click_role("checkbox","mg/dL",True)
+        click_role("button","Start",True)
+        page.wait_for_url(re.compile("/dashboard"),timeout=45000)
+        wait("s.localAdmitted&&!s.remote")
+        assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]}
+        capture("02-dashboard")
+        pass_step("real_onboarding")
+        stage("actual_add_log_initial_off")
+        navigate("/ajouter")
+        wait("s.localAdmitted&&!!s.keys['glucose-input']&&!!s.keys['add-meal-button']")
+        click_key("add-meal-button")
+        wait("s.panelAdmitted&&s.scopeMatches&&s.phase==='off'&&s.photoAllowed===false&&!!s.keys['meal-habits-action']?.[0]?.enabled")
+        assert observe()["selected"]==[]
+        capture("03-off")
+        pass_step("actual_add_log_initial_off")
+        stage("explicit_opt_in_and_stop")
+        click_key("meal-habits-action")
+        wait("s.phase==='on'&&!!s.keys['meal-habits-empty']&&s.selected.length===0")
+        capture("04-on-empty")
+        click_key("meal-habits-action")
+        wait("s.phase==='off'&&!!s.keys['meal-habits-action']?.[0]?.enabled&&!s.keys['meal-habits-heading']")
+        pass_step("explicit_opt_in_and_stop")
+        stage("manual_search_favorite_and_declared_selection")
+        input_key("meal-food-search","egg")
+        wait("!!s.keys['meal-search-egg']&&s.keys['meal-favorite-egg']?.[0]?.enabled")
+        click_key("meal-favorite-egg")
+        wait("s.keys['meal-favorite-egg']?.[0]?.enabled")
+        assert observe()["selected"]==[]
+        click_key("meal-food-search-clear")
+        wait("!!s.keys['meal-favorite-row-egg']&&s.selected.length===0")
+        click_key("meal-favorite-row-egg")
+        wait("JSON.stringify(s.selected)==='[\"egg\"]'&&!!s.keys['meal-selected-egg']")
+        capture("05-declared-egg")
+        pass_step("manual_search_favorite_and_declared_selection")
+        stage("actual_save")
+        input_key("glucose-input","112")
+        wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
+        click_key("save-log-button",footer=True)
+        wait("!!s.keys['post-save-receipt']")
+        actual=records()
+        assert actual=={"denied":False,"count":1,"allSynthetic112":True,"foods":[["egg"]]},actual
+        receipt["savedRecord"]=actual
+        capture("06-save-receipt")
+        pass_step("actual_save")
+        stage("physical_reload_locked_then_unlock")
+        page.reload(wait_until="domcontentloaded",timeout=60000)
+        semantics()
+        wait("s.authenticated&&s.configured&&!s.unlocked&&!s.localAdmitted&&!!s.keys['app-lock-unlock']")
+        assert records()=={"denied":True}
+        capture("07-reload-locked")
+        click_key("app-lock-unlock")
+        wait("s.localAdmitted&&s.unlocked&&!s.remote")
+        creds=cdp.send("WebAuthn.getCredentials",{"authenticatorId":auth})["credentials"]
+        assert len(creds)==1 and creds[0]["signCount"]>0
+        receipt["virtualAuthenticator"]["assertionCounterAdvanced"]=True
+        del creds
+        assert records()==actual
+        pass_step("physical_reload_locked_then_unlock")
+        stage("actual_add_log_return_off_and_persisted_favorite")
+        navigate("/ajouter")
+        wait("s.localAdmitted&&!!s.keys['add-meal-button']")
+        click_key("add-meal-button")
+        wait("s.panelAdmitted&&s.scopeMatches&&s.phase==='off'&&!!s.keys['meal-favorite-row-egg']&&s.selected.length===0")
+        assert records()==actual and not observe()["keys"].get("meal-habits-heading")
+        capture("08-return-off")
+        pass_step("actual_add_log_return_off_and_persisted_favorite")
+        assert len(receipt["steps"])==9 and len(receipt["frames"])==8
+        receipt["verdict"]="PASS"
+        ctx.close()
+        browser.close()
+except Exception:
+    receipt["failure"]=traceback.format_exc()
+    print(receipt["failure"],flush=True)
+    raise
+finally:
+    (PROOF/"receipt.json").write_text(json.dumps(receipt,indent=2),encoding="utf-8")
+    server.shutdown()
