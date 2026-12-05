@@ -87,6 +87,15 @@ void main() {
         await tester.enterText(key('meal-food-search'), {'fr':'oeuf','en':'egg','ar':'بيض'}[lang]!);
         await tester.pumpAndSettle();
         expect(key('meal-search-egg'), findsOneWidget);
+        expect(tester.renderObject<RenderParagraph>(
+          find.descendant(of: search, matching: find.byType(RichText)).first,
+        ).didExceedMaxLines, isFalse);
+        expect(tester.widget<TextField>(key('meal-food-search')).decoration!.label, isNull);
+        expect(find.ancestor(
+          of: key('meal-food-search'),
+          matching: find.byWidgetPredicate((w) =>
+              w is Semantics && w.properties.label == text.semanticsLabel),
+        ), findsWidgets);
         touch('meal-favorite-egg');
         touch('meal-food-search-clear');
         expect(tester.widget<IconButton>(key('meal-favorite-egg')).onPressed, isNull);

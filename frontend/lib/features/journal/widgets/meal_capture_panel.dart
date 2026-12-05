@@ -358,43 +358,61 @@ class _MealCapturePanelState extends State<MealCapturePanel>
           ),
         ],
         const SizedBox(height: 14),
-        TextField(
-          key: const Key('meal-food-search'),
-          controller: _searchController,
-          onChanged: (value) => setState(() {
-            _query = value;
-            _browseLimit = _pageSize;
-          }),
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            label: Text(
-              searchLabel,
-              key: const Key('meal-food-search-label'),
-              semanticsLabel: l10n.journalMealSearch,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+        if (largeText) ...<Widget>[
+          Text(
+            searchLabel,
+            key: const Key('meal-food-search-label'),
+            semanticsLabel: l10n.journalMealSearch,
+            style: TextStyle(
+              color: AminaTheme.textPrimary(context),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
             ),
-            hintText: largeText ? null : l10n.journalMealSearchHint,
-            prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: _query.isEmpty
-                ? null
-                : IconButton(
-                    key: const Key('meal-food-search-clear'),
-                    tooltip: l10n.cancel,
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    visualDensity: VisualDensity.standard,
-                    onPressed: _clearSearch,
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-            filled: true,
-            fillColor: AminaTheme.subtleBg(context),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AminaTheme.radiusXL),
-              borderSide: BorderSide(color: AminaTheme.divider(context)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AminaTheme.radiusXL),
-              borderSide: BorderSide(color: AminaTheme.divider(context)),
+          ),
+          const SizedBox(height: 6),
+        ],
+        Semantics(
+          label: largeText ? l10n.journalMealSearch : null,
+          child: TextField(
+            key: const Key('meal-food-search'),
+            controller: _searchController,
+            onChanged: (value) => setState(() {
+              _query = value;
+              _browseLimit = _pageSize;
+            }),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              label: largeText
+                  ? null
+                  : Text(
+                      searchLabel,
+                      key: const Key('meal-food-search-label'),
+                      semanticsLabel: l10n.journalMealSearch,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              hintText: largeText ? null : l10n.journalMealSearchHint,
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      key: const Key('meal-food-search-clear'),
+                      tooltip: l10n.cancel,
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      visualDensity: VisualDensity.standard,
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+              filled: true,
+              fillColor: AminaTheme.subtleBg(context),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AminaTheme.radiusXL),
+                borderSide: BorderSide(color: AminaTheme.divider(context)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AminaTheme.radiusXL),
+                borderSide: BorderSide(color: AminaTheme.divider(context)),
+              ),
             ),
           ),
         ),
