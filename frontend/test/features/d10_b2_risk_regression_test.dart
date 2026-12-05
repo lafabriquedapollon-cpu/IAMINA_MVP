@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:amina/data/drift/database.dart';
 import 'package:amina/data/drift/patient_vault_scope.dart';
@@ -297,11 +296,11 @@ void main() {
               ChangeNotifierProvider<PatientMealSession>.value(value: session),
               ChangeNotifierProvider<ConsentService>.value(value: consent),
             ],
-            child: MaterialApp(
-              locale: const Locale('fr'),
+            child: const MaterialApp(
+              locale: Locale('fr'),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: const Scaffold(body: AddLogSheet(focus: AddLogFocus.meal)),
+              home: Scaffold(body: AddLogSheet(focus: AddLogFocus.meal)),
             ),
           ));
           await tester.pumpAndSettle();
