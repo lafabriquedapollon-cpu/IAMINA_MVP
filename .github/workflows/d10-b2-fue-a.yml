@@ -1,4 +1,4 @@
-name: IAMINA D10 C-POLISH-01-R4 stable glucose entry
+name: IAMINA D10 C-POLISH-01-R5 consolidated qualification
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -21,6 +21,116 @@ jobs:
             lifecycle: '1'
             habits: '1'
             keyboard: '1'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-390x844-country-keyboard
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '1'
+          - gate: actual-local-webkit
+            case: fr-390x844-webkit-pre-admission
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: webkit
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-768x1024-polish
+            lang: fr
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-1440x1000-polish
+            lang: fr
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-390x844-polish
+            lang: en
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-768x1024-polish
+            lang: en
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-1440x1000-polish
+            lang: en
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-390x844-polish
+            lang: ar
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-768x1024-polish
+            lang: ar
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-1440x1000-polish
+            lang: ar
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: component-risks
+            case: polish-component-risks
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
             country_keyboard: '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
