@@ -70,14 +70,26 @@ class PostSaveReceipt extends StatelessWidget {
             return Column(
               children: <Widget>[
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsetsDirectional.fromSTEB(
-                      20,
-                      20,
-                      20,
-                      14,
-                    ),
-                    child: _receiptBody(context, l10n),
+                  child: LayoutBuilder(
+                    builder: (context, viewport) {
+                      // Center short receipts in the space above the fixed
+                      // actions. Long receipts still scroll at their natural
+                      // height, including large text and expanded information.
+                      const padding = EdgeInsetsDirectional.fromSTEB(
+                        20, 20, 20, 14,
+                      );
+                      return SingleChildScrollView(
+                        padding: padding,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: (viewport.maxHeight - padding.vertical)
+                                .clamp(0.0, double.infinity)
+                                .toDouble(),
+                          ),
+                          child: _receiptBody(context, l10n),
+                        ),
+                      );
+                    },
                   ),
                 ),
                 Container(

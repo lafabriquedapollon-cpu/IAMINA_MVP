@@ -871,13 +871,18 @@ class _GlassNavDestination extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = AminaTheme.isDark(context);
     final label = entry.label(AppLocalizations.of(context)!);
+    // The English journal label is too wide beside the central add action.
+    // Keep the full name in semantics and the wide/large-text navigation.
+    final compactLabel = entry.route == '/journal' && label == 'Measurements'
+        ? 'Readings'
+        : label;
     final activeColor = dark ? AminaTheme.teal400 : AminaTheme.teal700;
     final inactiveColor = dark ? AminaTheme.dark400 : AminaTheme.ink400;
 
     return Semantics(
       button: true,
       selected: selected,
-      label: label,
+      label: compactLabel == label ? label : '$compactLabel, $label',
       child: InkWell(
         key: ValueKey('mobile-nav-${entry.route}'),
         onTap: onTap,
@@ -921,7 +926,7 @@ class _GlassNavDestination extends StatelessWidget {
                   fontFamilyFallback: kOfflineFontFallbacks,
                 ),
                 child: Text(
-                  label,
+                  compactLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
