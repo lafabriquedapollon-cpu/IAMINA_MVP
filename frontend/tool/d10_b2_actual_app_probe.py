@@ -291,8 +291,44 @@ try:
             navigate("/journal")
             wait("s.localAdmitted&&!!s.keys['journal-entry-details-chevron']")
             open_editor("112")
-            input_key("edit-glucose-input","118")
-            wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
+            # Inspect stable geometry and the real Flutter editing focus
+            # after the imperative route animation; no controller writes.
+            try:
+                page.wait_for_timeout(400)
+                previous=None
+                stable=False
+                for _ in range(20):
+                    rows=observe()["keys"].get("edit-glucose-input",[])
+                    if len(rows)==1:
+                        row=rows[0]
+                        geometry=tuple(round(row[k],1) for k in ("x","y","w","h"))
+                        if geometry==previous and row["w"]>0 and row["h"]>0:
+                            stable=True
+                            break
+                        previous=geometry
+                    page.wait_for_timeout(100)
+                assert stable,"editor geometry did not stabilize"
+                receipt["editInputBefore"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-edit-before.png"),
+                                animations="disabled",timeout=15000)
+                for attempt in range(3):
+                    click_key("edit-glucose-input")
+                    try:
+                        wait("s.keys['edit-glucose-input']?.[0]?.focused===true",timeout=2000)
+                        break
+                    except Exception:
+                        if attempt==2:
+                            raise
+                receipt["editInputFocused"]=observe()
+                page.keyboard.press("ControlOrMeta+a")
+                page.keyboard.insert_text("118")
+                wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
+                receipt["editInputAfter"]=observe()
+            except Exception:
+                receipt["editInputFailureState"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-edit-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
             capture("09-edit-before-save")
             click_key("save-edit-log-button",footer=True)
             page.wait_for_url(re.compile(r"/journal$"),timeout=30000)

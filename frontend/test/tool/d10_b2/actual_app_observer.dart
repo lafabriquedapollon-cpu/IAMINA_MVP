@@ -84,6 +84,18 @@ Map<String, Object?> observe() {
       }
       e.visitChildren(inspectCountry);
     }
+    bool editFocused = false;
+    if (w is TextField && w.key == const Key('edit-glucose-input')) {
+      // Observe actual Flutter focus, never request focus or mutate text.
+      void inspectEdit(Element child) {
+        final field = child.widget;
+        if (field is EditableText) {
+          editFocused = editFocused || field.focusNode.hasFocus;
+        }
+        child.visitChildren(inspectEdit);
+      }
+      e.visitChildren(inspectEdit);
+    }
     final k = w.key;
     if (k is ValueKey<String> && (k.value.startsWith('edit-') ||
         k.value.startsWith('journal-') || k.value == 'save-edit-log-button' ||
@@ -101,6 +113,8 @@ Map<String, Object?> observe() {
             if (w is ButtonStyleButton) 'enabled': w.onPressed != null,
             if (w is IconButton) 'enabled': w.onPressed != null,
             if (w is TextField && k.value == 'glucose-input') 'text': w.controller?.text,
+            if (w is TextField && k.value == 'edit-glucose-input')
+              'focused': editFocused,
             if (w is TextField && k.value == 'edit-glucose-input')
               'synthetic112': w.controller?.text == '112',
             if (w is TextField && k.value == 'edit-glucose-input')
