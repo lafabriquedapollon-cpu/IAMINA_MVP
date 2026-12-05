@@ -28,6 +28,8 @@ COUNTRY_SEARCH = {"en":"Search for a country","fr":"Rechercher un pays","ar":"ا
 START_LABEL = {"en":"Start","fr":"Commencer","ar":"ابدأ"}[LANG]
 FOOD_QUERY = {"en":"egg","fr":"oeuf","ar":"بيض"}[LANG]
 DIRECTION = "rtl" if LANG == "ar" else "ltr"
+LIFECYCLE = os.environ.get("D10_LIFECYCLE","0") == "1"
+assert not LIFECYCLE or (LANG,WIDTH,HEIGHT)==("fr",390,844)
 receipt = {"sha": SHA, "base": "49df72ad1c61c1fa0ff8696ba5ed505164d7bd9c",
            "kind": "actual application boot + real local enrollment/lock, Chromium",
            "locale": LANG, "viewport": [WIDTH,HEIGHT], "steps": [], "frames": [],
@@ -267,6 +269,56 @@ try:
         capture("08-return-off")
         pass_step("actual_add_log_return_off_and_persisted_favorite")
         assert len(receipt["steps"])==9 and len(receipt["frames"])==8
+        if LIFECYCLE:
+            # Fresh synthetic record was actually saved above. No DB seeding,
+            # private ID extraction, or direct update/delete API.
+            def lifecycle():
+                return page.evaluate("async()=>JSON.parse(await d10ActualLifecycle())")
+            edited={"denied":False,"count":1,"synthetic118":True,"eggPreserved":True}
+            stage("journal_open_and_edit")
+            navigate("/journal")
+            wait("s.localAdmitted&&!!s.keys['journal-entry-details-chevron']")
+            click_key("journal-entry-details-chevron")
+            page.wait_for_url(re.compile(r"/journal/[^/]+/edit"),timeout=30000)
+            wait("s.keys['edit-glucose-input']?.[0]?.synthetic112===true")
+            input_key("edit-glucose-input","118")
+            wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
+            capture("09-edit-before-save")
+            click_key("save-edit-log-button",footer=True)
+            page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
+            wait("!!s.keys['journal-entry-details-chevron']")
+            assert lifecycle()==edited,lifecycle()
+            capture("10-edited-journal")
+            pass_step("journal_open_and_edit")
+            stage("delete_cancel_preserves_record")
+            click_key("journal-entry-details-chevron")
+            page.wait_for_url(re.compile(r"/journal/[^/]+/edit"),timeout=30000)
+            wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
+            click_key("delete-edit-log-button",footer=True)
+            page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(timeout=15000)
+            capture("11-delete-confirmation")
+            click_role("button","Annuler",True)
+            wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
+            assert lifecycle()==edited,lifecycle()
+            pass_step("delete_cancel_preserves_record")
+            stage("delete_confirm_and_reload")
+            click_key("delete-edit-log-button",footer=True)
+            page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(timeout=15000)
+            page.get_by_role("dialog").get_by_role("button",name="Supprimer",exact=True).click(timeout=15000)
+            page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
+            wait("s.localAdmitted&&!s.keys['journal-entry-details-chevron']")
+            assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
+            capture("12-deleted-journal")
+            page.reload(wait_until="domcontentloaded",timeout=60000)
+            semantics()
+            wait("s.authenticated&&s.configured&&!s.unlocked&&!s.localAdmitted&&!!s.keys['app-lock-unlock']")
+            assert records()=={"denied":True} and lifecycle()=={"denied":True}
+            click_key("app-lock-unlock")
+            wait("s.localAdmitted&&s.unlocked&&!s.remote")
+            assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
+            receipt["editDelete"]="PASS"
+            pass_step("delete_confirm_and_reload")
+            assert len(receipt["steps"])==12 and len(receipt["frames"])==12
         receipt["verdict"]="PASS"
         ctx.close()
         browser.close()

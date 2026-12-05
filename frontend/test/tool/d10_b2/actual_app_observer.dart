@@ -17,6 +17,8 @@ import 'package:provider/provider.dart';
 external set read(JSFunction value);
 @JS('d10ActualRecords')
 external set records(JSFunction value);
+@JS('d10ActualLifecycle')
+external set lifecycle(JSFunction value);
 
 int errors = 0;
 
@@ -83,7 +85,9 @@ Map<String, Object?> observe() {
       e.visitChildren(inspectCountry);
     }
     final k = w.key;
-    if (k is ValueKey<String> && (k.value.startsWith('meal-') ||
+    if (k is ValueKey<String> && (k.value.startsWith('edit-') ||
+        k.value.startsWith('journal-') || k.value == 'save-edit-log-button' ||
+        k.value == 'delete-edit-log-button' || k.value.startsWith('meal-') ||
         k.value.startsWith('app-lock-') || k.value.startsWith('onboarding-') ||
         k.value.startsWith('post-save-') || k.value.startsWith('d30-') ||
         const {'glucose-input','add-meal-button','save-log-button',
@@ -97,6 +101,10 @@ Map<String, Object?> observe() {
             if (w is ButtonStyleButton) 'enabled': w.onPressed != null,
             if (w is IconButton) 'enabled': w.onPressed != null,
             if (w is TextField && k.value == 'glucose-input') 'text': w.controller?.text,
+            if (w is TextField && k.value == 'edit-glucose-input')
+              'synthetic112': w.controller?.text == '112',
+            if (w is TextField && k.value == 'edit-glucose-input')
+              'synthetic118': w.controller?.text == '118',
           });
         }
       }
@@ -139,6 +147,26 @@ Future<JSString> readRecords() async {
   }).toJS;
 }
 
+Future<JSString> readLifecycle() async {
+  final element = hostElement();
+  if (element == null) return jsonEncode({'denied': true}).toJS;
+  final host = element.widget as PatientVaultAppHost;
+  if (!localAdmitted(host)) return jsonEncode({'denied': true}).toJS;
+  final db = host.controller.activeDatabase!;
+  final logs = await db.getRecentLogs(limit: 100);
+  if (!localAdmitted(host) || !identical(db, host.controller.activeDatabase)) {
+    return jsonEncode({'denied': true}).toJS;
+  }
+  return jsonEncode({
+    'denied': false,
+    'count': logs.length,
+    'synthetic118': logs.length == 1 && logs.single.bloodSugar == 118,
+    'eggPreserved': logs.length == 1 &&
+        decodeMealItemIds(logs.single.mealItemsJson).length == 1 &&
+        decodeMealItemIds(logs.single.mealItemsJson).contains('egg'),
+  }).toJS;
+}
+
 Future<void> main() async {
   if (!const {'localhost','127.0.0.1','::1'}.contains(Uri.base.host)) {
     throw StateError('Local laboratory only');
@@ -154,5 +182,6 @@ Future<void> main() async {
   };
   read = (() => jsonEncode(observe()).toJS).toJS;
   records = (() => readRecords().toJS).toJS;
+  lifecycle = (() => readLifecycle().toJS).toJS;
   await app.main();
 }
