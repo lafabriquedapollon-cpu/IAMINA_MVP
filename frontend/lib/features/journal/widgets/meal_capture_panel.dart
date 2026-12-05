@@ -10,9 +10,11 @@ import '../../../data/models/ai_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../services/api_client.dart';
 import '../../../services/local_meal_personalization_store.dart';
+import '../../../services/meal_habits_controller.dart';
 import '../../../services/patient_meal_session.dart';
 import 'food_category_rail.dart';
 import 'food_pictogram.dart';
+import 'meal_habits_card.dart';
 
 typedef MealPhotoRecognition = Future<MealAnalysisResult?> Function();
 
@@ -34,13 +36,18 @@ class MealCapturePanel extends StatefulWidget {
   State<MealCapturePanel> createState() => _MealCapturePanelState();
 }
 
-class _MealCapturePanelState extends State<MealCapturePanel> {
+class _MealCapturePanelState extends State<MealCapturePanel>
+    with WidgetsBindingObserver {
   static const int _pageSize = 24;
 
   final _searchController = TextEditingController();
   PatientMealSession? _mealSession;
   LocalMealPersonalizationStore? _store;
   int _sessionRevision = 0;
+  MealHabitsController? _habits;
+  AppDatabase? _habitsDb;
+  bool _routeCurrent = true;
+  bool _appForeground = true;
   bool _favoritesReady = false;
   bool _favoriteBusy = false;
   String _query = '';
@@ -54,11 +61,36 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
   Future<List<LogEntryData>>? _historyFuture;
 
   @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appForeground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  bool get _habitsForeground => _appForeground && _routeCurrent;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appForeground = state == AppLifecycleState.resumed;
+    _habits?.setForeground(_habitsForeground);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final session = context.watch<PatientMealSession?>();
     final store = session?.current;
-    if (identical(session, _mealSession) && identical(store, _store)) return;
+    final db = store == null ? null : context.read<AppDatabase>();
+    if (identical(session, _mealSession) && identical(store, _store) &&
+        identical(db, _habitsDb)) {
+      _habits?.setForeground(_habitsForeground);
+      return;
+    }
+    _habits?.dispose();
+    _habits = null;
+    _habitsDb = db;
     _mealSession = session;
     _store = store;
     final revision = ++_sessionRevision;
@@ -66,9 +98,31 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
     _favoritesReady = false;
     _favoriteBusy = false;
     _historyFuture = null;
-    if (store != null) {
-      _historyFuture = context.read<AppDatabase>().getRecentLogs(limit: 100);
+    if (store != null && db != null) {
+      _historyFuture = db.getRecentLogs(limit: 100);
       _loadFavorites(store, revision);
+      if (session != null && session.ownsScope(db.patientVaultScope)) {
+        _habits = MealHabitsController(
+          store: store,
+          isCurrent: () => _isCurrent(store, revision) &&
+              identical(_habitsDb, db) && session.ownsScope(db.patientVaultScope),
+          readDeclaredMeals: () async {
+            if (!_isCurrent(store, revision) || !_habitsForeground ||
+                !session.ownsScope(db.patientVaultScope)) {
+              throw StateError('Inactive meal history');
+            }
+            final logs = await db.getRecentLogs(limit: 100);
+            if (!_isCurrent(store, revision) || !_habitsForeground ||
+                !session.ownsScope(db.patientVaultScope)) {
+              throw StateError('Retired meal history');
+            }
+            return logs.where((log) => log.loggedAt != null)
+                .map((log) => log.mealItemsJson).toList(growable: false);
+          },
+          excludedIds: () => {..._favoriteIds, ...widget.selectedIds},
+          foreground: _habitsForeground,
+        );
+      }
     }
   }
 
@@ -83,6 +137,8 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
   @override
   void dispose() {
     ++_sessionRevision;
+    WidgetsBinding.instance.removeObserver(this);
+    _habits?.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -333,6 +389,14 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
             onChanged: _changeCategory,
           ),
         ],
+        if (_habits != null)
+          MealHabitsCard(
+            controller: _habits!,
+            locale: locale,
+            onSelected: (id) {
+              if (!widget.selectedIds.contains(id)) _toggleItem(id);
+            },
+          ),
         const SizedBox(height: 10),
         if (_query.isNotEmpty && !queryReady)
           Text(
@@ -355,6 +419,10 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
             key: ValueKey(_sessionRevision),
             future: _historyFuture,
             builder: (context, snapshot) {
+              final store = _store;
+              if (store == null || !identical(_mealSession?.current, store)) {
+                return const SizedBox.shrink();
+              }
               final logs = snapshot.data ?? const <LogEntryData>[];
               final favorites = _favoriteItems();
               final favoriteIds = favorites.map((item) => item.id).toSet();
@@ -607,6 +675,11 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
     required Key key,
   }) {
     final selected = widget.selectedIds.contains(item.id);
+    final scopedRow = key is ValueKey<String> &&
+        (key.value.startsWith('meal-history-') ||
+         key.value.startsWith('meal-favorite-row-'));
+    final boundStore = _store;
+    final boundRevision = _sessionRevision;
     final favorite = _store != null &&
         identical(_mealSession?.current, _store) && _favoriteIds.contains(item.id);
     final accent = AminaTheme.accent(context);
@@ -624,7 +697,13 @@ class _MealCapturePanelState extends State<MealCapturePanel> {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _toggleItem(item.id),
+        onTap: () {
+          if (scopedRow && (boundStore == null ||
+              !_isCurrent(boundStore, boundRevision))) {
+            return;
+          }
+          _toggleItem(item.id);
+        },
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 64),
           child: Padding(

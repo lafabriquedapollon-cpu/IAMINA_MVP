@@ -46,6 +46,9 @@ final class PatientMealSession extends ChangeNotifier {
 
   LocalMealPersonalizationStore? get current => _admitted ? _store : null;
 
+  bool ownsScope(PatientVaultScope? scope) =>
+      _admitted && scope != null && scope.databaseName == _scope.databaseName;
+
   void _reconcile() {
     if (_retired) return;
     if (!_admitted) {
@@ -73,6 +76,9 @@ final class PatientMealSession extends ChangeNotifier {
     _store = null;
     ++_generation;
     if (old == null) return;
+    // Invalidate the presentation synchronously before retiring the notifier.
+    // Consumers also recheck current identity, including in late callbacks.
+    old.invalidateLocalHabits();
     old.dispose();
     if (notify) notifyListeners();
   }

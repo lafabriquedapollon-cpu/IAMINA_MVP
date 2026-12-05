@@ -31,7 +31,15 @@ final class SecureLocalMealPreferenceStorage
       storage.write(key: key, value: value);
 }
 
-/// Unwired candidate. Admission must be bound to the unlocked physical vault.
+/// Opaque version of the OFF consent offer. Not an authorization grant.
+final class MealHabitsConsentChallenge {
+  const MealHabitsConsentChallenge._(this._owner, this._revision, this._generation);
+  final LocalMealPersonalizationStore _owner;
+  final int _revision;
+  final String? _generation;
+}
+
+/// Admission must be bound to the unlocked physical vault.
 /// A durable generation is a denial boundary, never an authorization grant.
 final class LocalMealPersonalizationStore extends ChangeNotifier {
   LocalMealPersonalizationStore({
@@ -62,6 +70,8 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
   late final MealRevocationSignal _revocations;
   bool _retired = false;
   bool _enabled = false;
+  bool _withdrawalUnconfirmed = false;
+  int _withdrawalTicket = 0;
   int _revision = 0;
   String? _admittedGeneration;
   static final _generationPattern = RegExp(
@@ -88,7 +98,11 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
       !_retired && AuthEpoch.value == _epoch && _canUseVault();
 
   /// Cached UI hint only; never use as authority for processing or display.
-  bool get hasLocalOptIn => _active && _enabled;
+  bool get hasLocalOptIn => _active && _enabled && !_withdrawalUnconfirmed;
+
+  /// A failed/pending durable stop stays explicit across panels in this
+  /// unlocked store. It cannot be reset by preparing another activation.
+  bool get withdrawalUnconfirmed => _withdrawalUnconfirmed;
 
   void _checkAdmission() {
     if (!_active && !_retired) {
@@ -183,13 +197,51 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
     }));
   }
 
-  /// Explicit user action only. Shared lock serializes generation initialization
-  /// and revocation. No persisted receipt automatically restores ON.
-  Future<void> enableForSession() {
+  /// Read the generation before offering a new explicit activation.
+  /// No consent receipt or history is read or written by this preparation.
+  Future<MealHabitsConsentChallenge> prepareHabitsConsent() {
+    if (!_revocations.available) {
+      return Future.error(StateError('Revocation coordination unavailable'));
+    }
+    _requireActive();
+    final revision = _revision;
+    return _serial(() => _revocations.exclusive(() async {
+      _requireActive();
+      final generation = await _storage.read(_generationKey);
+      _requireActive();
+      if (revision != _revision || _enabled || _withdrawalUnconfirmed ||
+          (generation != null && !_validGeneration(generation))) {
+        throw StateError('Consent offer superseded');
+      }
+      return MealHabitsConsentChallenge._(this, revision, generation);
+    }));
+  }
+
+  /// Local lifecycle denial only, not a durable cross-tab withdrawal.
+  /// Also invalidates queued activation and late derivation.
+  void invalidateLocalHabits() {
+    if (!_retired) _stopFromPeer();
+  }
+
+  /// Explicit user action only. Product UI supplies the prepared challenge
+  /// so a queued click cannot cross a missed peer revocation.
+  Future<void> enableWithConsent(MealHabitsConsentChallenge challenge) =>
+      _enableForSession(challenge);
+
+  /// Legacy entry for the existing isolated storage qualification fixture.
+  /// Production presentation must use the challenged entry above.
+  @visibleForTesting
+  Future<void> enableForSession() => _enableForSession(null);
+
+  Future<void> _enableForSession(MealHabitsConsentChallenge? challenge) {
     if (!_revocations.available) {
       return Future<void>.error(StateError('Revocation coordination unavailable'));
     }
     _requireActive();
+    if (_withdrawalUnconfirmed || (challenge != null &&
+        (!identical(challenge._owner, this) || challenge._revision != _revision))) {
+      return Future.error(StateError('Consent offer superseded'));
+    }
     final revision = ++_revision;
     _enabled = false;
     _admittedGeneration = null;
@@ -199,7 +251,10 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
       if (revision != _revision) throw StateError('Preference superseded');
       var generation = await _storage.read(_generationKey);
       _requireActive();
-      if (revision != _revision) throw StateError('Preference superseded');
+      if (revision != _revision ||
+          (challenge != null && generation != challenge._generation)) {
+        throw StateError('Preference superseded');
+      }
       if (generation == null) {
         generation = _newGeneration();
         await _storage.write(_generationKey, generation);
@@ -242,7 +297,7 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
   /// work, must clear rendered data on lifecycle/admission changes, and must
   /// check again before use. This is not an external egress authorization.
   Future<T?> withVerifiedHabits<T>(Future<T> Function() work) async {
-    if (!await verifyHabitsEnabled()) return null;
+    if (!await verifyHabitsEnabled() || !hasLocalOptIn) return null;
     final revision = _revision;
     final result = await work();
     if (revision != _revision || !await verifyHabitsEnabled() ||
@@ -252,11 +307,42 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
     return result;
   }
 
+  /// A synchronous publication/selection boundary under the same owner lock
+  /// as durable revoke. The action must not await, enqueue store work, or
+  /// perform external egress. Callers still invalidate rendered data on
+  /// lifecycle/session/peer events; this is not a guarantee of pixel-level
+  /// instantaneous revocation in another tab.
+  Future<bool> commitVerifiedHabits(void Function() action) async {
+    if (!hasLocalOptIn || !_revocations.available) return false;
+    final revision = _revision;
+    final generation = _admittedGeneration;
+    try {
+      final ok = await _serial(() => _revocations.exclusive(() async {
+        _requireActive();
+        final observed = await _storage.read(_generationKey);
+        _requireActive();
+        if (revision != _revision || !hasLocalOptIn ||
+            !_validGeneration(generation) || observed != generation) {
+          return false;
+        }
+        action();
+        return true;
+      }));
+      if (ok) return true;
+    } catch (_) {
+      // Any uncertain result is denial.
+    }
+    if (!_retired && revision == _revision) _stopFromPeer();
+    return false;
+  }
+
   /// OFF locally before await. Complete the owner-bound denial even if the
   /// initiating session retires. A signal failure must not skip persistence.
   /// If persistence and signal both fail, remote delivery is not guaranteed.
   Future<void> revoke() async {
     _requireActive();
+    final withdrawal = ++_withdrawalTicket;
+    _withdrawalUnconfirmed = true;
     _stopFromPeer();
     Object? signalError;
     try {
@@ -273,6 +359,10 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
       await _storage.write(_receiptKey, 'off-v1');
     }), stopOnly: true);
     if (signalError != null) throw StateError('Stop notification failed');
+    if (!_retired && _active && withdrawal == _withdrawalTicket) {
+      _withdrawalUnconfirmed = false;
+      notifyListeners();
+    }
   }
 
   @override
