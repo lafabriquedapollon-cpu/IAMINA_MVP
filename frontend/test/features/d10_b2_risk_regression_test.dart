@@ -1,9 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:amina/data/drift/database.dart';
 import 'package:amina/data/drift/patient_vault_scope.dart';
 import 'package:amina/data/models/ai_models.dart';
+import 'package:amina/features/dashboard/widgets/add_log_sheet.dart';
+import 'package:amina/services/api_client.dart';
+import 'package:amina/services/auth_service.dart';
+import 'package:amina/services/consent_service.dart';
 import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
 import 'package:amina/features/journal/widgets/meal_habits_card.dart';
 import 'package:amina/l10n/app_localizations.dart';
@@ -16,6 +21,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _Auth extends Mock implements AuthService {}
 
 class _Storage implements LocalMealPreferenceStorage {
   final values = <String, String>{};
@@ -231,6 +239,111 @@ void main() {
     } finally {
       await disposePanel(tester);
     }
+  });
+
+  testWidgets('coalesced photo permission withdrawal and regrant discards old result',
+      (tester) async {
+    await mount(tester);
+    try {
+      await startPhoto(tester);
+      photoAllowed.value = false;
+      photoAllowed.value = true;
+      // Both source transitions happen before a widget rebuild.
+      await tester.pump();
+      response.complete(proposal);
+      await finishPhoto(tester);
+      expect(selected, isEmpty);
+      expect(key('meal-photo-proposal'), findsNothing,
+          reason: 'B2B2_COALESCED_PERMISSION');
+      expect(key('meal-photo-confirm'), findsNothing);
+    } finally {
+      await disposePanel(tester);
+    }
+  });
+
+  group('B2B2 real AddLog consent propagation', () {
+    late PatientProfileData legacyProfile;
+    setUp(() async {
+      final profileDb = AppDatabase(NativeDatabase.memory());
+      try {
+        await profileDb.into(profileDb.patientProfiles).insert(
+          PatientProfilesCompanion.insert(
+            userId: const Value(734),
+            preferredLanguage: const Value('fr'),
+            updatedAt: DateTime.utc(2026, 11, 15),
+            aiConsentGivenAt: Value(DateTime.utc(2026, 11, 15)),
+          ),
+        );
+        legacyProfile = await profileDb.select(profileDb.patientProfiles).getSingle();
+      } finally {
+        await profileDb.close();
+      }
+    });
+
+    for (final pending in [false, true]) {
+      testWidgets('real AddLog denies timestamp-only or pending consent: $pending',
+          (tester) async {
+        final consent = ConsentService(hasVerifiedEvidence: pending)
+          ..seedInitialProfile(legacyProfile);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        try {
+          await tester.pumpWidget(MultiProvider(
+            providers: [
+              Provider<AppDatabase>.value(value: db),
+              Provider<PatientProfileData?>.value(value: legacyProfile),
+              ChangeNotifierProvider<PatientMealSession>.value(value: session),
+              ChangeNotifierProvider<ConsentService>.value(value: consent),
+            ],
+            child: MaterialApp(
+              locale: const Locale('fr'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const Scaffold(body: AddLogSheet(focus: AddLogFocus.meal)),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final panel = find.byType(MealCapturePanel);
+          expect(panel, findsOneWidget);
+          expect(legacyProfile.aiConsentGivenAt, isNotNull);
+          if (pending) {
+            expect(consent.hasConsent, isTrue);
+            expect(tester.widget<MealCapturePanel>(panel).canUsePhotoRecognition,
+                isTrue, reason: 'B2B2_VERIFIED_POSITIVE_CONTROL');
+            consent.markWithdrawalPending();
+            await tester.pump();
+          }
+          expect(consent.hasConsent, isFalse);
+          expect(tester.widget<MealCapturePanel>(panel).canUsePhotoRecognition,
+              isFalse, reason: pending ? 'B2B2_PENDING_GATE' : 'B2B2_TIMESTAMP_GATE');
+          expect(key('meal-food-search'), findsOneWidget);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          consent.dispose();
+        }
+      });
+    }
+  });
+
+  test('B2B2 default photo transport denied before credential lookup', () async {
+    final auth = _Auth();
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:9',
+      authService: auth,
+    );
+    expect(api.canSyncClinicalData, isFalse);
+    expect(
+      () => requirePilotClinicalTransport(
+        Uri.parse('/api/v1/ai/analyze-meal-image'),
+        () => api.canSyncClinicalData,
+      ),
+      throwsStateError,
+    );
+    expect(await api.analyzeMealImage(Uint8List.fromList([1, 2, 3])), isNull);
+    verifyNever(() => auth.getIdToken());
   });
 
   testWidgets('withdrawal clears already displayed unconfirmed photo proposal', (tester) async {
