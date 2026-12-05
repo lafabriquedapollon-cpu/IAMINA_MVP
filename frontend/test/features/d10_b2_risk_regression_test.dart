@@ -66,6 +66,7 @@ void main() {
   late PatientMealSession session;
   late ValueNotifier<bool> admitted;
   late ValueNotifier<bool> photoAllowed;
+  late ConsentService photoConsent;
   late _Storage storage;
   late List<String> selected;
   late Completer<MealAnalysisResult?> response;
@@ -80,6 +81,14 @@ void main() {
     db = AppDatabase.testPatientVault(NativeDatabase.memory(), scope);
     admitted = ValueNotifier(true);
     photoAllowed = ValueNotifier(true);
+    photoConsent = ConsentService()..markVerifiedConsent();
+    photoAllowed.addListener(() {
+      if (photoAllowed.value) {
+        photoConsent.markVerifiedConsent();
+      } else {
+        photoConsent.clearVerifiedConsent();
+      }
+    });
     storage = _Storage();
     session = PatientMealSession(
       scope: scope, admissionChanges: admitted,
@@ -102,6 +111,7 @@ void main() {
     session.dispose();
     admitted.dispose();
     photoAllowed.dispose();
+    photoConsent.dispose();
     await db.close();
   });
 
@@ -119,6 +129,7 @@ void main() {
       providers: [
         Provider<AppDatabase>.value(value: db),
         ChangeNotifierProvider<PatientMealSession>.value(value: session),
+        ChangeNotifierProvider<ConsentService>.value(value: photoConsent),
       ],
       child: MaterialApp(
         locale: const Locale('fr'),
@@ -255,6 +266,33 @@ void main() {
       expect(key('meal-photo-proposal'), findsNothing,
           reason: 'B2B2_COALESCED_PERMISSION');
       expect(key('meal-photo-confirm'), findsNothing);
+    } finally {
+      await disposePanel(tester);
+    }
+  });
+
+  testWidgets('source revocation before rebuild blocks stale confirmation',
+      (tester) async {
+    await mount(tester);
+    try {
+      await startPhoto(tester);
+      response.complete(proposal);
+      await finishPhoto(tester);
+      expect(key('meal-photo-proposal'), findsOneWidget);
+      final candidate = key('meal-photo-candidate-whole_grain_bread');
+      await tester.ensureVisible(candidate);
+      await tester.tap(candidate);
+      await tester.pump();
+      final confirm = tester.widget<FilledButton>(key('meal-photo-confirm')).onPressed;
+      expect(confirm, isNotNull);
+      expect(selected, isEmpty);
+      photoConsent.markWithdrawalPending();
+      photoConsent.markVerifiedConsent();
+      // Invoke the previously rendered callback before any new frame.
+      confirm!();
+      expect(selected, isEmpty, reason: 'B2B2_STALE_CONFIRM_CALLBACK');
+      await tester.pump();
+      expect(key('meal-photo-proposal'), findsNothing);
     } finally {
       await disposePanel(tester);
     }

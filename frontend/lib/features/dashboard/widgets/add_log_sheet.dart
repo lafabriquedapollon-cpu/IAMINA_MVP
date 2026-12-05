@@ -16,6 +16,7 @@ import '../../../core/data/ramadan_context.dart';
 import '../../../data/drift/database.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../services/api_client.dart';
+import '../../../services/consent_service.dart';
 import '../../journal/widgets/post_save_receipt.dart';
 import 'add_log_view.dart';
 
@@ -424,6 +425,7 @@ class AddLogSheetState extends State<AddLogSheet> {
   Widget build(BuildContext context) {
     final db = context.read<AppDatabase>();
     final profile = context.watch<PatientProfileData?>();
+    final consent = context.watch<ConsentService?>();
     final unit = _entryUnit ?? profile?.unitPreference ?? 'mg/dL';
     final l10n = AppLocalizations.of(context)!;
 
@@ -480,7 +482,7 @@ class AddLogSheetState extends State<AddLogSheet> {
           selectedMealItemIds: _selectedMealItemIds,
           mealPortionSelections: _mealPortionSelections,
           mealNoteController: _mealNoteController,
-          canUsePhotoRecognition: profile?.aiConsentGivenAt != null,
+          canUsePhotoRecognition: consent?.hasConsent ?? false,
           voiceRecording: _mealVoiceRecording,
           voiceTranscribing: _mealVoiceTranscribing,
           onVoiceToggle: _toggleMealVoice,

@@ -9,6 +9,7 @@ import '../../../data/drift/database.dart';
 import '../../../data/models/ai_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../services/api_client.dart';
+import '../../../services/consent_service.dart';
 import '../../../services/local_meal_personalization_store.dart';
 import '../../../services/meal_habits_controller.dart';
 import '../../../services/patient_meal_session.dart';
@@ -56,6 +57,8 @@ class _MealCapturePanelState extends State<MealCapturePanel>
   int _browseLimit = _pageSize;
   bool _recognizing = false;
   int _photoRevision = 0;
+  ConsentService? _photoConsent;
+  int? _photoConsentRevision;
   List<MealFoodItem> _photoCandidates = const <MealFoodItem>[];
   final Set<String> _proposalSelection = <String>{};
   Set<String> _favoriteIds = <String>{};
@@ -85,9 +88,11 @@ class _MealCapturePanelState extends State<MealCapturePanel>
 
   bool _photoIsCurrent(int revision) {
     final store = _store;
+    final consent = _photoConsent;
     return mounted && revision == _photoRevision &&
-        widget.canUsePhotoRecognition && store != null &&
-        _isCurrent(store, _sessionRevision);
+        widget.canUsePhotoRecognition && consent != null &&
+        consent.hasConsent && consent.consentRevision == _photoConsentRevision &&
+        store != null && _isCurrent(store, _sessionRevision);
   }
 
   @override
@@ -102,6 +107,14 @@ class _MealCapturePanelState extends State<MealCapturePanel>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final consent = context.watch<ConsentService?>();
+    final consentRevision = consent?.consentRevision;
+    if (!identical(consent, _photoConsent) ||
+        consentRevision != _photoConsentRevision) {
+      _invalidatePhoto();
+      _photoConsent = consent;
+      _photoConsentRevision = consentRevision;
+    }
     final session = context.watch<PatientMealSession?>();
     final store = session?.current;
     final db = store == null ? null : context.read<AppDatabase>();
@@ -247,7 +260,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
   }
 
   Future<void> _recognizePhoto(AppLocalizations l10n) async {
-    if (!widget.canUsePhotoRecognition) {
+    if (!widget.canUsePhotoRecognition || _photoConsent?.hasConsent != true) {
       _message(l10n.journalMealPhotoConsent);
       return;
     }

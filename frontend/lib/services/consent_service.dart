@@ -12,6 +12,11 @@ class ConsentService extends ChangeNotifier {
   bool _profileHasTimestamp = false;
   bool _hasCompletedOnboarding = false;
   bool _withdrawalPending = false;
+  bool _disposed = false;
+  int _consentRevision = 0;
+
+  /// Monotone within this vault's service, independent of widget rebuilds.
+  int get consentRevision => _consentRevision;
   StreamSubscription<PatientProfileData?>? _sub;
 
   ConsentService({bool hasVerifiedEvidence = false})
@@ -21,7 +26,8 @@ class ConsentService extends ChangeNotifier {
   bool get isInitialized => _hasConsent != null;
 
   /// Safe default is false. Both local timestamp and verified evidence required.
-  bool get hasConsent => !_withdrawalPending && (_hasConsent ?? false);
+  bool get hasConsent =>
+      !_disposed && !_withdrawalPending && (_hasConsent ?? false);
   bool get hasWithdrawalPending => _withdrawalPending;
 
   /// First-use preferences are persisted, not a claim of medical completeness.
@@ -43,6 +49,7 @@ class ConsentService extends ChangeNotifier {
     final nextConsent = _profileHasTimestamp && _hasVerifiedEvidence;
     final consentChanged = nextConsent != _hasConsent;
     _hasConsent = nextConsent;
+    if (consentChanged) _consentRevision++;
 
     if (onboardingChanged || consentChanged) {
       notifyListeners();
@@ -60,12 +67,15 @@ class ConsentService extends ChangeNotifier {
   void seedInitialProfile(PatientProfileData? profile) {
     _hasCompletedOnboarding = _profileCompletesOnboarding(profile);
     _profileHasTimestamp = profile?.aiConsentGivenAt != null;
-    _hasConsent = _profileHasTimestamp && _hasVerifiedEvidence;
+    final nextConsent = _profileHasTimestamp && _hasVerifiedEvidence;
+    if (_hasConsent != nextConsent) _consentRevision++;
+    _hasConsent = nextConsent;
   }
 
   /// Called only after server acceptance, exact response verification, secure
   /// evidence persistence and local timestamp persistence all succeeded.
   void markVerifiedConsent() {
+    _consentRevision++;
     _hasVerifiedEvidence = true;
     _profileHasTimestamp = true;
     _hasConsent = true;
@@ -76,6 +86,7 @@ class ConsentService extends ChangeNotifier {
 
   /// Clear the local gate immediately after withdrawal or evidence invalidation.
   void clearVerifiedConsent() {
+    _consentRevision++;
     _hasVerifiedEvidence = false;
     _profileHasTimestamp = false;
     _hasConsent = false;
@@ -85,6 +96,7 @@ class ConsentService extends ChangeNotifier {
   /// Immediate session egress stop; persisted owner marker is handled by the
   /// evidence store. This state also makes the retry CTA visible in Profile.
   void markWithdrawalPending() {
+    _consentRevision++;
     _withdrawalPending = true;
     _hasVerifiedEvidence = false;
     _hasConsent = false;
@@ -111,6 +123,8 @@ class ConsentService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _consentRevision++;
     _sub?.cancel();
     super.dispose();
   }

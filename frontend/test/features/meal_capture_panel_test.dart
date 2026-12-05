@@ -6,6 +6,7 @@ import 'package:amina/data/models/ai_models.dart';
 import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/data/drift/patient_vault_scope.dart';
+import 'package:amina/services/consent_service.dart';
 import 'package:amina/services/local_meal_personalization_store.dart';
 import 'package:amina/services/patient_meal_session.dart';
 import 'package:drift/drift.dart' show Value;
@@ -51,8 +52,15 @@ void main() {
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(
-      body: Provider<AppDatabase>.value(
-        value: db,
+      body: MultiProvider(
+        providers: [
+          Provider<AppDatabase>.value(value: db),
+          ChangeNotifierProvider<ConsentService>(create: (_) {
+            final consent = ConsentService();
+            if (canUsePhoto) consent.markVerifiedConsent();
+            return consent;
+          }),
+        ],
         child: ChangeNotifierProvider<PatientMealSession?>(
           create: (_) {
             final storage = favoritesRepository;
