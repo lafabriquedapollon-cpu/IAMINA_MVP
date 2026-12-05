@@ -274,30 +274,39 @@ try:
             # private ID extraction, or direct update/delete API.
             def lifecycle():
                 return page.evaluate("async()=>JSON.parse(await d10ActualLifecycle())")
+            # GoRouter 14.8.1 push() does not reflect the imperative route
+            # in the browser URL by default. Require the actual editor and
+            # its loaded reading, not an address-bar transition.
+            def open_editor(expected):
+                try:
+                    click_key("journal-entry-details-chevron")
+                    wait("s.localAdmitted&&s.keys['edit-glucose-input']?.length===1&&s.keys['edit-glucose-input'][0].synthetic"+expected+"===true")
+                except Exception:
+                    receipt["editorFailureState"]=observe()
+                    page.screenshot(path=str(PROOF/"diagnostic-editor-failure.png"),
+                                    animations="disabled",timeout=15000)
+                    raise
             edited={"denied":False,"count":1,"synthetic118":True,"eggPreserved":True}
             stage("journal_open_and_edit")
             navigate("/journal")
             wait("s.localAdmitted&&!!s.keys['journal-entry-details-chevron']")
-            click_key("journal-entry-details-chevron")
-            page.wait_for_url(re.compile(r"/journal/[^/]+/edit"),timeout=30000)
-            wait("s.keys['edit-glucose-input']?.[0]?.synthetic112===true")
+            open_editor("112")
             input_key("edit-glucose-input","118")
             wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
             capture("09-edit-before-save")
             click_key("save-edit-log-button",footer=True)
             page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
-            wait("!!s.keys['journal-entry-details-chevron']")
+            wait("s.localAdmitted&&!s.keys['edit-glucose-input']&&!!s.keys['journal-entry-details-chevron']")
             assert lifecycle()==edited,lifecycle()
             capture("10-edited-journal")
             pass_step("journal_open_and_edit")
             stage("delete_cancel_preserves_record")
-            click_key("journal-entry-details-chevron")
-            page.wait_for_url(re.compile(r"/journal/[^/]+/edit"),timeout=30000)
-            wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
+            open_editor("118")
             click_key("delete-edit-log-button",footer=True)
             page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(timeout=15000)
             capture("11-delete-confirmation")
             click_role("button","Annuler",True)
+            page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(state="hidden",timeout=15000)
             wait("s.keys['edit-glucose-input']?.[0]?.synthetic118===true")
             assert lifecycle()==edited,lifecycle()
             pass_step("delete_cancel_preserves_record")
@@ -306,7 +315,8 @@ try:
             page.get_by_text("Supprimer cette mesure ?",exact=True).wait_for(timeout=15000)
             page.get_by_role("dialog").get_by_role("button",name="Supprimer",exact=True).click(timeout=15000)
             page.wait_for_url(re.compile(r"/journal$"),timeout=30000)
-            wait("s.localAdmitted&&!s.keys['journal-entry-details-chevron']")
+            wait("s.localAdmitted&&!s.keys['edit-glucose-input']&&!s.keys['journal-entry-details-chevron']")
+            page.get_by_text("Votre journal est vide",exact=True).wait_for(timeout=15000)
             assert records()=={"denied":False,"count":0,"allSynthetic112":True,"foods":[]},records()
             capture("12-deleted-journal")
             page.reload(wait_until="domcontentloaded",timeout=60000)
