@@ -150,6 +150,51 @@ try:
                     return
             receipt.setdefault("keyboardTraversal",[]).append({"target":key,"tabs":80,"trail":trail})
             raise AssertionError("keyboard could not reach "+key)
+        def enter_glucose_112():
+            # Real UI: settle geometry and confirm focus before one atomic
+            # text insertion, then require the exact synthetic value.
+            attempt={"stage":receipt["currentStage"]}
+            receipt.setdefault("glucoseInputAttempts",[]).append(attempt)
+            try:
+                click_key("glucose-input")
+                stable = None
+                previous = None
+                for _ in range(25):
+                    rows = observe()["keys"].get("glucose-input",[])
+                    if len(rows)==1:
+                        row=rows[0]
+                        rect=tuple(round(row[k],1) for k in ("x","y","w","h"))
+                        x,y=row["x"]+row["w"]/2,row["y"]+row["h"]/2
+                        if rect==previous and 0<x<WIDTH and 80<y<HEIGHT-164:
+                            stable=row
+                            break
+                        previous=rect
+                    page.wait_for_timeout(140)
+                assert stable is not None,"glucose field geometry not stable"
+                attempt["beforeFocus"]=stable
+                for _ in range(3):
+                    if is_focused("glucose-input"):
+                        break
+                    click_key("glucose-input")
+                    try:
+                        wait("s.keys['glucose-input']?.[0]?.keyboardFocused===true",timeout=2000)
+                        break
+                    except Exception:
+                        continue
+                if not is_focused("glucose-input"):
+                    tab_to("glucose-input")
+                wait("s.keys['glucose-input']?.[0]?.keyboardFocused===true")
+                attempt["focused"]=observe()["keys"]["glucose-input"]
+                page.keyboard.press("ControlOrMeta+a")
+                page.keyboard.insert_text("112")
+                wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
+                attempt["afterInput"]=observe()["keys"]["glucose-input"]
+            except Exception:
+                attempt["failure"]=observe()
+                receipt["glucoseInputFailure"]=attempt["failure"]
+                page.screenshot(path=str(PROOF/"diagnostic-glucose-input-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
         def capture(name):
             # Exact PNG and observation, not a visual score.
             s=observe()
@@ -370,51 +415,7 @@ try:
         capture("05-declared-egg")
         pass_step("manual_search_favorite_and_declared_selection")
         stage("actual_save")
-        if (LANG,WIDTH,HEIGHT)==("ar",390,844):
-            # Reproduce the failed input with real pointer/keyboard actions.
-            # Stabilize geometry after scrolling and confirm actual Flutter
-            # focus before delivering the synthetic value.
-            try:
-                click_key("glucose-input")
-                stable = None
-                previous = None
-                for _ in range(25):
-                    rows = observe()["keys"].get("glucose-input",[])
-                    if len(rows)==1:
-                        row=rows[0]
-                        rect=tuple(round(row[k],1) for k in ("x","y","w","h"))
-                        x,y=row["x"]+row["w"]/2,row["y"]+row["h"]/2
-                        if rect==previous and 0<x<WIDTH and 80<y<HEIGHT-164:
-                            stable=row
-                            break
-                        previous=rect
-                    page.wait_for_timeout(140)
-                assert stable is not None,"glucose field geometry not stable"
-                receipt["glucoseBeforeFocus"]=stable
-                for _ in range(3):
-                    if is_focused("glucose-input"):
-                        break
-                    click_key("glucose-input")
-                    try:
-                        wait("s.keys['glucose-input']?.[0]?.keyboardFocused===true",timeout=2000)
-                        break
-                    except Exception:
-                        continue
-                if not is_focused("glucose-input"):
-                    tab_to("glucose-input")
-                wait("s.keys['glucose-input']?.[0]?.keyboardFocused===true")
-                receipt["glucoseFocused"]=observe()["keys"]["glucose-input"]
-                page.keyboard.press("ControlOrMeta+a")
-                page.keyboard.insert_text("112")
-                wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
-                receipt["glucoseAfterInput"]=observe()["keys"]["glucose-input"]
-            except Exception:
-                receipt["glucoseInputFailure"]=observe()
-                page.screenshot(path=str(PROOF/"diagnostic-glucose-input-failure.png"),
-                                animations="disabled",timeout=15000)
-                raise
-        else:
-            input_key("glucose-input","112")
+        enter_glucose_112()
         wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
         click_key("save-log-button",footer=True)
         wait("!!s.keys['post-save-receipt']")
@@ -629,7 +630,7 @@ try:
                 wait("!s.keys['meal-food-search-clear']")
             def save_meal(expected,count):
                 assert sorted(observe()["selected"])==sorted(expected)
-                input_key("glucose-input","112")
+                enter_glucose_112()
                 wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
                 click_key("save-log-button",footer=True)
                 wait("!!s.keys['post-save-receipt']")

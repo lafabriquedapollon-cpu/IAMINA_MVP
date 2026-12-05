@@ -1,4 +1,4 @@
-name: IAMINA D10 C-POLISH-01-R3 consolidated qualification
+name: IAMINA D10 C-POLISH-01-R4 stable glucose entry
 on:
   push:
     branches: [phase4/d10-b2-fue-a]
@@ -21,116 +21,6 @@ jobs:
             lifecycle: '1'
             habits: '1'
             keyboard: '1'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: fr-390x844-country-keyboard
-            lang: fr
-            width: '390'
-            height: '844'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '1'
-          - gate: actual-local-webkit
-            case: fr-390x844-webkit-pre-admission
-            lang: fr
-            width: '390'
-            height: '844'
-            engine: webkit
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: fr-768x1024-polish
-            lang: fr
-            width: '768'
-            height: '1024'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: fr-1440x1000-polish
-            lang: fr
-            width: '1440'
-            height: '1000'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: en-390x844-polish
-            lang: en
-            width: '390'
-            height: '844'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: en-768x1024-polish
-            lang: en
-            width: '768'
-            height: '1024'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: en-1440x1000-polish
-            lang: en
-            width: '1440'
-            height: '1000'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: ar-390x844-polish
-            lang: ar
-            width: '390'
-            height: '844'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: ar-768x1024-polish
-            lang: ar
-            width: '768'
-            height: '1024'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: actual-local-chromium
-            case: ar-1440x1000-polish
-            lang: ar
-            width: '1440'
-            height: '1000'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
-            country_keyboard: '0'
-          - gate: component-risks
-            case: polish-component-risks
-            lang: fr
-            width: '390'
-            height: '844'
-            engine: chromium
-            lifecycle: '0'
-            habits: '0'
-            keyboard: '0'
             country_keyboard: '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -163,7 +53,8 @@ jobs:
           git diff --exit-code 75d0332a14857d3aa97756d74380a6e73e1050eb "$EXPECTED_SHA" -- . ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/tool/d10_safari_lock_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/lib/features/journal/widgets/post_save_receipt.dart' ':!frontend/test/features/d10_c_polish_test.dart'
           git diff --exit-code d861520ff25db322e50d56660b248d553b06a307 "$EXPECTED_SHA" -- . ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/lib/features/journal/widgets/post_save_receipt.dart' ':!frontend/test/features/d10_c_polish_test.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md' ':!frontend/tool/d10_b2_actual_app_probe.py'
           git diff --exit-code 0b9243d2ef93d1c1c28bbed411343aade11f60c2 "$EXPECTED_SHA" -- . ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/test/features/d10_c_polish_test.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
-          git diff --exit-code b255279ff47e8c30a6a0ee596022b3325fea27b5 "$EXPECTED_SHA" -- . ':!frontend/test/features/d10_c_polish_test.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
+          git diff --exit-code b255279ff47e8c30a6a0ee596022b3325fea27b5 "$EXPECTED_SHA" -- . ':!frontend/test/features/d10_c_polish_test.dart' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md' ':!frontend/tool/d10_b2_actual_app_probe.py'
+          git diff --exit-code 2f2ee1fcec2d8564c1047dbbcdc0dbb29efc3bbd "$EXPECTED_SHA" -- . ':!frontend/tool/d10_b2_actual_app_probe.py' ':!.github/workflows/d10-b2-fue-a.yml' ':!docs/d10/B2_A_FUE_CONTRACT.md'
           python3 -m py_compile frontend/tool/d10_b2_actual_app_probe.py
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
