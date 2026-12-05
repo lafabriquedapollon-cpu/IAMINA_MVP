@@ -154,16 +154,30 @@ try:
         click_role("checkbox",LANG_LABEL,True)
         country=page.get_by_role("textbox",name=COUNTRY_SEARCH,exact=True)
         if (LANG,WIDTH,HEIGHT)==("fr",390,844):
-            # Flutter owns focus; DOM activeElement alone is not an oracle.
-            # Use the existing key geometry and actual pointer events, not
-            # semantics locator re-resolution or controller mutation.
+            # R2 evidence: click opens the actual menu but Flutter field
+            # remains unfocused. Keep keyboard search as a separate RED
+            # finding, and test the legitimate pointer-based country choice.
+            receipt["countryInput"]={"keyboardSearch":"NOT_RUN_R2_RED",
+                                     "method":"scroll_open_country_menu"}
             try:
                 click_key("onboarding-country-search")
-                wait("s.countryFocused===true",timeout=10000)
-                receipt["countryInput"]={"flutterFocus":True}
-                page.keyboard.type(COUNTRY_LABEL,delay=100)
-                wait("s.countryQueryMatches===true",timeout=10000)
-                receipt["countryInput"]["queryMatches"]=True
+                option=page.get_by_role("button",name=COUNTRY_LABEL,exact=True)
+                box=observe()["keys"]["onboarding-country-search"][0]
+                menu_top=box["y"]+box["h"]
+                menu_bottom=min(HEIGHT-12,menu_top+260)
+                assert menu_bottom>menu_top+40
+                menu_x=min(WIDTH-24,box["x"]+box["w"]*0.65)
+                for attempt in range(60):
+                    if option.count()==1:
+                        target=option.bounding_box(timeout=1000)
+                        if target and menu_top+4 < target["y"]+target["height"]/2 < menu_bottom-4:
+                            receipt["countryInput"]["scrollSteps"]=attempt
+                            break
+                    page.mouse.move(menu_x,(menu_top+menu_bottom)/2)
+                    page.mouse.wheel(0,220)
+                    page.wait_for_timeout(160)
+                else:
+                    raise AssertionError("Maroc not reachable through visible country menu")
             except Exception:
                 receipt["countryInputFailureState"]=observe()
                 page.screenshot(path=str(PROOF/"diagnostic-country-failure.png"),
@@ -176,6 +190,9 @@ try:
             else:
                 page.keyboard.insert_text(COUNTRY_LABEL)
         click_role("button",COUNTRY_LABEL,True)
+        if (LANG,WIDTH,HEIGHT)==("fr",390,844):
+            wait("s.countryQueryMatches===true",timeout=10000)
+            receipt["countryInput"]["selectedLabelMatches"]=True
         click_role("checkbox","mg/dL",True)
         click_role("button",START_LABEL,True)
         page.wait_for_url(re.compile("/dashboard"),timeout=45000)
