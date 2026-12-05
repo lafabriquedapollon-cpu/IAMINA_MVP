@@ -292,6 +292,25 @@ try:
                 page.screenshot(path=str(PROOF/"diagnostic-country-failure.png"),
                                 animations="disabled",timeout=15000)
                 raise
+        elif (LANG,WIDTH,HEIGHT)==("fr",768,1024):
+            # The tablet locator disappeared after clicking. Use the
+            # actual Flutter field focus, already qualified by the mobile
+            # country keyboard gate, rather than a transient semantics node.
+            try:
+                tab_to("onboarding-country-search")
+                wait("s.countryFocused===true")
+                receipt["countryTabletBeforeQuery"]=observe()
+                page.keyboard.press("ControlOrMeta+a")
+                page.keyboard.insert_text(COUNTRY_LABEL)
+                wait("s.countryQueryMatches===true")
+                receipt["countryTabletAfterQuery"]=observe()
+                page.get_by_role("button",name=COUNTRY_LABEL,exact=True).wait_for(timeout=10000)
+                receipt["countryInput"]={"method":"keyboard_query_explicit_option","queryVerified":True}
+            except Exception:
+                receipt["countryTabletFailure"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-country-tablet-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
         else:
             country.click(timeout=25000)
             if COUNTRY_LABEL.isascii():
@@ -351,7 +370,51 @@ try:
         capture("05-declared-egg")
         pass_step("manual_search_favorite_and_declared_selection")
         stage("actual_save")
-        input_key("glucose-input","112")
+        if (LANG,WIDTH,HEIGHT)==("ar",390,844):
+            # Reproduce the failed input with real pointer/keyboard actions.
+            # Stabilize geometry after scrolling and confirm actual Flutter
+            # focus before delivering the synthetic value.
+            try:
+                click_key("glucose-input")
+                stable = None
+                previous = None
+                for _ in range(25):
+                    rows = observe()["keys"].get("glucose-input",[])
+                    if len(rows)==1:
+                        row=rows[0]
+                        rect=tuple(round(row[k],1) for k in ("x","y","w","h"))
+                        x,y=row["x"]+row["w"]/2,row["y"]+row["h"]/2
+                        if rect==previous and 0<x<WIDTH and 80<y<HEIGHT-164:
+                            stable=row
+                            break
+                        previous=rect
+                    page.wait_for_timeout(140)
+                assert stable is not None,"glucose field geometry not stable"
+                receipt["glucoseBeforeFocus"]=stable
+                for _ in range(3):
+                    if is_focused("glucose-input"):
+                        break
+                    click_key("glucose-input")
+                    try:
+                        wait("s.keys['glucose-input']?.[0]?.keyboardFocused===true",timeout=2000)
+                        break
+                    except Exception:
+                        continue
+                if not is_focused("glucose-input"):
+                    tab_to("glucose-input")
+                wait("s.keys['glucose-input']?.[0]?.keyboardFocused===true")
+                receipt["glucoseFocused"]=observe()["keys"]["glucose-input"]
+                page.keyboard.press("ControlOrMeta+a")
+                page.keyboard.insert_text("112")
+                wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
+                receipt["glucoseAfterInput"]=observe()["keys"]["glucose-input"]
+            except Exception:
+                receipt["glucoseInputFailure"]=observe()
+                page.screenshot(path=str(PROOF/"diagnostic-glucose-input-failure.png"),
+                                animations="disabled",timeout=15000)
+                raise
+        else:
+            input_key("glucose-input","112")
         wait("s.keys['glucose-input']?.[0]?.text==='112'&&s.keys['save-log-button']?.[0]?.enabled")
         click_key("save-log-button",footer=True)
         wait("!!s.keys['post-save-receipt']")

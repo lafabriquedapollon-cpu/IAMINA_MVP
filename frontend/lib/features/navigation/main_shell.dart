@@ -580,12 +580,12 @@ class _BottomNav extends StatelessWidget {
     final glassBorder = dark
         ? Colors.white.withValues(alpha: 0.12)
         : const Color(0xFFE8E5DF);
-    final indicatorColor = Colors.transparent;
+    const indicatorColor = Colors.transparent;
     final addLabel = AppLocalizations.of(context)!.addEntry;
 
     return SafeArea(
       top: false,
-      minimum: EdgeInsets.symmetric(horizontal: 18).copyWith(bottom: 6),
+      minimum: const EdgeInsets.fromLTRB(18, 0, 18, 6),
       child: SizedBox(
         height: 76,
         child: Stack(
