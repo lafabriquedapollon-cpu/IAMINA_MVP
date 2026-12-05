@@ -46,24 +46,36 @@ jobs:
           test "$rc" -ne 0
           python3 - "$RUNNER_TEMP/r3-proof/baseline.jsonl" <<'PY'
           import json, sys
-          tests, results, errors = {}, {}, []
+          tests, results, messages = {}, {}, {}
+          done = None
           for line in open(sys.argv[1]):
               try:
                   e = json.loads(line)
               except ValueError:
                   continue
-              if e.get("type") == "testStart":
-                  tests[e["test"]["id"]] = e["test"]["name"]
-              if e.get("type") == "testDone":
-                  results[e["testID"]] = e["result"]
-              if e.get("type") == "error":
-                  errors.append(str(e.get("error", "")))
-          by_name = {tests[k]: v for k, v in results.items() if k in tests}
-          print("Baseline results:", by_name)
-          assert by_name.get("R3 queue first widget zone drains normally") == "success"
-          assert by_name.get("R3 queue next widget zone drains and propagates failure") in ("failure", "error")
-          assert any("R3_QUEUE_PROGRESS" in e for e in errors), "Expected progress assertion absent"
-          print("BASELINE REGRESSION REPRODUCED")
+              if isinstance(e, list):
+                  assert all(isinstance(x, dict) and x.get('event') == 'test.startedProcess' for x in e), 'Unexpected array event'
+                  continue
+              assert isinstance(e, dict), 'Unexpected machine event'
+              if e.get('type') == 'testStart':
+                  tests[e['test']['id']] = e['test']['name']
+              if e.get('type') == 'testDone' and not e.get('hidden'):
+                  assert not e.get('skipped'), 'Unexpected skipped test'
+                  results[e['testID']] = e['result']
+              if e.get('type') in ('print', 'error'):
+                  messages.setdefault(e['testID'], []).append(str(e.get('message', e.get('error', ''))))
+              if e.get('type') == 'done':
+                  done = e.get('success')
+          by_name = {tests[k]: v for k, v in results.items()}
+          print('Baseline results:', by_name)
+          assert done is False, 'Baseline did not report failure'
+          assert by_name.get('R3 queue first widget zone drains normally') == 'success'
+          for name in ('R3 queue next widget zone drains and propagates failure', 'R3 queue next widget zone recovers after failure'):
+              assert by_name.get(name) in ('failure', 'error'), name
+              matching = [k for k, v in tests.items() if v == name]
+              assert len(matching) == 1 and any('R3_QUEUE_PROGRESS' in m for m in messages.get(matching[0], [])), 'Expected progress assertion absent: ' + name
+          assert len(by_name) == 4 and by_name.get('R3 queue preserves pending writes across instances') in ('failure', 'error')
+          print('BASELINE REGRESSION REPRODUCED')
           PY
       - name: Recheck corrected source and run full integration suite
         if: always()
