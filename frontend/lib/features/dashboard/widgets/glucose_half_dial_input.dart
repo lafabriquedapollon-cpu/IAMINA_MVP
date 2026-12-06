@@ -93,8 +93,8 @@ double d22DialMgdlForFraction(double fraction) {
 }
 
 /// Actual reading input — keeps the existing journal save pipeline intact.
-/// Touch/drag the half-ring or tap the number inside it to edit precisely.
-/// No redundant +/- buttons or horizontal slider.
+/// Touch/drag the half-ring, edit the number above it, or adjust by one
+/// visible unit increment. The number and buttons are outside the track.
 class GlucoseHalfDialInput extends StatelessWidget {
   const GlucoseHalfDialInput({
     super.key,
@@ -151,15 +151,38 @@ class GlucoseHalfDialInput extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final selected = valueMgdl?.clamp(minScale, maxScale).toDouble();
+    final reading = valueMgdl;
+    final selected = reading != null && reading.isFinite
+        ? reading.clamp(minScale, maxScale).toDouble() : null;
     final displayed = selected ?? 140.0;
     final step = unit == 'mmol/L' ? 1.8 : 1.0;
 
-    void adjustFromAccessibility(int direction) {
-      final mg = (displayed + direction * step)
-          .clamp(minScale, maxScale)
-          .toDouble();
-      onValueSelected(mg);
+    double? adjusted(int direction) {
+      // No implicit default, and no silent clamp of a directly typed reading.
+      if (reading == null || !reading.isFinite ||
+          reading < minScale || reading > maxScale) return null;
+      final next = reading + direction * step;
+      if (next < minScale || next > maxScale) return null;
+      return next;
+    }
+    final lower = adjusted(-1);
+    final upper = adjusted(1);
+    void adjust(double value) => onValueSelected(value);
+
+    Widget button(bool increase) {
+      final next = increase ? upper : lower;
+      return IconButton.outlined(
+        key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),
+        tooltip: increase
+            ? _copy(context, 'Augmenter la glycémie', 'Increase glucose', 'زيادة قيمة الغلوكوز')
+            : _copy(context, 'Diminuer la glycémie', 'Decrease glucose', 'خفض قيمة الغلوكوز'),
+        onPressed: next == null ? null : () => adjust(next),
+        icon: Icon(increase ? Icons.add_rounded : Icons.remove_rounded),
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
+        ),
+      );
     }
 
     return Column(
@@ -205,78 +228,12 @@ class GlucoseHalfDialInput extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 14),
-        LayoutBuilder(builder: (context, limits) {
-          final width = math.min(limits.maxWidth, 354.0);
-          final size = Size(width, width * .59);
-          return Center(
-            child: SizedBox(
-              key: const Key('glucose-half-dial-gesture'),
-              width: size.width,
-              height: size.height,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    // iOS Safari: the parent SingleChildScrollView previously
-                    // won the vertical-drag gesture arena, so the whole page
-                    // moved instead of the dial. Claim this hit-tested dial
-                    // surface immediately. The number editor is a separate
-                    // Stack sibling ABOVE it and retains keyboard focus.
-                    child: RawGestureDetector(
-                      key: const Key('glucose-half-dial-touch-surface'),
-                      behavior: HitTestBehavior.opaque,
-                      gestures: <Type, GestureRecognizerFactory>{
-                        EagerGestureRecognizer:
-                            GestureRecognizerFactoryWithHandlers<
-                                EagerGestureRecognizer>(
-                          () => EagerGestureRecognizer(),
-                          (recognizer) {},
-                        ),
-                      },
-                      child: Listener(
-                        behavior: HitTestBehavior.opaque,
-                        onPointerDown: (event) =>
-                            _selectArc(event.localPosition, size),
-                        onPointerMove: (event) =>
-                            _selectArc(event.localPosition, size),
-                        child: Semantics(
-                        container: true,
-                        label: _copy(context,
-                          'Sélecteur de glycémie par demi-cercle',
-                          'Semicircle glucose input',
-                          'محدد الغلوكوز نصف الدائري',
-                        ),
-                        value: valueMgdl == null
-                            ? _copy(context, 'Aucune valeur', 'No value', 'لا قيمة')
-                            : _display(valueMgdl!) + ' ' + unit,
-                        increasedValue:
-                            _display((displayed + step).clamp(minScale, maxScale).toDouble()) + ' ' + unit,
-                        decreasedValue:
-                            _display((displayed - step).clamp(minScale, maxScale).toDouble()) + ' ' + unit,
-                        onIncrease: () => adjustFromAccessibility(1),
-                        onDecrease: () => adjustFromAccessibility(-1),
-                        child: CustomPaint(
-                          key: const Key('glucose-half-dial-arc'),
-                          painter: _PremiumGlucoseArcPainter(
-                            fraction: d22DialFractionForMgdl(displayed),
-                            hasValue: selected != null,
-                            outline: colors.outlineVariant,
-                            accent: d22GlucoseDialAmbientColor(valueMgdl),
-                            dark: theme.brightness == Brightness.dark,
-                          ),
-                        ),
-                      ),
-                      ),
-                    ),
-                  ),
-                  // The number sits INSIDE the semicircle. Its own
-                  // hit target opens the numeric keyboard without moving
-                  // the dial. No wide blocking plate and no +/- buttons.
-                  Positioned(
-                    bottom: 9,
-                    child: Container(
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 354),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final editor = Container(
                       key: const Key('glucose-half-dial-edit-center'),
-                      width: 174,
                       padding: const EdgeInsets.fromLTRB(14, 7, 14, 10),
                       decoration: BoxDecoration(
                         color: colors.surface.withValues(alpha: .92),
@@ -296,6 +253,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                             key: const Key('glucose-input'),
                             controller: controller,
                             textAlign: TextAlign.center,
+                            textDirection: TextDirection.ltr,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -337,6 +295,76 @@ class GlucoseHalfDialInput extends StatelessWidget {
                           ),
                         ],
                       ),
+                    );
+              // Keep the full text scaling: give the editor its own row when
+              // the side-by-side layout would squeeze the numeric field.
+              final stacked = constraints.maxWidth < 260 ||
+                  MediaQuery.textScalerOf(context).scale(39) > 58;
+              return Directionality(
+                textDirection: TextDirection.ltr,
+                child: stacked
+                    ? Column(children: [
+                        editor,
+                        const SizedBox(height: 8),
+                        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [button(false), button(true)]),
+                      ])
+                    : Row(children: [
+                        button(false),
+                        const SizedBox(width: 8),
+                        Expanded(child: editor),
+                        const SizedBox(width: 8),
+                        button(true),
+                      ]),
+              );
+            }),
+          ),
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(builder: (context, limits) {
+          final width = math.min(limits.maxWidth, 354.0);
+          final size = Size(width, width * .59);
+          return Center(
+            child: SizedBox(
+              key: const Key('glucose-half-dial-gesture'),
+              width: size.width,
+              height: size.height,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned.fill(
+                    // Only the painted annulus claims the gesture arena.
+                    // The empty interior and the area outside the ring remain
+                    // available to the enclosing ScrollView.
+                    child: _DialPointerSurface(
+                      key: const Key('glucose-half-dial-touch-surface'),
+                      onPoint: (point) => _selectArc(point, size),
+                      child: Semantics(
+                        container: true,
+                        label: _copy(context,
+                          'Sélecteur de glycémie par demi-cercle',
+                          'Semicircle glucose input',
+                          'محدد الغلوكوز نصف الدائري',
+                        ),
+                        value: reading == null || !reading.isFinite
+                            ? _copy(context, 'Aucune valeur', 'No value', 'لا قيمة')
+                            : _display(valueMgdl!) + ' ' + unit,
+                        increasedValue: upper == null ? null : '${_display(upper)} $unit',
+                        decreasedValue: lower == null ? null : '${_display(lower)} $unit',
+                        onIncrease: upper == null ? null : () => adjust(upper),
+                        onDecrease: lower == null ? null : () => adjust(lower),
+                        child: CustomPaint(
+                          key: const Key('glucose-half-dial-arc'),
+                          painter: _PremiumGlucoseArcPainter(
+                            hitSize: size,
+                            fraction: d22DialFractionForMgdl(displayed),
+                            hasValue: selected != null,
+                            outline: colors.outlineVariant,
+                            accent: d22GlucoseDialAmbientColor(valueMgdl),
+                            dark: theme.brightness == Brightness.dark,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -345,23 +373,29 @@ class GlucoseHalfDialInput extends StatelessWidget {
           );
         }),
         const SizedBox(height: 10),
+        // The physical dial increases left to right in every locale.
+        // Keep the Arabic copy RTL, but anchor each guide to its actual end.
         Row(
+          textDirection: TextDirection.ltr,
           children: [
             Expanded(
-              child: _boundaryLabel(
-                context, colors,
-                _copy(context, 'Repère bas', 'Lower guide', 'الحد المرجعي الأدنى'),
-                _display(70),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _boundaryLabel(
+                  context, colors,
+                  _copy(context, 'Repère bas', 'Lower guide', 'الحد المرجعي الأدنى'),
+                  _display(70), false,
+                ),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Align(
-                alignment: AlignmentDirectional.centerEnd,
+                alignment: Alignment.centerRight,
                 child: _boundaryLabel(
                   context, colors,
                   _copy(context, 'Repère haut', 'Upper guide', 'الحد المرجعي الأعلى'),
-                  _display(180),
+                  _display(180), true,
                 ),
               ),
             ),
@@ -370,9 +404,9 @@ class GlucoseHalfDialInput extends StatelessWidget {
         const SizedBox(height: 13),
         Text(
           _copy(context,
-            'Glisse sur l’arc ou touche le nombre pour le modifier.',
-            'Drag the arc or tap the number to edit it.',
-            'حرّك المؤشر على القوس أو المس الرقم لتعديله.',
+            'Glisse sur l’arc, utilise −/+ ou touche le nombre.',
+            'Drag the arc, use −/+ or tap the number.',
+            'حرّك المؤشر على القوس أو استخدم −/+ أو المس الرقم.',
           ),
           key: const Key('glucose-half-dial-instruction'),
           textAlign: TextAlign.center,
@@ -401,14 +435,23 @@ class GlucoseHalfDialInput extends StatelessWidget {
   }
 
   Widget _boundaryLabel(BuildContext context, ColorScheme colors,
-      String label, String value) {
+      String label, String value, bool high) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final alignRight = high;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: alignRight == rtl
+          ? CrossAxisAlignment.start : CrossAxisAlignment.end,
       children: [
-        Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.onSurfaceVariant, fontSize: 10,
-        )),
+        Text(label,
+          textAlign: high ? TextAlign.right : TextAlign.left,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: colors.onSurfaceVariant, fontSize: 10,
+          ),
+        ),
         Text(value + ' ' + unit,
+          key: Key(high ? 'glucose-half-dial-high-guide' : 'glucose-half-dial-low-guide'),
+          textDirection: TextDirection.ltr,
+          textAlign: high ? TextAlign.right : TextAlign.left,
           style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: colors.onSurface,
             fontWeight: FontWeight.w800,
@@ -420,8 +463,51 @@ class GlucoseHalfDialInput extends StatelessWidget {
 
 }
 
+class _DialPointerSurface extends StatefulWidget {
+  const _DialPointerSurface({super.key, required this.onPoint, required this.child});
+  final ValueChanged<Offset> onPoint;
+  final Widget child;
+
+  @override
+  State<_DialPointerSurface> createState() => _DialPointerSurfaceState();
+}
+
+class _DialPointerSurfaceState extends State<_DialPointerSurface> {
+  int? _pointer;
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+    behavior: HitTestBehavior.deferToChild,
+    gestures: <Type, GestureRecognizerFactory>{
+      EagerGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+            EagerGestureRecognizer.new, (_) {},
+          ),
+    },
+    child: Listener(
+      behavior: HitTestBehavior.deferToChild,
+      onPointerDown: (event) {
+        if (_pointer != null || (event.buttons & kPrimaryButton) == 0) return;
+        _pointer = event.pointer;
+        widget.onPoint(event.localPosition);
+      },
+      onPointerMove: (event) {
+        if (event.pointer == _pointer) widget.onPoint(event.localPosition);
+      },
+      onPointerUp: (event) {
+        if (event.pointer == _pointer) _pointer = null;
+      },
+      onPointerCancel: (event) {
+        if (event.pointer == _pointer) _pointer = null;
+      },
+      child: widget.child,
+    ),
+  );
+}
+
 class _PremiumGlucoseArcPainter extends CustomPainter {
   const _PremiumGlucoseArcPainter({
+    required this.hitSize,
     required this.fraction,
     required this.hasValue,
     required this.outline,
@@ -429,11 +515,22 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
     required this.dark,
   });
 
+  final Size hitSize;
   final double fraction;
   final bool hasValue;
   final Color outline;
   final Color accent;
   final bool dark;
+
+  @override
+  bool hitTest(Offset position) {
+    final center = Offset(hitSize.width / 2, hitSize.height - 18);
+    final radius = math.min(hitSize.width / 2 - 30, hitSize.height - 35);
+    final rel = position - center;
+    return rel.dy <= 25 &&
+        rel.distance >= math.max(radius * .38, radius - 56) &&
+        rel.distance <= radius + 36;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -519,6 +616,6 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PremiumGlucoseArcPainter old) =>
-      fraction != old.fraction || hasValue != old.hasValue ||
+      hitSize != old.hitSize || fraction != old.fraction || hasValue != old.hasValue ||
       outline != old.outline || accent != old.accent || dark != old.dark;
 }

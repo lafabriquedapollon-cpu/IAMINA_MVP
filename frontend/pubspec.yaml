@@ -13,6 +13,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   intl: ^0.20.2
+  web: 1.1.1 # already locked; native Web D2 diagnostic candidate
 
   # Routing
   go_router: ^14.1.0

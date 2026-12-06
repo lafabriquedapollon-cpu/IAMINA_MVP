@@ -45,12 +45,19 @@ void main() {
 
     expect(module, contains("path: '/ajouter'"));
     expect(module, contains("path: '/journal/:id/edit'"));
-    expect(
-      RegExp(
-        r'db\s*\.\s*into\(db\.logEntries\)\s*\.\s*insert\s*\(',
-      ).hasMatch(add),
-      isTrue,
-    );
+    // D4 manual save uses a transaction and exact UUID readback.
+    expect(add, contains('await db.saveManualLogOnce(_pendingSave!)'));
+    expect(add, contains('clientUuid: _draftUuid'));
+    final database = _read('lib/data/drift/database.dart');
+    final start = database.indexOf('Future<void> saveManualLogOnce(');
+    final end = database.indexOf('Future<int> countLogs()', start);
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+    final save = database.substring(start, end);
+    expect(save, contains('await transaction('));
+    expect(save, contains('row.clientUuid.equals(draft.clientUuid.value)'));
+    expect(save, contains('into(logEntries).insert(draft, mode: InsertMode.insertOrIgnore)'));
+    expect(save, contains('row == null || !matches(row)'));
     expect(journal, contains("context.push('/journal/\${log.id}/edit')"));
     expect(journal, contains('db.deleteLog(log.id)'));
   });

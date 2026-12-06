@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:amina/core/domain/glucose_quantity_evidence.dart';
 import 'package:amina/services/d1_runtime_admission.dart';
+import 'package:amina/services/d1_read_only_presentation.dart';
 import 'package:amina/services/d1_prf_possession.dart';
 import 'package:amina/services/app_lock_authenticator.dart';
 import 'package:amina/services/app_lock_service.dart';
@@ -10,6 +11,9 @@ import 'package:amina/services/d1_admission_guard_adapter.dart';
 import 'package:amina/services/auth_service.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:amina/l10n/app_localizations.dart';
+import 'package:amina/features/navigation/d1_admitted_web_candidate.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -133,7 +137,8 @@ final class _RuntimeLease implements D1DurableRuntimeLease {
   final readEntered = Completer<void>();
   Completer<GlucoseQuantityEvidence?>? delayedRead;
   @override
-  Future<bool> verifyCurrent() async => current;
+  Future<bool> verifyCurrent() async => delayedVerify == null ? current : await delayedVerify!.future;
+  Completer<bool>? delayedVerify;
   @override
   Future<GlucoseQuantityEvidence?> readEvidence(String uuid) async {
     reads++;
@@ -527,6 +532,67 @@ void main() {
         throwsA(isA<D1RuntimeAdmissionException>()));
     expect(backend.last!.reads, 1);
     expect(backend.last!.retireCalls, 1);
+  });
+
+  test('CONV-03C admitted D5 display keeps original evidence and refuses after lock', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    final session = await D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit();
+    final mg = await session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl);
+    final mmol = await session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mmolL);
+    expect(mg!.numericText, '141');
+    expect(mg.unit, GlucoseSourceUnit.mgDl);
+    expect(mmol!.numericText, '7.8');
+    expect(mmol.unit, GlucoseSourceUnit.mmolL);
+    final evidence = await session.readEvidence(_runtimeUuid);
+    expect(evidence!.originalRawValue, 7.83);
+    expect(evidence.originalUnit, GlucoseSourceUnit.mmolL);
+    f.lock.lock();
+    await expectLater(session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl),
+        throwsA(isA<D1RuntimeAdmissionException>()));
+    expect(backend.last!.reads, 3);
+    expect(backend.last!.retireCalls, 1);
+  });
+
+  test('CONV-03C late projection never escapes A-B-A or retires successor', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    final admission = D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend);
+    final a = await admission.admit();
+    final old = backend.last!;
+    old.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final projection = a.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl);
+    final refused = expectLater(projection, throwsA(isA<D1RuntimeAdmissionException>()));
+    await old.readEntered.future.timeout(const Duration(seconds: 5));
+    await f.auth.signInWithEmail('b@example.invalid', 'fixture');
+    final b = await admission.admit();
+    await f.auth.signInWithEmail('a@example.invalid', 'fixture');
+    final next = await admission.admit();
+    old.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await refused;
+    expect(b.isActive, isFalse);
+    expect(next.isActive, isTrue);
+    expect(backend.last!.retireCalls, 0);
+    expect(old.retireCalls, 1);
+    await next.retire();
+  });
+
+  test('CONV-03C absent evidence is not a fabricated display', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    final session = await D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit();
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final work = session.readDisplay(_runtimeUuid, GlucoseSourceUnit.mgDl);
+    await lease.readEntered.future.timeout(const Duration(seconds: 5));
+    lease.delayedRead!.complete(null);
+    expect(await work, isNull);
+    expect(session.isActive, isTrue);
+    await session.retire();
   });
 
   test('CONV-03B1 late acquisition after lock is retired, never published', () async {
@@ -988,6 +1054,168 @@ void main() {
     await expectLater(D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit(), _refusal);
     expect(prf.calls, 0);
     expect(backend.calls, 0);
+  });
+
+  test('C2 read-only presentation projects only its admitted record', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display!.numericText, '141');
+    await view.read(GlucoseSourceUnit.mmolL);
+    expect(view.display!.numericText, '7.8');
+    view.close();
+    expect(view.display, isNull);
+    expect(view.active, isFalse);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(backend.last!.reads, 2);
+    expect(f.authenticator.calls, 0);
+  });
+
+  test('C2 lock invalidation clears an existing presentation without polling', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final invalidated = Completer<void>();
+    late D1ReadOnlyPresentation view;
+    view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid,
+        onChange: () { if (!view.active && !invalidated.isCompleted) invalidated.complete(); });
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display, isNotNull);
+    f.lock.lock();
+    expect(view.display, isNull);
+    await invalidated.future.timeout(const Duration(seconds: 1));
+    expect(view.active, isFalse);
+  });
+
+  test('C2 late read after lock cannot republish evidence', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final pending = view.read(GlucoseSourceUnit.mgDl);
+    await lease.readEntered.future;
+    f.lock.lock();
+    lease.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await pending;
+    expect(view.display, isNull);
+    expect(view.active, isFalse);
+  });
+
+  test('C2 a lost durable fence removes controls even before any read', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    backend.last!.current = false;
+    await view.confirmCurrent();
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    expect(backend.last!.reads, 0);
+  });
+
+  test('C2 stalled durable verification clears rendered evidence', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display, isNotNull);
+    backend.last!.delayedVerify = Completer<bool>();
+    await view.confirmCurrent().timeout(const Duration(seconds: 4));
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    backend.last!.delayedVerify!.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(view.display, isNull);
+  });
+
+  test('C2 stalled read is bounded and late completion cannot republish', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    await view.read(GlucoseSourceUnit.mgDl).timeout(const Duration(seconds: 7));
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    lease.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await Future<void>.delayed(Duration.zero);
+    expect(view.display, isNull);
+  });
+
+  test('C2 invalid record selection refuses without reading the backend', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: 'invalid', onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.active, isFalse);
+    expect(view.display, isNull);
+    expect(backend.last!.reads, 0);
+  });
+
+  testWidgets('C2 replacing admission composition clears evidence and retires the old lease', (tester) async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final first = _RuntimeBackend()..takePrf = true;
+    final second = _RuntimeBackend()..takePrf = true;
+    final a = D1RuntimeAdmission(f.auth, f.lock, first, prf: prf);
+    final b = D1RuntimeAdmission(f.auth, f.lock, second, prf: prf);
+    Widget host(D1RuntimeAdmission admission) => MaterialApp(
+      locale: const Locale('fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: D1AdmittedWebCandidate(auth: f.auth, lock: f.lock, admission: admission),
+    );
+    await tester.pumpWidget(host(a));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ouvrir le coffre'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('mg/dL'));
+    await tester.pumpAndSettle();
+    expect(find.text('141 mg/dL'), findsOneWidget);
+    final old = first.last!;
+    await tester.pumpWidget(host(b));
+    await tester.pumpAndSettle();
+    expect(find.text('141 mg/dL'), findsNothing);
+    expect(find.text('Ouvrir le coffre'), findsOneWidget);
+    expect(old.current, isFalse);
+    expect(second.calls, 0);
+    await tester.tap(find.text('Ouvrir le coffre'));
+    await tester.pumpAndSettle();
+    expect(second.calls, 1);
+    expect(find.text('141 mg/dL'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
   });
 
 }
