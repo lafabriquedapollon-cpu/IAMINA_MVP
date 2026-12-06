@@ -337,7 +337,7 @@ try:
                 page.screenshot(path=str(PROOF/"diagnostic-country-failure.png"),
                                 animations="disabled",timeout=15000)
                 raise
-        elif (LANG,WIDTH,HEIGHT)==("fr",768,1024):
+        elif LANG in ("fr","en") and (WIDTH,HEIGHT)==(768,1024):
             # The tablet locator disappeared after clicking. Use the
             # actual Flutter field focus, already qualified by the mobile
             # country keyboard gate, rather than a transient semantics node.
