@@ -1,26 +1,29 @@
-name: IAMINA CONV-04 D22 exact product focus qualification
+name: IAMINA CONV-04 D22 Chromium focus race characterization
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Exact product HEAD; full D22 residual responsive matrix. Prior D4/VM receipts are historical only.
+# Exact product HEAD; diagnostic timing comparison only, no qualification substitution.
 # Generated sources guarded; only passive synthetic observer temporarily instrumented.
 jobs:
-  d22-product-focus:
+  d22-focus-race:
     strategy:
       fail-fast: false
       matrix:
         include:
           - engine: chromium
             runner: ubuntu-24.04
-          - engine: webkit
-            runner: macos-15
+            cadence: immediate
+          - engine: chromium
+            runner: ubuntu-24.04
+            cadence: settled
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
       EXPECTED_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
       D4_ENGINE: ${{ matrix.engine }}
+      D22_CADENCE: ${{ matrix.cadence }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -166,12 +169,14 @@ jobs:
           ENGINE = os.environ["D4_ENGINE"]
           SHA = os.environ["EXPECTED_SHA"]
           VARIANT = os.environ["D22_VARIANT"]
+          CADENCE = os.environ["D22_CADENCE"]
+          assert CADENCE in ("immediate","settled")
           assert VARIANT == "product"
-          PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / VARIANT
+          PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / CADENCE
           PROOF.mkdir(parents=True, exist_ok=True)
           reports = []
           
-          def exercise(browser, origin, variant, lang, w, h, large):
+          def exercise(browser, origin, variant, lang, w, h, large, iteration):
               ctx = browser.new_context(viewport={"width":w,"height":h},
                                         device_scale_factor=1, has_touch=w<1000,
                                         locale=lang, service_workers="block")
@@ -197,7 +202,8 @@ jobs:
                   document.addEventListener(kind,e=>{
                     const t=e.composedPath()[0];
                     if(events.length>=1500) return;
-                    events.push({kind,key:e.key??null,inputType:e.inputType??null,trusted:e.isTrusted,
+                    events.push({kind,t:performance.now(),key:e.key??null,inputType:e.inputType??null,trusted:e.isTrusted,
+                      id:t?.id??null,role:t?.getAttribute?.("role")??null,label:t?.getAttribute?.("aria-label")??null,
                       tag:t?.tagName??null,value:t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement?t.value:null,
                       start:typeof t?.selectionStart==='number'?t.selectionStart:null,
                       end:typeof t?.selectionEnd==='number'?t.selectionEnd:null});
@@ -205,7 +211,8 @@ jobs:
                 }
               })()""")
               page.on("download", lambda _: downloads.append("download"))
-              record = {"case":f"{ENGINE}-{variant}-{lang}-{w}x{h}-{int(large)+1}",
+              record = {"case":f"{ENGINE}-{variant}-{lang}-{w}x{h}-{int(large)+1}-r{iteration}",
+                        "cadence":CADENCE,"iteration":iteration,
                         "source": SHA, "buildVariant": VARIANT,
                         "variant":variant,"locale":lang,"viewport":[w,h],
                         "frames":[],"verdict":"FAIL"}
@@ -269,11 +276,11 @@ jobs:
                         while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement;
                         return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
                           focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
-                          active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,
+                          time:performance.now(),active:{tag:a?.tagName??null,id:a?.id??null,label:a?.getAttribute("aria-label")??null,role:a?.getAttribute('role')??null,
                             value:a instanceof HTMLInputElement||a instanceof HTMLTextAreaElement?a.value:null,
                             start:typeof a?.selectionStart==='number'?a.selectionStart:null,
                             end:typeof a?.selectionEnd==='number'?a.selectionEnd:null},
-                          events:(window.__d22InputTrace??[]).slice(-24)};
+                          events:(window.__d22InputTrace??[]).slice(-80)};
                       }""")
                   except Exception as exc:
                       item["observationError"]=str(exc)
@@ -353,6 +360,10 @@ jobs:
                   else:
                       page.keyboard.press("Shift+Tab")
                       until("JSON.parse(d4Ui()).glucoseFocus===true")
+                      if CADENCE=="settled":
+                          until("""() => { let a=document.activeElement; while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement; return a?.tagName==="INPUT" && a.value==="127" && JSON.parse(d4Ui()).glucoseFocus===true; }""")
+                          page.wait_for_timeout(300)
+                          assert ui()["glucoseFocus"]
                       page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
                       expect_focus(minus)
                       page.keyboard.press("Space");wait_text("126")
@@ -436,7 +447,7 @@ jobs:
                   ctx.close()
           
           def main():
-              cases=[(lang,w,h,large) for lang in ("fr","ar") for w,h in ((390,844),(768,1024),(1280,900)) for large in (False,True)]
+              cases=[(lang,w,h,False,iteration) for iteration in range(1,6) for lang in ("fr","ar") for w,h in ((768,1024),(1280,900))]
               with sync_playwright() as pw:
                   browser=getattr(pw,ENGINE).launch()
                   try:
@@ -449,9 +460,10 @@ jobs:
                               else:
                                   print("D22_CASE_PASS",ENGINE,case,flush=True)
                   finally: browser.close()
-              assert len(reports)==12
-              assert all(r["verdict"]=="PASS" and len(r["checks"])==10 for r in reports)
-              print("D22_PRODUCT_PASS",ENGINE,SHA,"12/12",VARIANT)
+              assert len(reports)==20
+              passed=sum(r["verdict"]=="PASS" and len(r["checks"])==10 for r in reports)
+              print("D22_RACE_DIAGNOSTIC",ENGINE,SHA,CADENCE,f"{passed}/20",flush=True)
+              assert passed==20, "Diagnostic observed a failure; not a release gate"
           if __name__=="__main__":
               main()
           PY
@@ -461,7 +473,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-product-focus-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-focus-race-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
