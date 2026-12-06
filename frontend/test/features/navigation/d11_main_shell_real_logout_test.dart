@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:amina/data/drift/database.dart';
@@ -40,12 +41,14 @@ void main() {
         });
 
         var logoutRequests = 0;
+        final remoteLogoutObserved = Completer<void>();
         final auth = AuthService(
           httpClient: MockClient((request) async {
             expect(request.method, 'POST');
             expect(request.url.path, '/api/v1/auth/logout');
             expect(request.headers['Authorization'], 'Bearer $token');
             logoutRequests++;
+            if (!remoteLogoutObserved.isCompleted) remoteLogoutObserved.complete();
             return http.Response('{}', 200);
           }),
         );
@@ -139,7 +142,17 @@ void main() {
         final logout = find.byIcon(Icons.logout_rounded);
         expect(logout, findsOneWidget);
         await tester.ensureVisible(logout);
-        await tester.tap(logout);
+        // Await the real async storage and HTTP completion, not just frames.
+        await tester.runAsync(() async {
+          await tester.tap(logout);
+          await remoteLogoutObserved.future.timeout(const Duration(seconds: 5));
+          expect(await const FlutterSecureStorage().read(
+            key: 'iamina_native_access_token'), isNull);
+          expect(await const FlutterSecureStorage().read(
+            key: 'iamina_native_account_binding_v1'), isNull);
+          expect(await const FlutterSecureStorage().read(
+            key: 'iamina_local_session_v1'), isNull);
+        });
         await tester.pumpAndSettle();
 
         expect(logoutRequests, 1);

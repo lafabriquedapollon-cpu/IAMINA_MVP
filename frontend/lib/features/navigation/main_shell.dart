@@ -585,7 +585,7 @@ class _BottomNav extends StatelessWidget {
 
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.fromLTRB(18, 0, 18, 6),
+      minimum: const EdgeInsets.symmetric(horizontal: 18).copyWith(bottom: 6),
       child: SizedBox(
         height: 76,
         child: Stack(
