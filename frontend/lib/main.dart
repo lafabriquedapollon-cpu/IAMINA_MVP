@@ -17,6 +17,8 @@ import 'services/app_lock_service.dart';
 import 'services/audit_access_policy.dart';
 import 'services/auth_service.dart';
 import 'services/d1_cutover_policy.dart';
+import 'services/d1_synthetic_entry_stub.dart'
+    if (dart.library.js_interop) 'services/d1_synthetic_entry_web.dart';
 import 'services/firebase_migration_policy.dart';
 import 'services/medical_vault_protected_state.dart';
 import 'services/locale_preference_service.dart';
@@ -45,7 +47,7 @@ Future<void> main() async {
 
   // The cutover build must not initialize credentials, legacy probes, or
   // patient providers. D2 remains available as a separate synthetic build.
-  if (kD1CutoverCandidate ||
+  if (kD1CutoverCandidate || kD1SyntheticEntryCandidate ||
       const bool.fromEnvironment('IAMINA_D2_GUEST_CANDIDATE', defaultValue: false)) {
     runApp(MaterialApp(
       title: 'IAmina',
@@ -59,6 +61,11 @@ Future<void> main() async {
       // synthetic authentication; real admission must be integrated separately.
       home: const D2GuestEntry(),
     ));
+    // An extra explicit compile-time gate only enables the loopback test
+    // composition. No missing flag or failed bootstrap can reach legacy main.
+    if (kD1CutoverCandidate && kD1SyntheticEntryCandidate && !kFirebaseMigrationEnabled) {
+      registerD1SyntheticEntry();
+    }
     return;
   }
 

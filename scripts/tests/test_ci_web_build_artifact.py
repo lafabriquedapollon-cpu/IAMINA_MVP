@@ -85,3 +85,21 @@ class WebBuildArtifactTests(unittest.TestCase):
         self.assertEqual(spec["branch"], "phase2/d1-d5-convergence")
         self.assertEqual(spec["app"], self.spec["app"])
         self.assertEqual(spec["runtime"], self.spec["runtime"])
+
+    def test_convergence_requires_separate_main_entry(self):
+        with patch.object(artifact.subprocess, "check_output", return_value=SHA):
+            spec = artifact.expected(SHA, "phase2/d1-d5-convergence")
+        self.assertIn("--dart-define=IAMINA_D1_SYNTHETIC_ENTRY=true", spec["entry"])
+        with patch.object(artifact, "APP", self.app), patch.dict(os.environ, {"GITHUB_OUTPUT": str(self.output)}):
+            with self.assertRaisesRegex(ValueError, "missing main entry"):
+                artifact.pack(self.bundle, spec, self.runtime)
+            entry = self.runtime / "entry"
+            entry.mkdir()
+            (entry / "main.dart.js").write_bytes(b"b" * 1001)
+            (entry / "index.html").write_text('<base href="/">')
+            with self.assertRaisesRegex(ValueError, "wrong main entry base"):
+                artifact.pack(self.bundle, spec, self.runtime)
+            (entry / "index.html").write_text('<base href="/entry/">')
+            artifact.pack(self.bundle, spec, self.runtime)
+        app, runtime = self.unpack(spec=spec, digest=artifact.digest(self.bundle))
+        self.assertEqual((runtime / "entry" / "main.dart.js").read_bytes(), b"b" * 1001)

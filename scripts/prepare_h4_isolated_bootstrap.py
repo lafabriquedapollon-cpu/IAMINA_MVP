@@ -10,6 +10,11 @@ import sys
 ANCHOR = "const IAMINA_HOSTED_REVIEW ="
 LOADER = "_flutter.loader.load({config:{fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href}});"
 MARKER = "// H4_ISOLATED_QUALIFICATION_NO_SW_STARTUP"
+CONTROLLER_GATE = (
+    "if (navigator.serviceWorker?.controller != null) "
+    "{ throw new Error('IAMINA_CUTOVER_CONTROLLED_DOCUMENT_REFUSED'); }"
+)
+
 
 
 def strip_startup(compiled, source):
@@ -23,7 +28,12 @@ def strip_startup(compiled, source):
     prefix, actual = compiled.split(ANCHOR, 1)
     assert (ANCHOR + actual).rstrip() == suffix.rstrip(), "SW suffix differs from tracked source"
     assert prefix.rstrip().endswith(LOADER), "Unexpected code between loader and SW startup"
-    return prefix + MARKER + "\n"
+    # Refuse before the generated loader can fetch/execute main.dart.js.
+    # Do not unregister, clear caches, or try to escape an existing controller.
+    # This only gates the received artifact; it cannot revoke a legacy page
+    # that serves different bootstrap bytes or runs offline.
+    assert CONTROLLER_GATE not in prefix, "duplicate controller gate"
+    return prefix.replace(LOADER, CONTROLLER_GATE + "\n" + LOADER, 1) + MARKER + "\n"
 
 
 def prepare(target, template):

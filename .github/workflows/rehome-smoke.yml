@@ -1,6 +1,8 @@
 name: IAMINA Rehome Smoke
 
 on:
+  push:
+    branches: [diagnostic/d2-form, diagnostic/d2-stability, diagnostic/d2-webkit, diagnostic/d2-convergence]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [main, migration/iamina-snapshot-20261123, phase2/d1-d5-convergence, phase3/d4-a-save-once, phase3/d4-c-navigation, phase3/d7-settings, phase3/d6-personal-export, phase4/d8-notifications, phase4/d8-b-weight, phase4/d8-c-feedback, phase4/d9-a-portions, phase4/d9-b-meal-draft]
@@ -18,12 +20,12 @@ permissions:
 
 # Never let a superseded commit in one PR occupy another PR's slot.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   snapshot-source-checks:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -1299,11 +1301,13 @@ jobs:
       - name: D1 candidate archive cryptographic regression
         run: |
           node --test frontend/tool/d1_archive_candidate.test.mjs
+          node --test frontend/test_node/w01_proxy.test.js
           if [[ "$GITHUB_HEAD_REF" = phase1/integration-web || "$GITHUB_HEAD_REF" = phase1/ci-opt1-benchmark || "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
             node --test frontend/tool/d1_checkpoint_crypto.test.mjs frontend/tool/d1_clinical_session_candidate.test.mjs
           fi
           if [[ "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
             node --test frontend/tool/d1_prf_possession_candidate.test.mjs
+            node --test frontend/tool/d1_patient_journal_codec.test.mjs
           fi
       - name: D1 real browser encrypted archive restart and SQLite integrity
         timeout-minutes: 18
@@ -1339,7 +1343,7 @@ jobs:
   phase1-web-build:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'migration/iamina-snapshot-20261123' && (github.head_ref == 'phase1/d2-guest' || github.head_ref == 'phase1/integration-web' || github.head_ref == 'phase1/ci-opt1-benchmark' || github.head_ref == 'phase2/d1-d5-convergence') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     env:
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
     outputs:
@@ -1385,6 +1389,7 @@ jobs:
         run: |
           set -euo pipefail
           dart compile js tool/d1_prf_interop_probe.dart -o "$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js"
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --base-href=/entry/ --output="$RUNNER_TEMP/d1-entry-web"
       - name: Prepare licensed local engine fallback fonts (both isolated Web targets)
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         run: |
@@ -1393,6 +1398,7 @@ jobs:
           "$RUNNER_TEMP/d1-font-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r scripts/h4-font-requirements.txt
           "$RUNNER_TEMP/d1-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d1-runtime-web" frontend/assets/fonts
           "$RUNNER_TEMP/d1-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py frontend/build/web frontend/assets/fonts
+          "$RUNNER_TEMP/d1-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d1-entry-web" frontend/assets/fonts
       - name: Disable custom PWA startup in isolated convergence artifacts only
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         run: |
@@ -1401,6 +1407,9 @@ jobs:
           python3 scripts/prepare_h4_isolated_bootstrap.py frontend/build/web "$RUNNER_TEMP/d1-runtime-web" frontend/web/flutter_bootstrap.js
           node --check frontend/build/web/flutter_bootstrap.js
           node --check "$RUNNER_TEMP/d1-runtime-web/flutter_bootstrap.js"
+          python3 -c 'import sys; sys.path.insert(0, "scripts"); from prepare_h4_isolated_bootstrap import prepare; prepare(sys.argv[1], sys.argv[2])' "$RUNNER_TEMP/d1-entry-web" frontend/web/flutter_bootstrap.js
+          node --check "$RUNNER_TEMP/d1-entry-web/flutter_bootstrap.js"
+          mv "$RUNNER_TEMP/d1-entry-web" "$RUNNER_TEMP/d1-runtime-web/entry"
           git diff --exit-code -- frontend/web/flutter_bootstrap.js
       - name: Package exact source and synthetic build digest
         id: pack
@@ -1523,10 +1532,10 @@ jobs:
           D2_BROWSER_TARGET=chromium "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_guest_browser_probe.py
       - name: D1 PRF actual Dart interop — chromium
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           set -euo pipefail
-          D1_PRF_ENGINE=chromium D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
+          D2_EXPERIMENT_NATIVE=1 D1_PRF_ENGINE=chromium D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
       - name: H4 local font artifact and expanded egress refusal — chromium
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         timeout-minutes: 5
@@ -1616,6 +1625,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -1668,7 +1686,8 @@ jobs:
             python -m pytest -q core/tests/test_d1_test_access.py
           fi
           if [[ "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
-            python -m pytest -q core/tests/test_d1_prf_authority_candidate.py
+            IAMINA_D1_REAL_REDIS_CI=1 python -m pytest -v core/tests/test_d1_prf_authority_candidate.py core/tests/test_d1_http_quarantine.py core/tests/test_d1_vault_inventory.py core/tests/test_d1_session_proof.py core/tests/test_d1_session_http.py core/tests/test_d1_webauthn_verifier.py core/tests/test_d1_webauthn_identity.py core/tests/test_d1_account_birth.py core/tests/test_d1_provision_authority.py core/tests/test_d1_webauthn_http.py
+            python ../scripts/check_cutover_lab_schema.py
             python -m pip install playwright==1.55.0
             python -m playwright install --with-deps chromium webkit
             python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
@@ -1691,7 +1710,12 @@ jobs:
           python -m venv "$RUNNER_TEMP/physical-package-venv"
           "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip install --only-binary=:all: --no-deps -r "$RUNNER_TEMP/physical-package/payload/requirements.txt"
           "$RUNNER_TEMP/physical-package-venv/bin/python" -m pip check
-          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/physical-package"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/physical-package" physical
+          python scripts/build_physical_lab_package.py --target cutover --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/cutover-package"
+          python scripts/build_physical_lab_package.py --target cutover --sha "$EXPECTED_SHA" --out "$RUNNER_TEMP/cutover-package-repeat"
+          cmp "$RUNNER_TEMP/cutover-package/physical-lab.zip" "$RUNNER_TEMP/cutover-package-repeat/physical-lab.zip"
+          cmp "$RUNNER_TEMP/cutover-package/manifest.json" "$RUNNER_TEMP/cutover-package-repeat/manifest.json"
+          "$RUNNER_TEMP/physical-package-venv/bin/python" scripts/check_physical_lab_package.py "$RUNNER_TEMP/cutover-package" cutover
       - name: Upload qualified standalone source and manifest
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1700,6 +1724,17 @@ jobs:
           path: |
             ${{ runner.temp }}/physical-package/physical-lab.zip
             ${{ runner.temp }}/physical-package/manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload qualified standalone cutover source and manifest
+        if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cutover-lab-source-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/cutover-package/physical-lab.zip
+            ${{ runner.temp }}/cutover-package/manifest.json
           if-no-files-found: error
           retention-days: 14
 
@@ -1789,10 +1824,10 @@ jobs:
           "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_guest_browser_probe.py
       - name: D1 PRF actual Dart interop — webkit
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           set -euo pipefail
-          D1_PRF_ENGINE=webkit D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
+          D2_EXPERIMENT_NATIVE=1 D1_PRF_ENGINE=webkit D1_PRF_INTEROP_JS="$RUNNER_TEMP/d1-runtime-web/d1-prf-interop.js" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
       - name: H4 local font artifact and expanded egress refusal — webkit
         if: ${{ github.head_ref == 'phase2/d1-d5-convergence' }}
         timeout-minutes: 5
@@ -1960,7 +1995,126 @@ jobs:
           done
           echo "D1_D5_CONVERGENCE_PASS 8/8 source=$EXPECTED_SHA"
 
-  # D4-A is isolated from the physical lab and from deployment.
+  # Diagnostic branches are deliberately not PR qualification branches.
+  # Their successes cannot satisfy phase2-convergence-gate.
+  diagnostic-d2-build:
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/diagnostic/d2-form' || github.ref == 'refs/heads/diagnostic/d2-stability' || github.ref == 'refs/heads/diagnostic/d2-webkit' || github.ref == 'refs/heads/diagnostic/d2-convergence') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Attest exact SHA and pinned Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "DIAGNOSTIC_ONLY SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Build only the synthetic D2 entry
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d1_runtime_probe.dart --output="$RUNNER_TEMP/d2-diagnostic-web"
+      - name: Prepare local fonts and isolated startup
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d2-font-venv"
+          "$RUNNER_TEMP/d2-font-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r scripts/h4-font-requirements.txt
+          "$RUNNER_TEMP/d2-font-venv/bin/python" scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d2-diagnostic-web" frontend/assets/fonts
+          python3 -c 'import sys; from scripts.prepare_h4_isolated_bootstrap import prepare; prepare(sys.argv[1],sys.argv[2])' "$RUNNER_TEMP/d2-diagnostic-web" frontend/web/flutter_bootstrap.js
+          node --check "$RUNNER_TEMP/d2-diagnostic-web/flutter_bootstrap.js"
+          git diff --exit-code -- frontend/web/flutter_bootstrap.js
+      - name: Package SHA-bound diagnostic build
+        id: pack
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$EXPECTED_SHA" > "$RUNNER_TEMP/d2-diagnostic-web/source-sha.txt"
+          tar -C "$RUNNER_TEMP/d2-diagnostic-web" -czf "$RUNNER_TEMP/d2-diagnostic.tar.gz" .
+          echo "digest=$(sha256sum "$RUNNER_TEMP/d2-diagnostic.tar.gz" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-diagnostic-build-${{ github.sha }}
+          path: ${{ runner.temp }}/d2-diagnostic.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  diagnostic-d2-browser:
+    needs: diagnostic-d2-build
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/diagnostic/d2-form' || github.ref == 'refs/heads/diagnostic/d2-stability' || github.ref == 'refs/heads/diagnostic/d2-webkit' || github.ref == 'refs/heads/diagnostic/d2-convergence') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.ref == 'refs/heads/diagnostic/d2-webkit' && '[{"engine":"webkit","runner":"macos-15"}]' || (github.ref == 'refs/heads/diagnostic/d2-stability' || github.ref == 'refs/heads/diagnostic/d2-convergence') && '[{"engine":"chromium","runner":"ubuntu-24.04"},{"engine":"webkit","runner":"macos-15"}]' || '[{"engine":"chromium","runner":"ubuntu-24.04"}]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      D1_PRF_ENGINE: ${{ matrix.engine }}
+      EXPECTED_BUNDLE_SHA: ${{ needs.diagnostic-d2-build.outputs.digest }}
+      # Requalify only the touch paths affected by the focus CSS change.
+      D2_DIAGNOSTIC_MODE: ${{ github.ref == 'refs/heads/diagnostic/d2-stability' && 'touch' || 'ux' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: d2-diagnostic-build-${{ github.sha }}
+          path: ${{ runner.temp }}/d2-download
+      - name: Verify exact source and bundle
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          actual="$(shasum -a 256 "$RUNNER_TEMP/d2-download/d2-diagnostic.tar.gz" | cut -d ' ' -f1)"
+          test "$actual" = "$EXPECTED_BUNDLE_SHA"
+          mkdir "$RUNNER_TEMP/d2-diagnostic-web"
+          tar -xzf "$RUNNER_TEMP/d2-download/d2-diagnostic.tar.gz" -C "$RUNNER_TEMP/d2-diagnostic-web"
+          test "$(cat "$RUNNER_TEMP/d2-diagnostic-web/source-sha.txt")" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Run only selected D2 or admitted convergence scope
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d2-browser-venv"
+          "$RUNNER_TEMP/d2-browser-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          if [[ "$D1_PRF_ENGINE" = chromium ]]; then
+            "$RUNNER_TEMP/d2-browser-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/d2-browser-venv/bin/python" -m playwright install webkit
+          fi
+          python3 -m py_compile frontend/tool/d2_isolated_diagnostic.py frontend/tool/d1_prf_counter_browser_probe.py
+          if [[ "$GITHUB_REF" = refs/heads/diagnostic/d2-convergence ]]; then
+            python3 -m py_compile frontend/tool/d2_convergence_diagnostic.py
+            D2_CONVERGENCE_MODE=revocation D1_PRF_RUNTIME_WEB="$RUNNER_TEMP/d2-diagnostic-web" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_convergence_diagnostic.py
+          else
+            D2_ISOLATED_WEB="$RUNNER_TEMP/d2-diagnostic-web" "$RUNNER_TEMP/d2-browser-venv/bin/python" frontend/tool/d2_isolated_diagnostic.py
+          fi
+      - name: Retain diagnostic-only evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-diagnostic-${{ matrix.engine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/d2-browser-proof/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Preserve D10 upstream job definitions; qualification on integrated SHA is a separate gate.
   phase3-d4-a:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'phase2/d1-d5-convergence' && github.head_ref == 'phase3/d4-a-save-once' }}
     runs-on: ubuntu-24.04
