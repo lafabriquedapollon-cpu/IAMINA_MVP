@@ -11,7 +11,9 @@ import tarfile
 import tempfile
 
 SDK = "cc0734ac716fbb8b90f3f9db8020958b1553afa7"
-INTEGRATION = {"phase1/integration-web", "phase1/ci-opt1-benchmark", "phase2/d1-d5-convergence"}
+RESIDUAL = "integration/conv03-coverage-d1d2"
+FULL_CONVERGENCE = {"phase2/d1-d5-convergence", RESIDUAL}
+INTEGRATION = {"phase1/integration-web", "phase1/ci-opt1-benchmark"} | FULL_CONVERGENCE
 GUEST = "phase1/d2-guest"
 APP = Path("frontend/build/web")
 COMMON = ["--release", "--no-pub", "--no-web-resources-cdn"]
@@ -27,10 +29,12 @@ def expected(sha, branch):
         raise ValueError("invalid source or branch")
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != sha:
         raise ValueError("checkout SHA mismatch")
+    if branch == RESIDUAL and os.environ.get("GITHUB_REF_NAME") != RESIDUAL:
+        raise ValueError("diagnostic branch identity mismatch")
     return {"source": sha, "sdk": SDK, "branch": branch,
             "app": COMMON + (CUTOVER if branch in INTEGRATION else GUEST_FLAGS),
             "runtime": COMMON + ["--target=tool/d1_runtime_probe.dart"] if branch in INTEGRATION else None,
-            "entry": COMMON + "--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --base-href=/entry/".split() if branch == "phase2/d1-d5-convergence" else None}
+            "entry": COMMON + "--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --base-href=/entry/".split() if branch in FULL_CONVERGENCE else None}
 
 def inventory(root):
     result = {}

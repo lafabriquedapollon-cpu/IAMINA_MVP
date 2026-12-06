@@ -86,6 +86,19 @@ class WebBuildArtifactTests(unittest.TestCase):
         self.assertEqual(spec["app"], self.spec["app"])
         self.assertEqual(spec["runtime"], self.spec["runtime"])
 
+    def test_residual_requires_real_branch_and_full_entry_spec(self):
+        with patch.object(artifact.subprocess, "check_output", return_value=SHA):
+            with patch.dict(os.environ, {"GITHUB_REF_NAME": "untrusted"}):
+                with self.assertRaisesRegex(ValueError, "branch identity"):
+                    artifact.expected(SHA, artifact.RESIDUAL)
+            with patch.dict(os.environ, {"GITHUB_REF_NAME": artifact.RESIDUAL}):
+                residual = artifact.expected(SHA, artifact.RESIDUAL)
+                historical = artifact.expected(SHA, "phase2/d1-d5-convergence")
+        self.assertEqual(residual["branch"], artifact.RESIDUAL)
+        self.assertEqual(residual["source"], SHA)
+        for key in ("app", "runtime", "entry", "sdk"):
+            self.assertEqual(residual[key], historical[key])
+
     def test_convergence_requires_separate_main_entry(self):
         with patch.object(artifact.subprocess, "check_output", return_value=SHA):
             spec = artifact.expected(SHA, "phase2/d1-d5-convergence")

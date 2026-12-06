@@ -2722,7 +2722,9 @@ def run():
 def run_evidence_ui():
     from contextlib import ExitStack
     assert ENGINE in ("chromium","webkit")
-    assert os.environ["GITHUB_HEAD_REF"]=="phase2/d1-d5-convergence"
+    assert (os.environ.get("GITHUB_HEAD_REF") == "phase2/d1-d5-convergence"
+            or (os.environ.get("GITHUB_REF_NAME") == "integration/conv03-coverage-d1d2"
+                and os.environ.get("IAMINA_CI_BRANCH") == "integration/conv03-coverage-d1d2"))
     records=[]
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"
     proof.mkdir(parents=True,exist_ok=True)
@@ -2838,7 +2840,9 @@ def exercise_h1_ui(browser_type, profile, locale, origin, width, height):
 
 def run_h1_ui():
     assert ENGINE in ("chromium","webkit")
-    assert os.environ["GITHUB_HEAD_REF"]=="phase2/d1-d5-convergence"
+    assert (os.environ.get("GITHUB_HEAD_REF") == "phase2/d1-d5-convergence"
+            or (os.environ.get("GITHUB_REF_NAME") == "integration/conv03-coverage-d1d2"
+                and os.environ.get("IAMINA_CI_BRANCH") == "integration/conv03-coverage-d1d2"))
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"
     proof.mkdir(parents=True,exist_ok=True)
     records=[]
@@ -3112,7 +3116,9 @@ def exercise_h2_ui(browser_type, profile, locale, origin):
 
 def run_h2_ui():
     assert ENGINE in ("chromium","webkit")
-    assert os.environ["GITHUB_HEAD_REF"]=="phase2/d1-d5-convergence"
+    assert (os.environ.get("GITHUB_HEAD_REF") == "phase2/d1-d5-convergence"
+            or (os.environ.get("GITHUB_REF_NAME") == "integration/conv03-coverage-d1d2"
+                and os.environ.get("IAMINA_CI_BRANCH") == "integration/conv03-coverage-d1d2"))
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"
     proof.mkdir(parents=True,exist_ok=True)
     records=[]
@@ -3484,7 +3490,9 @@ def exercise_h3_ui(browser_type, profile, locale, origin):
 
 def run_h3_ui():
     assert ENGINE in ("chromium","webkit")
-    assert os.environ["GITHUB_HEAD_REF"]=="phase2/d1-d5-convergence"
+    assert (os.environ.get("GITHUB_HEAD_REF") == "phase2/d1-d5-convergence"
+            or (os.environ.get("GITHUB_REF_NAME") == "integration/conv03-coverage-d1d2"
+                and os.environ.get("IAMINA_CI_BRANCH") == "integration/conv03-coverage-d1d2"))
     proof=Path(os.environ["RUNNER_TEMP"])/"d2-browser-proof"
     proof.mkdir(parents=True,exist_ok=True)
     records=[]
