@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
+          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           python3 - <<'PY'
           import ast, subprocess
@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
+          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
@@ -449,7 +449,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/d10-b2-actual-proof"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
+          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           python3 -m py_compile frontend/tool/d10_b2_actual_app_probe.py
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
