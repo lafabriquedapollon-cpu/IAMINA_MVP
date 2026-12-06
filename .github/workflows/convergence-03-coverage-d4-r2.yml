@@ -1,23 +1,23 @@
-name: IAMINA CONV-04 D22 Chromium focus race characterization
+name: IAMINA CONV-04 D22 native focus call-stack isolation
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Exact product HEAD; diagnostic timing comparison only, no qualification substitution.
+# Exact product HEAD; immediate cadence both arms; native call-stack tracing vs unwrapped control.
 # Generated sources guarded; only passive synthetic observer temporarily instrumented.
 jobs:
-  d22-focus-race:
+  d22-native-focus:
     strategy:
       fail-fast: false
       matrix:
         include:
           - engine: chromium
             runner: ubuntu-24.04
-            cadence: immediate
+            cadence: plain
           - engine: chromium
             runner: ubuntu-24.04
-            cadence: settled
+            cadence: native-stack
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -131,7 +131,9 @@ jobs:
           test "$probe_hash" = ce02a339f414d43f418b2e1573719f7fbe4f01f3
           git diff -- "$probe" > "$RUNNER_TEMP/d4-ac-browser-proof/observer.patch"
           python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" verify "frontend/$probe=$probe_hash"
-          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
+          flutter build web --release --source-maps --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
+          test -s "$RUNNER_TEMP/d4-ac-after/main.dart.js.map"
+          sha256sum "$RUNNER_TEMP/d4-ac-after/main.dart.js.map" "$RUNNER_TEMP/d4-ac-after/main.dart.js" > "$RUNNER_TEMP/d4-ac-browser-proof/build-map.sha256"
           python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" verify "frontend/$probe=$probe_hash"
           test "$(git hash-object "$file")" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           printf '%s\n' "{\"candidate\":\"$EXPECTED_SHA\",\"widget\":\"2e4338fe19a4555ba34a6cc149d4440f1f3d203b\",\"observer\":\"$probe_hash\",\"qualification\":\"exact product source; instrumented synthetic observer\"}" > "$RUNNER_TEMP/d4-ac-browser-proof/variant-provenance.json"
@@ -161,6 +163,8 @@ jobs:
           import json
           import math
           import os
+          import re
+          from bisect import bisect_right
           from pathlib import Path
           from PIL import Image
           from playwright.sync_api import sync_playwright
@@ -170,7 +174,7 @@ jobs:
           SHA = os.environ["EXPECTED_SHA"]
           VARIANT = os.environ["D22_VARIANT"]
           CADENCE = os.environ["D22_CADENCE"]
-          assert CADENCE in ("immediate","settled")
+          assert CADENCE in ("plain","native-stack")
           assert VARIANT == "product"
           PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / CADENCE
           PROOF.mkdir(parents=True, exist_ok=True)
@@ -210,6 +214,33 @@ jobs:
                   },true);
                 }
               })()""")
+              if CADENCE=="native-stack":
+                  page.add_init_script("""(() => {
+                    const calls=[];
+                    window.__d22NativeTrace=calls;
+                    const rootActive=()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a;};
+                    const describe=a=>({tag:a?.tagName??null,id:a?.id??null,role:a?.getAttribute?.('role')??null,
+                      semanticId:a?.closest?.('flt-semantics')?.id??null,label:a?.getAttribute?.('aria-label')??null});
+                    const relevant=a=>['INPUT','TEXTAREA','FLT-SEMANTICS','FLUTTER-VIEW'].includes(a?.tagName);
+                    function wrap(proto,name) {
+                      const descriptor=Object.getOwnPropertyDescriptor(proto,name);
+                      if(!descriptor||typeof descriptor.value!=='function') throw new Error('Missing native method '+name);
+                      const original=descriptor.value;
+                      Object.defineProperty(proto,name,{...descriptor,value:function(...args){
+                        if(!relevant(this)) return Reflect.apply(original,this,args);
+                        const item={method:name,t:performance.now(),target:describe(this),before:describe(rootActive()),
+                          stack:new Error().stack,args:name==='setSelectionRange'?args.slice(0,3):[]};
+                        calls.push(item);
+                        if(calls.length>500) calls.shift();
+                        try { return Reflect.apply(original,this,args); }
+                        finally { item.after=describe(rootActive());item.end=performance.now(); }
+                      }});
+                    }
+                    wrap(HTMLElement.prototype,'focus');
+                    wrap(HTMLElement.prototype,'blur');
+                    wrap(HTMLInputElement.prototype,'setSelectionRange');
+                    wrap(HTMLTextAreaElement.prototype,'setSelectionRange');
+                  })()""")
               page.on("download", lambda _: downloads.append("download"))
               record = {"case":f"{ENGINE}-{variant}-{lang}-{w}x{h}-{int(large)+1}-r{iteration}",
                         "cadence":CADENCE,"iteration":iteration,
@@ -360,10 +391,6 @@ jobs:
                   else:
                       page.keyboard.press("Shift+Tab")
                       until("JSON.parse(d4Ui()).glucoseFocus===true")
-                      if CADENCE=="settled":
-                          until("""() => { let a=document.activeElement; while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement; return a?.tagName==="INPUT" && a.value==="127" && JSON.parse(d4Ui()).glucoseFocus===true; }""")
-                          page.wait_for_timeout(300)
-                          assert ui()["glucoseFocus"]
                       page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
                       expect_focus(minus)
                       page.keyboard.press("Space");wait_text("126")
@@ -442,10 +469,63 @@ jobs:
                   except Exception: pass
                   raise
               finally:
+                  if CADENCE=="native-stack":
+                      try:
+                          record["nativeCalls"]=page.evaluate("window.__d22NativeTrace??[]")
+                      except Exception as exc:
+                          record["nativeTraceError"]=str(exc)
                   record.update(blocked=blocked,pageErrors=errors,downloads=downloads,lifecycle=lifecycle,consoleErrors=console_errors)
                   (PROOF/"matrix.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2))
                   ctx.close()
           
+          def symbolize_native_calls():
+              if CADENCE!="native-stack": return
+              selected=[r for r in reports if r["verdict"]!="PASS"] or reports[:1]
+              pattern=re.compile(r"main\.dart\.js:(\d+):(\d+)")
+              positions=set()
+              for r in selected:
+                  for call in r.get("nativeCalls",[]):
+                      positions.update((int(m[0])-1,int(m[1])-1) for m in pattern.findall(call.get("stack") or ""))
+              if not positions:
+                  (PROOF/"native-symbolization.json").write_text(json.dumps({"status":"NO_STACK_POSITIONS","cases":[r["case"] for r in selected]}))
+                  return
+              sm=json.loads((Path(os.environ["D4_AFTER_WEB"])/"main.dart.js.map").read_text())
+              assert sm.get("version")==3 and isinstance(sm.get("mappings"),str), "Unsupported source map"
+              alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+              digits={c:i for i,c in enumerate(alphabet)}
+              def vlq(segment):
+                  result=[]; value=0; shift=0
+                  for c in segment:
+                      d=digits[c]; value|=(d&31)<<shift
+                      if d&32: shift+=5
+                      else:
+                          result.append(-(value>>1) if value&1 else value>>1)
+                          value=0;shift=0
+                  assert shift==0
+                  return result
+              target_lines={p[0] for p in positions}
+              segments={}; src=oline=ocol=name=0
+              for line_no,line in enumerate(sm["mappings"].split(";")):
+                  col=0; entries=[]
+                  for segment in line.split(","):
+                      if not segment: continue
+                      d=vlq(segment); col+=d[0]
+                      if len(d)>=4:
+                          src+=d[1];oline+=d[2];ocol+=d[3]
+                          if len(d)==5: name+=d[4]
+                          if line_no in target_lines:
+                              entries.append((col,{"source":sm["sources"][src],"line":oline+1,"column":ocol+1,
+                                  "name":sm["names"][name] if len(d)==5 else None}))
+                      elif line_no in target_lines: entries.append((col,None))
+                  if line_no in target_lines: segments[line_no]=entries
+                  if line_no>=max(target_lines): break
+              resolved={}
+              for line,col in sorted(positions):
+                  entries=segments.get(line,[])
+                  i=bisect_right([e[0] for e in entries],col)-1
+                  resolved[f"{line+1}:{col+1}"]=entries[i][1] if i>=0 else None
+              (PROOF/"native-symbolization.json").write_text(json.dumps({"status":"MAPPED","cases":[r["case"] for r in selected],"positions":resolved},indent=2))
+              print("D22_NATIVE_STACK_POSITIONS",len(positions),"MAPPED",sum(v is not None for v in resolved.values()),flush=True)
           def main():
               cases=[(lang,w,h,False,iteration) for iteration in range(1,6) for lang in ("fr","ar") for w,h in ((768,1024),(1280,900))]
               with sync_playwright() as pw:
@@ -462,7 +542,8 @@ jobs:
                   finally: browser.close()
               assert len(reports)==20
               passed=sum(r["verdict"]=="PASS" and len(r["checks"])==10 for r in reports)
-              print("D22_RACE_DIAGNOSTIC",ENGINE,SHA,CADENCE,f"{passed}/20",flush=True)
+              print("D22_NATIVE_DIAGNOSTIC",ENGINE,SHA,CADENCE,f"{passed}/20",flush=True)
+              symbolize_native_calls()
               assert passed==20, "Diagnostic observed a failure; not a release gate"
           if __name__=="__main__":
               main()
@@ -473,7 +554,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-focus-race-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-native-focus-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
