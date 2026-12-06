@@ -77,6 +77,8 @@ Map<String, Object?> uiState() {
     'glucose-input', 'save-log-button', 'save-log-notice',
     'post-save-receipt', 'post-save-add-another', 'amina-page-exit',
     'd4-dashboard', 'save-log-glass-bar',
+    'glucose-half-dial-arc', 'glucose-half-dial-plus', 'glucose-half-dial-minus',
+    'glucose-half-dial-edit-center',
   };
   void visit(Element element) {
     final widget = element.widget;
@@ -132,6 +134,7 @@ Map<String, Object?> uiState() {
           output[name] = {
             'x': pos.dx, 'y': pos.dy, 'w': box.size.width, 'h': box.size.height,
             if (widget is FilledButton) 'enabled': widget.onPressed != null,
+            if (widget is IconButton) 'enabled': widget.onPressed != null,
             if (widget is TextField) 'text': widget.controller?.text,
             if (widget is Text) 'text': widget.data,
           };

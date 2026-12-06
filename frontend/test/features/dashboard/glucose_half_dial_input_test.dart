@@ -128,10 +128,24 @@ void main() {
         expect(find.byKey(const Key('glucose-half-dial-guide-note')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // UX3: no plus or minus controls remain. The center input and arc
-        // are the only primary entry surfaces.
-        expect(find.byKey(const Key('glucose-half-dial-plus')), findsNothing);
-        expect(find.byKey(const Key('glucose-half-dial-minus')), findsNothing);
+        // D22-ERG: precise steps outside the arc. The number stays above it.
+        final plus = find.byKey(const Key('glucose-half-dial-plus'));
+        final minus = find.byKey(const Key('glucose-half-dial-minus'));
+        expect(plus, findsOneWidget);
+        expect(minus, findsOneWidget);
+        for (final control in [plus, minus]) {
+          expect(tester.getSize(control).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
+        }
+        expect(tester.getRect(find.byKey(const Key('glucose-input'))).bottom,
+            lessThan(tester.getRect(find.byKey(const Key('glucose-half-dial-arc'))).top));
+        await tester.tap(plus);
+        await tester.pump();
+        expect(mgdl, 141);
+        expect(controller.text, '141');
+        await tester.tap(minus);
+        await tester.pump();
+        expect(mgdl, 140);
         expect(find.byKey(const Key('glucose-half-dial-slider')), findsNothing);
 
         await tester.tap(find.byKey(const Key('glucose-half-dial-unit-toggle')));
@@ -139,6 +153,14 @@ void main() {
         expect(unit, 'mmol/L');
         expect(controller.text, '7.8');
         expect(mgdl, 140);
+        await tester.tap(plus);
+        await tester.pump();
+        expect(mgdl, closeTo(141.8, 1e-8));
+        expect(controller.text, '7.9');
+        await tester.tap(minus);
+        await tester.pump();
+        expect(mgdl, closeTo(140, 1e-8));
+        expect(controller.text, '7.8');
 
         await tester.tap(find.byKey(const Key('glucose-half-dial-unit-toggle')));
         await tester.pump();
@@ -146,7 +168,7 @@ void main() {
         expect(controller.text, '140');
         expect(mgdl, 140);
 
-        // Precision keyboard remains directly inside the colored semicircle.
+        // Precision keyboard remains directly above the colored semicircle.
         await tester.enterText(find.byKey(const Key('glucose-input')), '135');
         await tester.pump();
         expect(controller.text, '135');
@@ -181,6 +203,21 @@ void main() {
         await tester.pump();
         expect(controller.text, '123');
         expect(mgdl, 123);
+        for (final input in ['', '0', '39', '321']) {
+          await tester.enterText(find.byKey(const Key('glucose-input')), input);
+          await tester.pump();
+          expect(tester.widget<IconButton>(plus).onPressed, isNull);
+          expect(tester.widget<IconButton>(minus).onPressed, isNull);
+          expect(controller.text, input);
+        }
+        await tester.enterText(find.byKey(const Key('glucose-input')), '40');
+        await tester.pump();
+        expect(tester.widget<IconButton>(minus).onPressed, isNull);
+        expect(tester.widget<IconButton>(plus).onPressed, isNotNull);
+        await tester.enterText(find.byKey(const Key('glucose-input')), '320');
+        await tester.pump();
+        expect(tester.widget<IconButton>(plus).onPressed, isNull);
+        expect(tester.widget<IconButton>(minus).onPressed, isNotNull);
         expect(tester.takeException(), isNull);
       },
     );
@@ -242,6 +279,14 @@ void main() {
     expect(reading, isNot(140));
     expect(double.parse(controller.text), reading);
 
+    // The empty interior must not change the reading or claim scrolling.
+    final beforeInterior = reading;
+    await tester.dragFrom(center - const Offset(0, 20), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(reading, beforeInterior);
+    expect(page.position.pixels, greaterThan(30));
+    page.position.jumpTo(0);
+    await tester.pump();
     // Scrolling from OUTSIDE the dial must still work normally.
     await tester.drag(
         find.byKey(const Key('d22-outside-dial')),
