@@ -78,13 +78,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: iamina_r2_ci
+          POSTGRES_DB: iamina_phase1_ci
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d iamina_r2_ci"
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -103,7 +103,7 @@ jobs:
       DEBUG: "True"
       ALLOWED_HOSTS: localhost,127.0.0.1,testserver
       CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_r2_ci
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
       REDIS_URL: redis://127.0.0.1:6379/0
       FIREBASE_CREDENTIALS_PATH: ""
       ENABLE_FIREBASE_MIGRATION: "False"
@@ -146,9 +146,9 @@ jobs:
       - name: Guard isolated database and validate schema
         run: |
           set -euo pipefail
-          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_r2_ci'
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci'
           test ! -e ../.env
-          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_r2_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('R2_PG16_ISOLATED_PASS')"
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_phase1_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('R2_PG16_ISOLATED_PASS')"
           python manage.py check
           python manage.py migrate --noinput
           python manage.py migrate --check
