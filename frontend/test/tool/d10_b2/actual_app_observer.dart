@@ -102,8 +102,13 @@ Map<String, Object?> observe() {
         final field = child.widget;
         if (field is EditableText) {
           countryFocused = countryFocused || field.focusNode.hasFocus;
+          // Match the exact synthetic query in the field's actual locale.
+          // The English and Arabic probes must never be judged against French.
+          final expected = const <String, String>{
+            'fr': 'Maroc', 'en': 'Morocco', 'ar': 'المغرب',
+          }[Localizations.localeOf(e).languageCode];
           countryQueryMatches = countryQueryMatches ||
-              field.controller.text == 'Maroc';
+              (expected != null && field.controller.text == expected);
         }
         child.visitChildren(inspectCountry);
       }
