@@ -79,6 +79,12 @@ def exercise(browser, origin, variant, lang, w, h, large):
             plus,minus="glucose-half-dial-plus","glucose-half-dial-minus"
             field=rect("glucose-input")
             arc=rect("glucose-half-dial-arc")
+            low=rect("glucose-half-dial-low-guide")
+            high=rect("glucose-half-dial-high-guide")
+            center=arc["x"]+arc["w"]/2
+            assert low["text"]=="70 mg/dL" and high["text"]=="180 mg/dL", (low,high)
+            assert low["x"]+low["w"]<=center<=high["x"], ("guides reversed or overlap",low,high,arc)
+            record["guideOrder"]={"low":low,"high":high,"centerX":center}
             assert field["y"]+field["h"]<=arc["y"], "value overlaps arc"
             for k in (plus,minus):
                 r=rect(k)
@@ -87,6 +93,12 @@ def exercise(browser, origin, variant, lang, w, h, large):
             tap(plus); wait_text("127")
             tap(minus); wait_text("126")
             shot("adjusted")
+            # Existing unit toggle and both adjustments must stay coherent.
+            tap("glucose-half-dial-unit-toggle"); wait_text("7.0")
+            tap(plus); wait_text("7.1")
+            tap(minus); wait_text("7.0")
+            tap("glucose-half-dial-unit-toggle"); wait_text("126")
+            record["unitRoundTrip"]="PASS"
             # Pointer drag on the ring; CDP touch on Chromium mobile, mouse
             # pointer on WebKit (not a claim of physical iPhone touch).
             arc=visible("glucose-half-dial-arc")

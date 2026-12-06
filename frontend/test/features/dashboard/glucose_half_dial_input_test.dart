@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:amina/features/dashboard/widgets/glucose_half_dial_input.dart';
 import 'package:flutter/material.dart';
+import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -221,6 +222,46 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  }
+
+  for (final lang in ['fr', 'ar']) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('D22 physical guides follow the track in $lang at $scale',
+          (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = TextEditingController(text: '126');
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(MaterialApp(
+          locale: Locale(lang),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: Scaffold(body: SingleChildScrollView(
+            child: GlucoseHalfDialInput(
+              controller: controller, unit: 'mg/dL', valueMgdl: 126,
+              onTextChanged: (_) {}, onValueSelected: (_) {}, onToggleUnit: () {},
+            ),
+          )),
+        ));
+        await tester.pumpAndSettle();
+        final low = find.byKey(const Key('glucose-half-dial-low-guide'));
+        final high = find.byKey(const Key('glucose-half-dial-high-guide'));
+        final arc = tester.getRect(find.byKey(const Key('glucose-half-dial-arc')));
+        expect(tester.widget<Text>(low).data, '70 mg/dL');
+        expect(tester.widget<Text>(high).data, '180 mg/dL');
+        expect(tester.widget<Text>(low).textDirection, TextDirection.ltr);
+        expect(tester.widget<Text>(high).textDirection, TextDirection.ltr);
+        expect(tester.getRect(low).right, lessThanOrEqualTo(arc.center.dx));
+        expect(tester.getRect(high).left, greaterThanOrEqualTo(arc.center.dx));
+        expect(tester.takeException(), isNull);
+      });
+    }
   }
 
   testWidgets('iPhone vertical swipe on arc edits value WITHOUT scrolling page',

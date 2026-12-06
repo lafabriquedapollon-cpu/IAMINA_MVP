@@ -373,23 +373,29 @@ class GlucoseHalfDialInput extends StatelessWidget {
           );
         }),
         const SizedBox(height: 10),
+        // The physical dial increases left to right in every locale.
+        // Keep the Arabic copy RTL, but anchor each guide to its actual end.
         Row(
+          textDirection: TextDirection.ltr,
           children: [
             Expanded(
-              child: _boundaryLabel(
-                context, colors,
-                _copy(context, 'Repère bas', 'Lower guide', 'الحد المرجعي الأدنى'),
-                _display(70),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _boundaryLabel(
+                  context, colors,
+                  _copy(context, 'Repère bas', 'Lower guide', 'الحد المرجعي الأدنى'),
+                  _display(70), false,
+                ),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Align(
-                alignment: AlignmentDirectional.centerEnd,
+                alignment: Alignment.centerRight,
                 child: _boundaryLabel(
                   context, colors,
                   _copy(context, 'Repère haut', 'Upper guide', 'الحد المرجعي الأعلى'),
-                  _display(180),
+                  _display(180), true,
                 ),
               ),
             ),
@@ -429,14 +435,23 @@ class GlucoseHalfDialInput extends StatelessWidget {
   }
 
   Widget _boundaryLabel(BuildContext context, ColorScheme colors,
-      String label, String value) {
+      String label, String value, bool high) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final alignRight = high;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: alignRight == rtl
+          ? CrossAxisAlignment.start : CrossAxisAlignment.end,
       children: [
-        Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.onSurfaceVariant, fontSize: 10,
-        )),
+        Text(label,
+          textAlign: high ? TextAlign.right : TextAlign.left,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: colors.onSurfaceVariant, fontSize: 10,
+          ),
+        ),
         Text(value + ' ' + unit,
+          key: Key(high ? 'glucose-half-dial-high-guide' : 'glucose-half-dial-low-guide'),
+          textDirection: TextDirection.ltr,
+          textAlign: high ? TextAlign.right : TextAlign.left,
           style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: colors.onSurface,
             fontWeight: FontWeight.w800,

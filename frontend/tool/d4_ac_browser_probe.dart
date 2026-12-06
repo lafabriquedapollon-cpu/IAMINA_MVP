@@ -78,7 +78,8 @@ Map<String, Object?> uiState() {
     'post-save-receipt', 'post-save-add-another', 'amina-page-exit',
     'd4-dashboard', 'save-log-glass-bar',
     'glucose-half-dial-arc', 'glucose-half-dial-plus', 'glucose-half-dial-minus',
-    'glucose-half-dial-edit-center',
+    'glucose-half-dial-edit-center', 'glucose-half-dial-low-guide',
+    'glucose-half-dial-high-guide', 'glucose-half-dial-unit-toggle',
   };
   void visit(Element element) {
     final widget = element.widget;
