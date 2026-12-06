@@ -356,12 +356,15 @@ try:
                     receipt["countryTabletFirstAttempt"]=observe()
                     page.screenshot(path=str(PROOF/"diagnostic-country-tablet-first-attempt.png"),
                                     animations="disabled",timeout=15000)
-                    click_key("onboarding-country-search")
+                    # A click can toggle an already-open DropdownMenu and
+                    # retire its field focus. Reacquire through real Tab traversal.
+                    if not observe()["countryFocused"]:
+                        tab_to("onboarding-country-search")
                     wait("s.countryFocused===true",timeout=5000)
                     page.keyboard.press("ControlOrMeta+a")
                     page.keyboard.type(COUNTRY_LABEL,delay=120)
                     wait("s.countryQueryMatches===true",timeout=10000)
-                    receipt["countryTabletInputMethod"]="physical_pointer_then_typing"
+                    receipt["countryTabletInputMethod"]="keyboard_refocus_then_typing"
                 receipt["countryTabletAfterQuery"]=observe()
                 page.get_by_role("button",name=COUNTRY_LABEL,exact=True).wait_for(timeout=10000)
                 receipt["countryInput"]={"method":"keyboard_query_explicit_option","queryVerified":True}
