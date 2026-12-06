@@ -171,18 +171,20 @@ class GlucoseHalfDialInput extends StatelessWidget {
 
     Widget button(bool increase) {
       final next = increase ? upper : lower;
-      return IconButton.outlined(
+      final label = increase
+          ? _copy(context, 'Augmenter la glycémie', 'Increase glucose', 'زيادة قيمة الغلوكوز')
+          : _copy(context, 'Diminuer la glycémie', 'Decrease glucose', 'خفض قيمة الغلوكوز');
+      return Semantics(
+        label: label,
+        child: IconButton.outlined(
         key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),
-        tooltip: increase
-            ? _copy(context, 'Augmenter la glycémie', 'Increase glucose', 'زيادة قيمة الغلوكوز')
-            : _copy(context, 'Diminuer la glycémie', 'Decrease glucose', 'خفض قيمة الغلوكوز'),
         onPressed: next == null ? null : () => adjust(next),
         icon: Icon(increase ? Icons.add_rounded : Icons.remove_rounded),
         style: IconButton.styleFrom(
           minimumSize: const Size(48, 48),
           tapTargetSize: MaterialTapTargetSize.padded,
         ),
-      );
+      ));
     }
 
     return Column(
@@ -300,7 +302,9 @@ class GlucoseHalfDialInput extends StatelessWidget {
               // the side-by-side layout would squeeze the numeric field.
               final stacked = constraints.maxWidth < 260 ||
                   MediaQuery.textScalerOf(context).scale(39) > 58;
-              return Directionality(
+              return FocusTraversalGroup(
+                policy: WidgetOrderTraversalPolicy(),
+                child: Directionality(
                 textDirection: TextDirection.ltr,
                 child: stacked
                     ? Column(children: [
@@ -316,7 +320,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                         const SizedBox(width: 8),
                         button(true),
                       ]),
-              );
+              ));
             }),
           ),
         ),
