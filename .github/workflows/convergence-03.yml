@@ -464,6 +464,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
       - name: Targeted component risk reproduction
         if: matrix.gate == 'component-risks'
         working-directory: frontend
@@ -492,6 +493,7 @@ jobs:
           test -s "$RUNNER_TEMP/d10-b2-actual-web/iamina_app_lock.js"
           test -s "$RUNNER_TEMP/d10-b2-actual-web/drift_worker.js"
           test -s "$RUNNER_TEMP/d10-b2-actual-web/sqlite3.wasm"
+          git diff --exit-code -- pubspec.lock
       - name: Stage attested local fonts and browser
         if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
         run: |
