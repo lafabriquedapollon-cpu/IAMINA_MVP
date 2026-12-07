@@ -1,0 +1,259 @@
+name: D10 isolated country widget QA
+on:
+  push:
+    branches: [qa/d10-country-isolated]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          path: donor
+          persist-credentials: false
+      - name: Pin SDK and exact donor widget
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C donor rev-parse HEAD)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          test "$(git -C donor hash-object frontend/lib/features/auth/onboarding_chat_screen.dart)" = d3e29834ee26d814fafe617c7d272f35ba0b3648
+          test "$(git -C donor hash-object frontend/lib/services/country_choices.dart)" = 7fc85da5519378deff5aa606fedf41ae2f8ab0eb
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Extract unchanged widget into independent fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter create --no-pub --platforms=web --project-name country_lab "$RUNNER_TEMP/country_lab"
+          mkdir -p "$RUNNER_TEMP/proof" "$RUNNER_TEMP/country_lab/assets"
+          python3 - <<'PY'
+          import pathlib, os, shutil, hashlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          d=pathlib.Path('donor/frontend')
+          q=p/'country_lab'
+          s=(d/'lib/features/auth/onboarding_chat_screen.dart').read_text()
+          widget=s[s.index('class _CountrySearchField extends'):s.index('class _Choice extends StatelessWidget')]
+          copy=s[s.index('String _preferencesCopy('):s.index('class OnboardingChatScreen')]
+          assert widget.count('DropdownMenu<CountryChoice>')==1
+          assert 'widget.onSelected(value.code)' in widget
+          (p/'proof'/'widget.dart.txt').write_text(widget)
+          (q/'lib/country_choices.dart').write_bytes((d/'lib/services/country_choices.dart').read_bytes())
+          for f in ['Roboto.ttf','NotoSansArabic.ttf','NotoSansSymbols.ttf','NotoSansSymbols2.ttf']:
+              shutil.copyfile(d/'assets/fonts'/f,q/'assets'/f)
+          (q/'pubspec.yaml').write_text('''name: country_lab
+          version: 1.0.0
+          environment:
+            sdk: '>=3.8.0 <4.0.0'
+          dependencies:
+            flutter:
+              sdk: flutter
+            flutter_localizations:
+              sdk: flutter
+          flutter:
+            uses-material-design: true
+            fonts:
+              - family: Roboto
+                fonts:
+                  - asset: assets/Roboto.ttf
+              - family: NotoSansArabic
+                fonts:
+                  - asset: assets/NotoSansArabic.ttf
+              - family: NotoSansSymbols
+                fonts:
+                  - asset: assets/NotoSansSymbols.ttf
+              - family: NotoSansSymbols2
+                fonts:
+                  - asset: assets/NotoSansSymbols2.ttf
+          ''')
+          prefix="""import 'dart:js_interop';
+          import 'package:flutter/material.dart';
+          import 'package:flutter/semantics.dart';
+          import 'package:flutter_localizations/flutter_localizations.dart';
+          import 'country_choices.dart';
+          @JS('countryLabSelected')
+          external set countryLabSelected(JSString value);
+          @JS('countryLabReady')
+          external set countryLabReady(JSBoolean value);
+          // Only the two colors and helper used by the extracted widget.
+          class AminaTheme {
+            static const Color ink500 = Color(0xFF5B716B);
+            static const Color dark300 = Color(0xFF9BAAC8);
+            static bool isDark(BuildContext context) =>
+              Theme.of(context).brightness == Brightness.dark;
+            static Color textSecondary(BuildContext context) =>
+              isDark(context) ? dark300 : ink500;
+          }
+          final semantics = SemanticsBinding.instance.ensureSemantics;
+          void main() {
+            WidgetsFlutterBinding.ensureInitialized();
+            // Keep accessibility enabled in both arms.
+            final handle = semantics();
+            countryLabSelected = 'NONE'.toJS;
+            final lang = Uri.base.queryParameters['lang'] == 'ar' ? 'ar' : 'fr';
+            runApp(MaterialApp(
+              locale: Locale(lang),
+              supportedLocales: const [Locale('fr'),Locale('ar')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: ThemeData(useMaterial3: true, fontFamily: 'Roboto',
+                fontFamilyFallback: const ['NotoSansArabic','NotoSansSymbols','NotoSansSymbols2']),
+              home: const _Fixture(),
+            ));
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              countryLabReady = true.toJS;
+              assert(handle != null);
+            });
+          }
+          class _Fixture extends StatefulWidget {
+            const _Fixture();
+            @override
+            State<_Fixture> createState() => _FixtureState();
+          }
+          class _FixtureState extends State<_Fixture> {
+            String? selected;
+            @override
+            Widget build(BuildContext context) => Scaffold(
+              body: SafeArea(child: Align(alignment: Alignment.topCenter,
+                child: Padding(padding: const EdgeInsets.only(top: 90),
+                  child: _CountrySearchField(
+                    code: selected, proposedFromIp: false,
+                    onConfirmed: () {},
+                    onSelected: (code) {
+                      setState(() => selected=code);
+                      countryLabSelected=code.toJS;
+                    },
+                    onCleared: () {
+                      if (selected != null) setState(() => selected=null);
+                      countryLabSelected='NONE'.toJS;
+                    },
+                  ),
+                ),
+              )),
+            );
+          }
+          """
+          # Preserve exact extracted source; no rewrite to its controller, menu, or callbacks.
+          (q/'lib/main.dart').write_text(prefix+copy+widget)
+          (p/'proof'/'provenance.txt').write_text('donor=0eab985a18a591fc0f683ee2a3ef8646df57a7eb\nsdk=cc0734ac716fbb8b90f3f9db8020958b1553afa7\nwidget_sha256='+hashlib.sha256(widget.encode()).hexdigest()+'\nfixture=isolated widget, exact country list, reduced theme, no account or app shell\n')
+          PY
+          cd "$RUNNER_TEMP/country_lab"
+          flutter pub get
+          flutter build web --release --no-web-resources-cdn
+      - name: Compare original scan and bounded geometry recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install playwright==1.55.0
+          "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps "$ENGINE"
+          cat > "$RUNNER_TEMP/run.py" <<'PY'
+          import os, pathlib, json, http.server, threading, functools, traceback
+          from playwright.sync_api import sync_playwright, TimeoutError
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          proof=root/'proof'
+          handler=functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(root/'country_lab/build/web'))
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          origin='http://127.0.0.1:'+str(server.server_port)
+          engine=os.environ['ENGINE']
+          rows=[]
+          def scan(page,option,box,variant,row):
+              top=box['y']+box['height']
+              bottom=min(page.viewport_size['height']-12,top+260)
+              x=min(page.viewport_size['width']-24,box['x']+box['width']*.65)
+              assert bottom>top+40
+              for attempt in range(60):
+                  for observation in range(1 if variant=='original' else 2):
+                      if option.count()!=1:
+                          break
+                      try:
+                          target=option.bounding_box(timeout=1000)
+                      except TimeoutError:
+                          row['timeouts']+=1
+                          if variant=='original':
+                              raise
+                          continue
+                      if target and top+4<target['y']+target['height']/2<bottom-4:
+                          row['scrollSteps']=attempt
+                          assert option.count()==1
+                          return target
+                      break
+                  page.mouse.move(x,(top+bottom)/2)
+                  page.mouse.wheel(0,220)
+                  page.wait_for_timeout(160)
+              raise AssertionError('country not reachable through visible menu')
+          with sync_playwright() as p:
+              browser=getattr(p,engine).launch()
+              for lang,w,h in [('fr',390,844),('ar',390,844),('fr',1440,1000),('ar',1440,1000)]:
+                  for repeat in range(3):
+                      for variant in (('original','candidate') if repeat%2==0 else ('candidate','original')):
+                          name=f'{lang}-{w}-{h}-{repeat}-{variant}'
+                          row=dict(name=name,variant=variant,locale=lang,viewport=[w,h],timeouts=0,errors=[],blocked=[],status='FAIL',stage='setup')
+                          context=browser.new_context(viewport={'width':w,'height':h},service_workers='block')
+                          page=context.new_page()
+                          def route(r):
+                              if r.request.url.startswith(origin+'/'):r.continue_()
+                              else:
+                                  row['blocked'].append(r.request.url.split('?')[0])
+                                  r.abort()
+                          page.route('**/*',route)
+                          page.on('pageerror',lambda e:row['errors'].append(str(e)))
+                          try:
+                              page.goto(origin+'/?lang='+lang,wait_until='load')
+                              page.wait_for_function('window.countryLabReady===true',timeout=45000)
+                              label={'fr':'Rechercher un pays','ar':'ابحث عن بلد'}[lang]
+                              target_label={'fr':'Maroc','ar':'المغرب'}[lang]
+                              field=page.get_by_role('textbox',name=label,exact=True)
+                              field.wait_for(timeout=15000)
+                              box=field.bounding_box(timeout=5000)
+                              assert box
+                              assert page.evaluate('window.countryLabSelected')=='NONE'
+                              row['stage']='scan'
+                              page.mouse.click(box['x']+box['width']/2,box['y']+box['height']/2)
+                              option=page.get_by_role('button',name=target_label,exact=True)
+                              target=scan(page,option,box,variant,row)
+                              row['stage']='selection'
+                              page.mouse.click(target['x']+target['width']/2,target['y']+target['height']/2)
+                              page.wait_for_function("window.countryLabSelected==='MA'",timeout=5000)
+                              row['selected']=page.evaluate('window.countryLabSelected')
+                              assert not row['errors'] and not row['blocked'],row
+                              row['stage']='complete'
+                              row['status']='PASS'
+                          except Exception as e:
+                              row['failure']=str(e)
+                              row['selected']=page.evaluate('window.countryLabSelected') if not page.is_closed() else None
+                          finally:
+                              try: page.screenshot(path=str(proof/(name+'.png')),timeout=5000)
+                              except Exception as e: row['screenshotError']=str(e)
+                              rows.append(row)
+                              print(json.dumps(row,ensure_ascii=False),flush=True)
+                              context.close()
+              browser.close()
+          (proof/'results.json').write_text(json.dumps({'engine':engine,'scope':'isolated exact widget; no auth; no injection; local-only runtime','rows':rows},ensure_ascii=False,indent=2))
+          server.shutdown()
+          candidate=[r for r in rows if r['variant']=='candidate']
+          original=[r for r in rows if r['variant']=='original']
+          print('ORIGINAL',sum(r['status']=='PASS' for r in original),'/',len(original))
+          print('CANDIDATE',sum(r['status']=='PASS' for r in candidate),'/',len(candidate))
+          assert len(original)==len(candidate)==12
+          assert all(r['stage']!='setup' for r in rows), 'setup failure, invalid comparison'
+          assert all(r['status']=='PASS' and 'screenshotError' not in r for r in candidate)
+          PY
+          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/run.py"
+      - name: Evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d10-country-isolated-${{ matrix.engine }}
+          path: |
+            ${{ runner.temp }}/proof/
+          if-no-files-found: error
