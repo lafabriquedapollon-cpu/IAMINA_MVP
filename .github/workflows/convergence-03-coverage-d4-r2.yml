@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 AURA Flutter-only preflight
+name: IAMINA CONV-04 D22 AURA responsive FUE matrix
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -342,14 +342,22 @@ jobs:
                   record["outsideScrollDelta"]=moved
                   check("outside-track-scroll-no-edit")
                   # Tap actual arc: passive Web indication must not edit.
-                  arc=visible("glucose-half-dial-arc")
-                  x=arc["x"]+arc["w"]/2
-                  y=arc["y"]+arc["h"]-18-min(arc["w"]/2-30,arc["h"]-35)
-                  if 0<y<h:
-                      page.mouse.click(x,y)
-                      assert read()=="126"
-                  else:
-                      raise AssertionError("arc not visible for passive-tap check")
+                  for _ in range(12):
+                      arc=rect("glucose-half-dial-arc")
+                      view=rect("scrollViewport")
+                      top=max(0,view["y"]);bottom=min(h,view["y"]+view["h"])
+                      x=arc["x"]+arc["w"]/2
+                      y=arc["y"]+arc["h"]-18-min(arc["w"]/2-30,arc["h"]-35)
+                      if top+8<y<bottom-8:break
+                      page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
+                      page.mouse.wheel(0,max(-250,min(250,y-(top+bottom)/2)))
+                      page.wait_for_timeout(200)
+                  else:raise AssertionError("painted arc not visible")
+                  if w<1000:page.touchscreen.tap(x,y)
+                  else:page.mouse.click(x,y)
+                  assert read()=="126"
+                  untouched()
+                  record["passiveArcTap"]={"x":x,"y":y,"before":"126","after":read()}
                   check("passive-arc-no-edit")
                   tap("amina-page-exit")
                   rect("dialog")
@@ -416,7 +424,7 @@ jobs:
                   assert not blocked
               finally:ctx.close()
           def main():
-              cases=[("fr",390,844,False)]
+              cases=[(lang,w,h,large) for w,h in ((390,844),(768,1024),(1280,900)) for lang in ("fr","ar") for large in (False,True)]
               with sync_playwright() as pw:
                   browser=getattr(pw,ENGINE).launch()
                   try:
@@ -431,9 +439,9 @@ jobs:
                               else:
                                   print("D22_CASE_PASS",ENGINE,case,flush=True)
                   finally: browser.close()
-              assert len(reports)==1
+              assert len(reports)==12
               assert all(r["verdict"]=="PASS" and len(r["checks"])==12 for r in reports)
-              print("D22_PRODUCT_PASS",ENGINE,SHA,"1/1",VARIANT)
+              print("D22_PRODUCT_PASS",ENGINE,SHA,"12/12",VARIANT)
           if __name__=="__main__":
               main()
           PY
@@ -443,7 +451,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-aura-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-aura-matrix-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
