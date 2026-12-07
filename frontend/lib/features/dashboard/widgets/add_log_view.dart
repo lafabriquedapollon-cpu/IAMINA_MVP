@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../../core/data/nutrition_catalog.dart';
@@ -82,6 +83,21 @@ TextStyle _glucoseHelperStyle(BuildContext context) => TextStyle(
   height: 1.35,
 );
 
+// The fixed footer and the scrollable form must not interleave as their
+// screen rectangles move. Sort stable logical sections, preserving reading
+// order inside each section (including RTL chips and expanded meal controls).
+// The marker wraps the group, so its rank is visible to the parent policy.
+Widget addLogWebFocusSection(double order, Widget child, {bool ordered = false}) {
+  if (!kIsWeb) return child;
+  return FocusTraversalOrder(
+    order: NumericFocusOrder(order),
+    child: FocusTraversalGroup(
+      policy: ordered ? OrderedTraversalPolicy() : ReadingOrderTraversalPolicy(),
+      child: child,
+    ),
+  );
+}
+
 class AddLogSurface extends StatelessWidget {
   final bool isPage;
   final Future<void> Function() onBack;
@@ -103,7 +119,10 @@ class AddLogSurface extends StatelessWidget {
     final isDesktop = MediaQuery.sizeOf(context).width >= 1000;
     final isDark = AminaTheme.isDark(context);
 
-    return DecoratedBox(
+    final primary = addLogWebFocusSection(1, primaryEvent, ordered: true);
+    final details = addLogWebFocusSection(2, detailsCard);
+    final save = addLogWebFocusSection(3, saveBar);
+    final surface = DecoratedBox(
       key: const Key('add-log-ambient-backdrop'),
       decoration: BoxDecoration(
         color: AminaTheme.bg(context),
@@ -133,22 +152,22 @@ class AddLogSurface extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
                         if (!isPage) ...<Widget>[
-                          _AddLogHeader(onBack: onBack),
+                          addLogWebFocusSection(0, _AddLogHeader(onBack: onBack)),
                           const SizedBox(height: 22),
                         ],
                         if (isDesktop)
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Expanded(flex: 6, child: primaryEvent),
+                              Expanded(flex: 6, child: primary),
                               const SizedBox(width: 28),
-                              Expanded(flex: 4, child: detailsCard),
+                              Expanded(flex: 4, child: details),
                             ],
                           )
                         else ...<Widget>[
-                          primaryEvent,
+                          primary,
                           const SizedBox(height: 18),
-                          detailsCard,
+                          details,
                         ],
                       ],
                     ),
@@ -156,11 +175,14 @@ class AddLogSurface extends StatelessWidget {
                 ),
               ),
             ),
-            saveBar,
+            save,
           ],
         ),
       ),
     );
+    return kIsWeb
+        ? FocusTraversalGroup(policy: OrderedTraversalPolicy(), child: surface)
+        : surface;
   }
 }
 

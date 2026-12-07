@@ -466,7 +466,7 @@ class AddLogSheetState extends State<AddLogSheet> {
     final primaryEvent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        AddLogGlucoseCard(
+        addLogWebFocusSection(1, AddLogGlucoseCard(
           controller: _glucoseController,
           unit: unit,
           mgdl: _mgdlGlucose(unit),
@@ -477,14 +477,14 @@ class AddLogSheetState extends State<AddLogSheet> {
           onValueSelected: (mgdl) => _setGlucoseFromDial(mgdl, unit),
           onStep: _stepGlucose,
           onToggleUnit: () => _changeEntryUnit(unit),
-        ),
+        )),
         const SizedBox(height: 18),
-        AddLogMeasurementContext(
+        addLogWebFocusSection(2, AddLogMeasurementContext(
           selected: _glycemicContext,
           onChanged: (value) => setState(() => _glycemicContext = value),
-        ),
+        )),
         const SizedBox(height: 18),
-        AddLogMealCapture(
+        addLogWebFocusSection(3, AddLogMealCapture(
           expanded: _mealExpanded,
           ramadanActive: ramadanActive,
           mealTypes: mealTypes,
@@ -520,7 +520,7 @@ class AddLogSheetState extends State<AddLogSheet> {
               ..clear()
               ..addAll(next);
           }),
-        ),
+        )),
       ],
     );
 
