@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 stock Flutter semantics isolation
+name: IAMINA CONV-04 D22 stock Flutter locale preflight
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -249,7 +249,7 @@ jobs:
           PROOF.mkdir(parents=True,exist_ok=True)
           reports=[]
           def exercise(browser,origin,rtl,w,h,iteration):
-              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,service_workers="block")
+              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale="ar" if rtl else "fr",service_workers="block")
               blocked=[];errors=[];downloads=[]
               def guard(route):
                   u=route.request.url
@@ -258,6 +258,8 @@ jobs:
               ctx.route("**/*",guard)
               page=ctx.new_page()
               page.on("pageerror",lambda e:errors.append(str(e)))
+              console=[]
+              page.on("console",lambda msg:console.append(msg.text[:2000]) if msg.type=="error" else None)
               page.on("download",lambda _:downloads.append("unexpected"))
               page.add_init_script("""(() => {
                 const events=[];window.stockEvents=events;
@@ -319,7 +321,9 @@ jobs:
               def activate(key,v):
                   focus(key);step("space-"+key);page.keyboard.press("Space");text(v)
               try:
-                  step("load");page.goto(origin,wait_until="load");wait("typeof miniMount==='function'")
+                  step("load");page.goto(origin,wait_until="load")
+                  r["navigator"]=page.evaluate("({language:navigator.language,languages:Array.from(navigator.languages),locale:Intl.DateTimeFormat().resolvedOptions().locale})")
+                  wait("typeof miniMount==='function'")
                   step("mount");page.evaluate("([on,rtl])=>miniMount(on,rtl)",[ON,rtl]);wait("!!JSON.parse(miniUi()).field")
                   step("initial-semantics");wait("(on)=>JSON.parse(miniUi()).semanticsEnabled===on",ON)
                   if ON:page.locator("flt-semantics").first.wait_for(state="attached",timeout=10000)
@@ -339,11 +343,13 @@ jobs:
                   mode(*snapshot("complete"));shot("after");r["verdict"]="PASS"
               except Exception as exc:
                   r["error"]=str(exc);r["traceback"]=traceback.format_exc()
-                  try:snapshot("failure");shot("failure")
+                  try:snapshot("failure")
                   except Exception as capture:r["captureError"]=str(capture)
+                  try:shot("failure")
+                  except Exception as capture:r["screenshotError"]=str(capture)
                   print("STOCK_FAIL",r["case"],r["stage"],r.get("attemptedCycle"),str(exc),flush=True)
               finally:
-                  r.update(blocked=blocked,pageErrors=errors,downloads=downloads)
+                  r.update(blocked=blocked,pageErrors=errors,downloads=downloads,consoleErrors=console)
                   (PROOF/"matrix.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2))
                   ctx.close()
               print("STOCK_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
@@ -355,7 +361,15 @@ jobs:
                   browser=pw.chromium.launch()
                   try:
                       with serve(Path(os.environ["D4_AFTER_WEB"])) as origin:
-                          for case in cases:exercise(browser,origin,*case)
+                          # Fail fast on startup/setup, not on the focus defect under investigation.
+                          preflight=[cases[0],cases[2]]
+                          for case in preflight:
+                              exercise(browser,origin,*case)
+                              first=reports[-1]
+                              assert first.get("attemptedCycle") is not None, ("PREFLIGHT_SETUP_FAIL",first["case"],first["stage"],first.get("pageErrors"))
+                              print("STOCK_PREFLIGHT_REACHED_CYCLE",first["case"],flush=True)
+                          for case in cases:
+                              if case not in preflight:exercise(browser,origin,*case)
                   finally:browser.close()
               assert len(reports)==24
               passed=sum(r["verdict"]=="PASS" and r["cycles"]==10 for r in reports)
