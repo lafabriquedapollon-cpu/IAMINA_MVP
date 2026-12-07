@@ -1,27 +1,25 @@
-name: IAMINA CONV-04 D22 boundary handoff final pilot
+name: IAMINA CONV-04 D22 real-form native handoff FUE pilot
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Same pinned SDK and synthetic shell; Flutter vs native DOM controls. Semantics ON in both.
+# Exact base with attested isolated candidate donor files. Diagnostic FUE only; not product admission.
 jobs:
-  d22-focus-owner:
+  d22-product-focus:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arm: native-routed
-          - arm: native-handoff
-    runs-on: ubuntu-24.04
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
       EXPECTED_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
-      D4_ENGINE: chromium
-      D22_CADENCE: semantics-on
-      D22_SDK: "3.41.7"
-      D22_SDK_SHA: cc0734ac716fbb8b90f3f9db8020958b1553afa7
-      D22_ARM: ${{ matrix.arm }}
+      D4_ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -31,417 +29,76 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Attest source and pinned Flutter SDK
+      - name: Attest exact source and pinned Flutter SDK
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code "$EXPECTED_SHA" HEAD -- .
           test -z "$(git status --porcelain)"
-          mkdir -p "$RUNNER_TEMP/d4-ac-browser-proof"
-          git clone --depth 1 --branch "$D22_SDK" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$D22_SDK_SHA"
+          test "$(git hash-object frontend/tool/d4_a_browser_probe.dart)" = 363e3588fc554d5fb0d91432181735cf75ac5369
+          test "$(git hash-object frontend/tool/d4_a_browser_probe.py)" = c60906d419fe91a33d030845e2b42dc1141f3e3f
+          test "$(git hash-object frontend/tool/d4_ac_browser_probe.dart)" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
+          test "$(git hash-object frontend/tool/d4_ac_browser_probe.py)" = 623fdf24a7d90d7ebcea30018a8d050086a08582
+          echo "HISTORICAL_VM_GATE run=47666076926 source=ef1b187e5ba337c0e9c2bd0980786421fa0008ee; new candidate common CI 47706880839"
+          echo "SYNTHETIC_BROWSER_ONLY; transaction authority and product admission not qualified"
+          echo "SOURCE_SHA=$EXPECTED_SHA engine=$D4_ENGINE"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Build standalone A/B probe
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Build exact baseline and isolated real-form candidate
+        working-directory: frontend
         run: |
           set -euo pipefail
-          lab="$RUNNER_TEMP/d22-stock"
           proof="$RUNNER_TEMP/d4-ac-browser-proof"
-          mkdir -p "$lab/lib" "$lab/web" "$lab/fonts"
-          cp "$GITHUB_WORKSPACE/frontend/assets/fonts/Roboto.ttf" "$lab/fonts/Roboto.ttf"
-          sha256sum "$lab/fonts/Roboto.ttf" > "$proof/font.sha256"
-          cat > "$lab/pubspec.yaml" <<'YAML'
-          name: d22_stock
-          publish_to: none
-          environment:
-            sdk: '>=3.0.0 <4.0.0'
-          dependencies:
-            flutter:
-              sdk: flutter
-            web: 1.1.1
-          flutter:
-            uses-material-design: true
-            fonts:
-              - family: Roboto
-                fonts:
-                  - asset: fonts/Roboto.ttf
-          YAML
-          cat > "$lab/web/index.html" <<'HTML'
-          <!DOCTYPE html>
-          <html lang="en">
-          <head>
-            <base href="$FLUTTER_BASE_HREF">
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>D22 stock focus</title>
-          </head>
-          <body><script src="flutter_bootstrap.js" async></script></body>
-          </html>
-          HTML
-          cat > "$lab/lib/main.dart" <<'DART'
-          import 'dart:convert';
-          import 'dart:async';
-          import 'dart:js_interop';
-          import 'package:flutter/material.dart';
-          import 'package:flutter/semantics.dart';
-          import 'package:flutter/services.dart';
-          import 'package:web/web.dart' as web;
-          
-          @JS('miniMount')
-          external set mount(JSFunction f);
-          @JS('miniUi')
-          external set read(JSFunction f);
-          final errors = <String>[];
-          SemanticsHandle? handle;
-          const native = bool.fromEnvironment('D22_NATIVE');
-          const routed = bool.fromEnvironment('D22_ROUTED');
-          const handoff = bool.fromEnvironment('D22_HANDOFF');
-          String? handoffPending;
-          final handoffTrace = <Map<String,Object?>>[];
-          final routingTrace = <Map<String,Object?>>[];
-          web.HTMLInputElement? nativeInput;
-          web.HTMLButtonElement? nativeMinus;
-          web.HTMLButtonElement? nativePlus;
-          String nativeBridge = '';
-          
-          class Stock extends StatefulWidget {
-            const Stock({super.key, required this.rtl});
-            final bool rtl;
-            @override
-            State<Stock> createState() => _StockState();
-          }
-          class _StockState extends State<Stock> {
-            final controller = TextEditingController();
-            int? value;
-            final before = FocusNode(debugLabel:'d22-before');
-            final after = FocusNode(debugLabel:'d22-after');
-            String? pressedSpace;
-            late final OnKeyEventCallback early = routeKey;
-            FocusNode? pending;
-            bool? queuedReverse;
-            Timer? abortTimer;
-            bool ackScheduled=false;
-            late final JSFunction focusListener=((web.Event e){scheduleAck();}).toJS;
-            late final JSFunction cancelListener=((web.Event e){cancelHandoff(e.type);}).toJS;
-            void handoffReceipt(String event,String detail) {
-              handoffTrace.add({'event':event,'detail':detail});
-              if(handoffTrace.length>160) handoffTrace.removeAt(0);
-            }
-            String boundaryName(FocusNode node)=>identical(node,before)?'Before':'After';
-            web.Element? deepActive() {
-              web.Element? active=web.document.activeElement;
-              while(active?.shadowRoot?.activeElement!=null) active=active!.shadowRoot!.activeElement;
-              return active;
-            }
-            bool isAck(FocusNode node) {
-              final active=deepActive();
-              return node.hasPrimaryFocus && active!=null &&
-                active.getAttribute('role')=='button' &&
-                (active.getAttribute('aria-label')==boundaryName(node) ||
-                 active.textContent?.trim()==boundaryName(node));
-            }
-            void cancelHandoff(String reason) {
-              if(pending!=null) handoffReceipt('cancel',reason);
-              pending=null;queuedReverse=null;handoffPending=null;
-              abortTimer?.cancel();abortTimer=null;
-            }
-            void scheduleAck() {
-              if(!handoff || pending==null || ackScheduled)return;
-              ackScheduled=true;
-              scheduleMicrotask((){
-                ackScheduled=false;
-                final node=pending;
-                if(!mounted || node==null || !isAck(node))return;
-                final reverse=queuedReverse;
-                final name=boundaryName(node);
-                handoffReceipt('ack',name);
-                cancelHandoff('complete');
-                if(reverse==null)return;
-                if(!web.document.hasFocus() || !isAck(node))return;
-                if((identical(node,before)&&!reverse)||(identical(node,after)&&reverse)) {
-                  final target=reverse
-                    ? ((nativePlus?.disabled??true)?nativeInput:nativePlus)
-                    : ((nativeMinus?.disabled??true)?nativeInput:nativeMinus);
-                  if(target!=null && target.isConnected) {
-                    target.focus();receipt(name.toLowerCase(),target.id,'Tab');
-                    handoffReceipt('replay',target.id);
-                  }
-                } else {
-                  if(reverse) {node.previousFocus();} else {node.nextFocus();}
-                  handoffReceipt('outward',name);
-                }
-              });
-            }
-            void startHandoff(FocusNode node) {
-              cancelHandoff('replace');
-              pending=node;handoffPending=boundaryName(node);
-              handoffReceipt('request',handoffPending!);
-              // Timeout only cancels an unacknowledged transfer; never schedules focus.
-              abortTimer=Timer(const Duration(seconds:1),()=>cancelHandoff('timeout'));
-              node.requestFocus();
-              scheduleAck();
-            }
-            @override
-            void initState() {
-              super.initState();
-              if(routed) FocusManager.instance.addEarlyKeyEventHandler(early);
-              if(handoff) {
-                FocusManager.instance.addListener(scheduleAck);
-                web.window.addEventListener('focusin',focusListener,true.toJS);
-                web.window.addEventListener('pointerdown',cancelListener,true.toJS);
-                web.window.addEventListener('blur',cancelListener,false.toJS);
-              }
-            }
-            @override
-            void dispose() {
-              if(routed) FocusManager.instance.removeEarlyKeyEventHandler(early);
-              if(handoff) {
-                FocusManager.instance.removeListener(scheduleAck);
-                web.window.removeEventListener('focusin',focusListener,true.toJS);
-                web.window.removeEventListener('pointerdown',cancelListener,true.toJS);
-                web.window.removeEventListener('blur',cancelListener,false.toJS);
-                cancelHandoff('dispose');
-              }
-              before.dispose(); after.dispose(); controller.dispose();
-              nativeInput=null; nativeMinus=null; nativePlus=null; nativeBridge='';
-              super.dispose();
-            }
-            String activeId() {
-              web.Element? active=web.document.activeElement;
-              while(active?.shadowRoot?.activeElement!=null) {
-                active=active!.shadowRoot!.activeElement;
-              }
-              return active?.id??'';
-            }
-            void receipt(String from,String to,String key) {
-              routingTrace.add({'from':from,'to':to,'key':key});
-              if(routingTrace.length>100) routingTrace.removeAt(0);
-            }
-            KeyEventResult routeKey(KeyEvent event) {
-              final field=nativeInput, minus=nativeMinus, plus=nativePlus;
-              if(field==null || minus==null || plus==null || !field.isConnected) return KeyEventResult.ignored;
-              final id=activeId();
-              final inside=id=='d22-native-field'||id=='d22-native-minus'||id=='d22-native-plus';
-              final keyboard=HardwareKeyboard.instance;
-              if(keyboard.isControlPressed||keyboard.isAltPressed||keyboard.isMetaPressed) return KeyEventResult.ignored;
-              final key=event.logicalKey;
-              if(key==LogicalKeyboardKey.tab && (event is KeyDownEvent || event is KeyRepeatEvent)) {
-                final reverse=keyboard.isShiftPressed;
-                if(handoff && pending!=null) {
-                  // A single outstanding user intent is allowed. Repeats do not
-                  // create a queue; a second distinct intent cancels safely.
-                  if(!inside && !isAck(pending!)) {
-                    cancelHandoff('focus-left');return KeyEventResult.ignored;
-                  }
-                  if(queuedReverse!=null && event is! KeyRepeatEvent) {
-                    cancelHandoff('second-intent');return KeyEventResult.ignored;
-                  }
-                  queuedReverse??=reverse;
-                  handoffReceipt('queued',reverse?'reverse':'forward');
-                  scheduleAck();
-                  return KeyEventResult.handled;
-                }
-                final order=<web.HTMLElement>[if(!minus.disabled)minus,field,if(!plus.disabled)plus];
-                final index=order.indexWhere((e)=>e.id==id);
-                if(inside && index>=0) {
-                  final next=index+(reverse?-1:1);
-                  if(next>=0 && next<order.length) {
-                    order[next].focus();receipt(id,order[next].id,'Tab');
-                  } else {
-                    final boundary=reverse?before:after;
-                    if(handoff) {startHandoff(boundary);} else {boundary.requestFocus();}
-                    receipt(id,reverse?'before':'after','Tab');
-                  }
-                  return KeyEventResult.handled;
-                }
-                if(!inside && ((!reverse && before.hasPrimaryFocus)||(reverse && after.hasPrimaryFocus))) {
-                  final target=reverse?order.last:order.first;
-                  target.focus();receipt(reverse?'after':'before',target.id,'Tab');
-                  return KeyEventResult.handled;
-                }
-              }
-              // Do not let Flutter's stale focus activate a neighbouring button.
-              // Space fires once on key-up, Enter once on key-down.
-              final button=id=='d22-native-minus'?minus:id=='d22-native-plus'?plus:null;
-              if(button!=null && !button.disabled && (key==LogicalKeyboardKey.space||key==LogicalKeyboardKey.enter)) {
-                if(key==LogicalKeyboardKey.space) {
-                  if(event is KeyDownEvent) pressedSpace=id;
-                  if(event is KeyUpEvent) {
-                    if(pressedSpace==id) {button.click();receipt(id,id,'Space');}
-                    pressedSpace=null;
-                  }
-                } else if(event is KeyDownEvent) {button.click();receipt(id,id,'Enter');}
-                return KeyEventResult.handled;
-              }
-              if(key==LogicalKeyboardKey.space && event is KeyUpEvent) pressedSpace=null;
-              return KeyEventResult.ignored;
-            }
-            void adjust(int delta) {
-              final next = (value ?? 126) + delta;
-              final text = next.toString();
-              setState(() {
-                value = next;
-                controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
-              });
-            }
-            Widget step(bool positive) => Semantics(
-              label: positive ? 'Increase' : 'Decrease',
-              child: IconButton.outlined(key: Key(positive ? 'plus' : 'minus'),
-                onPressed: value == null ? null : () => adjust(positive ? 1 : -1),
-                icon: Icon(positive ? Icons.add : Icons.remove),
-              ),
-            );
-            Widget htmlIsland(BuildContext context) {
-              final scale = MediaQuery.textScalerOf(context).scale(20)/20;
-              return SizedBox(height: scale>1.5 ? 100 : 64,
-                child: HtmlElementView.fromTagName(
-                  key: const Key('native-island'), tagName: 'div',
-                  onElementCreated: (element) {
-                    final root = element as web.HTMLElement;
-                    root.id='d22-native-root';
-                    root.setAttribute('dir','ltr');
-                    root.setAttribute('lang',widget.rtl?'ar':'fr');
-                    root.setAttribute('role','group');
-                    root.setAttribute('aria-label',widget.rtl?'إدخال رقمي':'Saisie numérique');
-                    root.style.cssText='display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:100%;padding:4px;background:white;color:#181818;font-family:Arial,sans-serif;';
-                    final input=web.document.createElement('input') as web.HTMLInputElement;
-                    input.id='d22-native-field';
-                    input.type='text';
-                    input.inputMode='numeric';
-                    input.autocomplete='off';
-                    input.setAttribute('aria-label',widget.rtl?'قياس الغلوكوز':'Glycémie');
-                    input.style.cssText='flex:1;min-width:0;height:48px;box-sizing:border-box;border:1px solid #777;border-radius:8px;text-align:center;font-size:${20*scale}px;color:#181818;background:white;';
-                    web.HTMLButtonElement makeButton(String id,String label,String glyph) {
-                      final b=web.document.createElement('button') as web.HTMLButtonElement;
-                      b.id=id;b.type='button';b.textContent=glyph;
-                      b.setAttribute('aria-label',label);
-                      b.style.cssText='flex:0 0 48px;width:48px;height:48px;border:1px solid #777;border-radius:8px;background:white;color:#181818;font-size:${20*scale}px;';
-                      return b;
-                    }
-                    final minus=makeButton('d22-native-minus',widget.rtl?'خفض قيمة الغلوكوز':'Diminuer la glycémie','-');
-                    final plus=makeButton('d22-native-plus',widget.rtl?'زيادة قيمة الغلوكوز':'Augmenter la glycémie','+');
-                    nativeInput=input;nativeMinus=minus;nativePlus=plus;
-                    void sync() {
-                      nativeBridge=input.value;
-                      final n=int.tryParse(input.value);
-                      minus.disabled=n==null || n<=40 || n>320;
-                      plus.disabled=n==null || n<40 || n>=320;
-                    }
-                    void change(int delta) {
-                      final n=int.tryParse(input.value);
-                      if(n==null || n<40 || n>320 || n+delta<40 || n+delta>320)return;
-                      input.value=(n+delta).toString();
-                      sync();
-                    }
-                    input.addEventListener('input',((web.Event e){sync();}).toJS);
-                    minus.addEventListener('click',((web.Event e){change(-1);}).toJS);
-                    plus.addEventListener('click',((web.Event e){change(1);}).toJS);
-                    root.appendChild(minus);root.appendChild(input);root.appendChild(plus);sync();
-                  },
-                ),
-              );
-            }
-            @override
-            Widget build(BuildContext context) => Scaffold(body: Center(
-              child: SizedBox(width: 340, child: Directionality(
-                textDirection: widget.rtl ? TextDirection.rtl : TextDirection.ltr,
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  OutlinedButton(key: const Key('before'), focusNode:before, onPressed: () {}, child: const Text('Before')),
-                  if(native) htmlIsland(context) else FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(), child: Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Row(children: [
-                      step(false),
-                      Expanded(child: TextField(key: const Key('field'), controller: controller,
-                        textAlign: TextAlign.center, keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Number'),
-                        onChanged: (text) => setState(() { value = int.tryParse(text); }),
-                      )),
-                      step(true),
-                    ]),
-                  )),
-                  OutlinedButton(key: const Key('after'), focusNode:after, onPressed: () {}, child: const Text('After')),
-                ]),
-              )),
-            ));
-          }
-          Map<String,Object?> ui() {
-            final out = <String,Object?>{'errors':List<String>.of(errors),
-              'semanticsEnabled':SemanticsBinding.instance.semanticsEnabled};
-            final keys = {'field','minus','plus','before','after'};
-            void visit(Element e) {
-              final w=e.widget; final k=w.key;
-              if(k is ValueKey<String> && keys.contains(k.value)) {
-                final box=e.findRenderObject();
-                if(box is RenderBox && box.attached && box.hasSize) {
-                  final p=box.localToGlobal(Offset.zero);
-                  out[k.value]={'x':p.dx,'y':p.dy,'w':box.size.width,'h':box.size.height,
-                    if(w is TextField) 'text':w.controller?.text,
-                    if(w is TextField) 'selection':[w.controller?.selection.baseOffset,w.controller?.selection.extentOffset],
-                    if(w is IconButton) 'enabled':w.onPressed!=null};
-                }
-              }
-              e.visitChildren(visit);
-            }
-            final root=WidgetsBinding.instance.rootElement;
-            if(root!=null)visit(root);
-            final path=<String>[];
-            final focus=FocusManager.instance.primaryFocus?.context;
-            if(focus!=null) {
-              void capture(Widget w) { if(w.key is ValueKey<String>)path.add((w.key as ValueKey<String>).value); }
-              capture(focus.widget);focus.visitAncestorElements((e){capture(e.widget);return true;});
-            }
-            if(native) {
-              void domBox(String name, web.HTMLElement? e) {
-                if(e==null || !e.isConnected)return;
-                final b=e.getBoundingClientRect();
-                out[name]={'x':b.x,'y':b.y,'w':b.width,'h':b.height,
-                  if(name=='field') 'text':nativeBridge,
-                  if(name=='field') 'domText':nativeInput?.value,
-                  if(name=='minus') 'enabled':!(nativeMinus?.disabled??true),
-                  if(name=='plus') 'enabled':!(nativePlus?.disabled??true)};
-              }
-              domBox('field',nativeInput);domBox('minus',nativeMinus);domBox('plus',nativePlus);
-            }
-            out['native']=native;
-            out['routed']=routed;
-            out['handoff']=handoff;
-            out['handoffPending']=handoffPending;
-            out['handoffTrace']=List.of(handoffTrace);
-            out['routingTrace']=List.of(routingTrace);
-            out['focusPath']=path;
-            return out;
-          }
-          void main() {
-            WidgetsFlutterBinding.ensureInitialized();
-            FlutterError.onError=(d){errors.add(d.exceptionAsString());FlutterError.presentError(d);};
-            read=(()=>jsonEncode(ui()).toJS).toJS;
-            mount=((JSBoolean enabled, JSBoolean rtl, JSBoolean large){
-              if(enabled.toDart)handle??=SemanticsBinding.instance.ensureSemantics();
-              runApp(MaterialApp(debugShowCheckedModeBanner:false,theme:ThemeData(fontFamily:'Roboto'),
-                builder:(context,child)=>MediaQuery(data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(large.toDart?2:1)),child:child!),
-                home:Stock(rtl:rtl.toDart)));
-              return true.toJS;
-            }).toJS;
-          }
-          DART
-
-          probe_hash=$(git hash-object "$lab/lib/main.dart")
-          printf "%s\n" "$probe_hash" > "$proof/probe.gitsha"
-          cp "$lab/lib/main.dart" "$proof/stock.dart"
-          cp "$lab/pubspec.yaml" "$proof/stock-pubspec.yaml"
-          cp "$lab/web/index.html" "$proof/stock-index.html"
-          flutter --version --machine > "$proof/flutter-version.json"
-          cd "$lab"
-          flutter pub get
-          cp pubspec.lock "$proof/stock-pubspec.lock"
-          flag=true
-          route=false
-          if [[ "$D22_ARM" = native-routed || "$D22_ARM" = native-handoff ]]; then route=true; fi
-          transfer=false
-          if [[ "$D22_ARM" = native-handoff ]]; then transfer=true; fi
-          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=D22_NATIVE="$flag" --dart-define=D22_ROUTED="$route" --dart-define=D22_HANDOFF="$transfer" --output="$RUNNER_TEMP/d4-ac-after"
-          sha256sum "$RUNNER_TEMP/d4-ac-after/main.dart.js" > "$proof/build.sha256"
-          printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"probe\":\"$probe_hash\",\"sdk\":\"$D22_SDK\",\"sdkSha\":\"$D22_SDK_SHA\",\"arm\":\"$D22_ARM\",\"semantics\":true,\"qualification\":\"standalone diagnostic only\"}" > "$proof/variant-provenance.json"
-          cd "$GITHUB_WORKSPACE"
-          test -z "$(git status --porcelain)"
+          mkdir -p "$proof"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git cat-file -e "$GITHUB_SHA^{commit}"
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter gen-l10n
+          git diff --binary HEAD > "$proof/generated-before.diff"
+          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
+          git show "$GITHUB_SHA:frontend/tool/d4_ac_browser_probe.dart" > 'tool/d4_ac_browser_probe.dart'
+          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
+          printf '%s\n' 'tool/d4_ac_browser_probe.dart 1847256e6ef53fb0ca2d56d95006a8fadac711a2' >> "$proof/donor-blobs.txt"
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-before"
+          test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart" > 'lib/features/dashboard/widgets/glucose_half_dial_input.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = b5bb15635fd6530e16cecfa38e76a09083d6f5a5
+          printf '%s\n' 'lib/features/dashboard/widgets/glucose_half_dial_input.dart b5bb15635fd6530e16cecfa38e76a09083d6f5a5' >> "$proof/donor-blobs.txt"
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 27d8db7a73022750de558bd7bab1fe15e5891213
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_sheet.dart" > 'lib/features/dashboard/widgets/add_log_sheet.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 078217798fb9c0395b8cf7da18b67d84dfd70719
+          printf '%s\n' 'lib/features/dashboard/widgets/add_log_sheet.dart 078217798fb9c0395b8cf7da18b67d84dfd70719' >> "$proof/donor-blobs.txt"
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 0a1da4f1935e945ad5e0b9c0ad77ebeb2f0a6573
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_view.dart" > 'lib/features/dashboard/widgets/add_log_view.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6
+          printf '%s\n' 'lib/features/dashboard/widgets/add_log_view.dart 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6' >> "$proof/donor-blobs.txt"
+          test ! -e 'lib/features/dashboard/widgets/d22_native_editor_stub.dart'
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/d22_native_editor_stub.dart" > 'lib/features/dashboard/widgets/d22_native_editor_stub.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_stub.dart')" = 01bc93ee651524e0fdb69e5c3dc2f25674a932a3
+          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_stub.dart 01bc93ee651524e0fdb69e5c3dc2f25674a932a3' >> "$proof/donor-blobs.txt"
+          test ! -e 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/d22_native_editor_web.dart" > 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = bff063d066b67fa21e2e1efcd5a570425a0c2f67
+          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_web.dart bff063d066b67fa21e2e1efcd5a570425a0c2f67' >> "$proof/donor-blobs.txt"
+          git diff --binary HEAD > "$proof/candidate.diff"
+          cp lib/features/dashboard/widgets/d22_native_editor_web.dart "$proof/d22_native_editor_web.dart"
+          cp lib/features/dashboard/widgets/d22_native_editor_stub.dart "$proof/d22_native_editor_stub.dart"
+          flutter test --no-pub test/features/dashboard/glucose_half_dial_input_test.dart
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
+          test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = b5bb15635fd6530e16cecfa38e76a09083d6f5a5
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 078217798fb9c0395b8cf7da18b67d84dfd70719
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_stub.dart')" = 01bc93ee651524e0fdb69e5c3dc2f25674a932a3
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = bff063d066b67fa21e2e1efcd5a570425a0c2f67
+          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
+          git diff --exit-code -- pubspec.lock
+          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"qualification\":\"synthetic real-form candidate only\"}" > "$proof/variant-provenance.json"
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
@@ -452,231 +109,409 @@ jobs:
           else
             "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install webkit
           fi
-      - name: Native island and stock focus stress
+      - name: D22 residual browser journeys on same candidate build
         env:
           D4_AFTER_WEB: ${{ runner.temp }}/d4-ac-after
+          D22_BEFORE_WEB: ${{ runner.temp }}/d4-ac-before
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          cat > "$RUNNER_TEMP/d22-stock.py" <<'PY'
-          """Stock Flutter diagnostic. No product imports in the Dart executable."""
-          import json,os,hashlib,time,traceback
+          cat > "$RUNNER_TEMP/d22-residual.py" <<'PY'
+          """D22 missing journeys: full AddLogScreen, synthetic in-memory databases."""
+          import hashlib
+          import json
+          import math
+          import os
           from pathlib import Path
           from PIL import Image
           from playwright.sync_api import sync_playwright
-          import http.server, threading
-          from contextlib import contextmanager
-          from functools import partial
-          class LocalHandler(http.server.SimpleHTTPRequestHandler):
-              def end_headers(self):
-                  self.send_header("Cache-Control","no-store")
-                  super().end_headers()
-          @contextmanager
-          def serve(root):
-              handler=partial(LocalHandler,directory=str(root))
-              with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
-                  thread=threading.Thread(target=server.serve_forever,daemon=True)
-                  thread.start()
-                  try:yield f"http://127.0.0.1:{server.server_port}"
-                  finally:server.shutdown();thread.join()
+          from d4_ac_browser_probe import serve
           
-          ARM=os.environ["D22_ARM"]
-          NATIVE=True
-          ROUTED=True
-          HANDOFF=ARM=="native-handoff"
-          assert ARM in ("native-routed","native-handoff") and os.environ["D22_CADENCE"]=="semantics-on"
-          ON=True
-          SDK=os.environ["D22_SDK"]
-          SHA=os.environ["EXPECTED_SHA"]
-          PROOF=Path(os.environ["RUNNER_TEMP"])/"d4-ac-browser-proof"/ARM
-          PROOF.mkdir(parents=True,exist_ok=True)
-          reports=[]
-          print("STOCK_SDK",SDK,os.environ["D22_SDK_SHA"],flush=True)
-          def exercise(browser,origin,rtl,w,h,large,iteration):
-              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale="ar" if rtl else "fr",service_workers="block")
-              blocked=[];errors=[];downloads=[]
+          ENGINE = os.environ["D4_ENGINE"]
+          SHA = os.environ["EXPECTED_SHA"]
+          VARIANT = os.environ["D22_VARIANT"]
+          assert VARIANT == "native-real-form"
+          PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / VARIANT
+          PROOF.mkdir(parents=True, exist_ok=True)
+          reports = []
+          
+          def exercise(browser, origin, variant, lang, w, h, large):
+              ctx = browser.new_context(viewport={"width":w,"height":h},
+                                        device_scale_factor=1, has_touch=w<1000,
+                                        locale=lang, service_workers="block")
+              blocked, errors, downloads = [], [], []
+              def guard(route):
+                  u = route.request.url
+                  if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):
+                      route.continue_()
+                  else:
+                      blocked.append(u.split("?",1)[0])
+                      route.abort()
+              ctx.route("**/*", guard)
+              page = ctx.new_page()
+              page.on("pageerror", lambda exc: errors.append(str(exc)))
+              lifecycle, console_errors = [], []
+              page.on("crash", lambda _: lifecycle.append({"event":"crash"}))
+              page.on("framenavigated", lambda frame: lifecycle.append({"event":"navigate","url":frame.url}) if frame==page.main_frame else None)
+              page.on("console", lambda msg: console_errors.append(msg.text[:1200]) if msg.type=="error" else None)
+              page.add_init_script("""(() => {
+                const events = [];
+                window.__d22InputTrace = events;
+                for (const kind of ['focusin','focusout','keydown','keyup','beforeinput','input','selectionchange']) {
+                  document.addEventListener(kind,e=>{
+                    const t=e.composedPath()[0];
+                    if(events.length>=1500) return;
+                    events.push({kind,key:e.key??null,inputType:e.inputType??null,trusted:e.isTrusted,
+                      tag:t?.tagName??null,value:t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement?t.value:null,
+                      start:typeof t?.selectionStart==='number'?t.selectionStart:null,
+                      end:typeof t?.selectionEnd==='number'?t.selectionEnd:null});
+                  },true);
+                }
+              })()""")
+              page.on("download", lambda _: downloads.append("download"))
+              record = {"case":f"{ENGINE}-{variant}-{lang}-{w}x{h}-{int(large)+1}",
+                        "source": SHA, "buildVariant": VARIANT,
+                        "variant":variant,"locale":lang,"viewport":[w,h],
+                        "frames":[],"verdict":"FAIL"}
+              reports.append(record)
+              def ui(): return page.evaluate("JSON.parse(d4Ui())")
+              def rect(key):
+                  page.wait_for_function("(k)=>!!JSON.parse(d4Ui())[k]", arg=key, timeout=15000)
+                  return ui()[key]
+              def visible(key):
+                  # Header, sticky footer and modal actions are outside the
+                  # body ScrollView. Never scroll the body to find them.
+                  fixed = key in ("amina-page-exit","save-log-button","continue-editing","post-save-add-another")
+                  if fixed:
+                      r=rect(key)
+                      x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                      record.setdefault("fixedControlGeometry",[]).append({"key":key,"rect":r,"body":ui().get("scrollViewport")})
+                      assert r["w"]>0 and r["h"]>0 and 0<=x<w and 0<=y<h, ("fixed control outside screen",key,r)
+                      return r
+                  for _ in range(12):
+                      r = rect(key)
+                      view = ui().get("scrollViewport", {"x":0,"y":0,"w":w,"h":h})
+                      top=max(0,view["y"]); bottom=min(h,view["y"]+view["h"])
+                      cy=r["y"]+r["h"]/2
+                      if top+3<=cy<=bottom-3: return r
+                      page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
+                      page.mouse.wheel(0,max(-300,min(300,cy-(top+bottom)/2)))
+                      page.wait_for_timeout(200)
+                  raise AssertionError(("control not visible",key))
+              def tap(key):
+                  r=visible(key)
+                  x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                  if w<1000: page.touchscreen.tap(x,y)
+                  else: page.mouse.click(x,y)
+                  page.wait_for_timeout(120)
+              def read(): return rect("glucose-input")["text"]
+              def wait_text(value):
+                  page.wait_for_function("(v)=>JSON.parse(d4Ui())['glucose-input']?.text===v",arg=value,timeout=10000)
+              def shot(stage):
+                  f=PROOF/(record["case"]+"-"+stage+".png")
+                  page.screenshot(path=str(f),animations="disabled")
+                  with Image.open(f) as im: assert im.size==(w,h)
+                  record["frames"].append({"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[w,h]})
+              plus, minus = "glucose-half-dial-plus", "glucose-half-dial-minus"
+              save = "save-log-button"
+              warning = {"fr":"Valeur basse détectée — vérifie la mesure ; le message de sécurité apparaîtra à l’enregistrement.",
+                         "ar":"تم رصد قيمة منخفضة — تحقّق من القياس؛ وستظهر رسالة الأمان عند الحفظ."}[lang]
+              def until(expr,arg=None):
+                  page.wait_for_function(expr,arg=arg,timeout=15000)
+              def enabled(key,value):
+                  until("([k,v])=>JSON.parse(d4Ui())[k]?.enabled===v",[key,value])
+              def db(): return page.evaluate("d4Read().then(JSON.parse)")
+              def untouched():
+                  state=db()
+                  assert state["a"]["calls"]==state["b"]["calls"]==0 and not state["a"]["rows"] and not state["b"]["rows"],state
+              def trace(stage,target):
+                  item={"stage":stage,"target":target,"url":page.url}
+                  try:
+                      item["state"]=page.evaluate("""() => {
+                        const u=typeof d4Ui==='function'?JSON.parse(d4Ui()):null;
+                        let a=document.activeElement;
+                        while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement;
+                        return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
+                          focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
+                          active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,
+                            value:a instanceof HTMLInputElement||a instanceof HTMLTextAreaElement?a.value:null,
+                            start:typeof a?.selectionStart==='number'?a.selectionStart:null,
+                            end:typeof a?.selectionEnd==='number'?a.selectionEnd:null},
+                          events:(window.__d22InputTrace??[]).slice(-24)};
+                      }""")
+                  except Exception as exc:
+                      item["observationError"]=str(exc)
+                  record.setdefault("inputTrace",[]).append(item)
+              def active():
+                  return page.evaluate("""()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return {key:a?.getAttribute('data-d22-key'),boundary:a?.getAttribute('flt-semantics-identifier'),tag:a?.tagName}}""")
+              def expect_focus(key):
+                  trace("keyboard-focus",key)
+                  assert active()["key"]==key,(key,active(),ui()["focusPath"])
+              def install_observer():
+                  page.evaluate("""() => {
+                    const original=window.d4Ui;
+                    window.d4Ui=()=>{
+                      const state=JSON.parse(original());
+                      const nodes=[];
+                      function visit(root) {
+                        for(const el of root.querySelectorAll('*')) {
+                          if(el.hasAttribute('data-d22-key')) nodes.push(el);
+                          if(el.shadowRoot) visit(el.shadowRoot);
+                        }
+                      }
+                      visit(document);
+                      let active=document.activeElement;
+                      while(active?.shadowRoot?.activeElement) active=active.shadowRoot.activeElement;
+                      for(const e of nodes) {
+                        const k=e.getAttribute('data-d22-key'),r=e.getBoundingClientRect();
+                        state[k]={x:r.x,y:r.y,w:r.width,h:r.height,enabled:!e.disabled,
+                          ...(e instanceof HTMLInputElement?{text:e.value}: {})};
+                      }
+                      if(nodes.length){
+                        state.glucoseFocus=active?.getAttribute('data-d22-key')==='glucose-input';
+                        state.nativeCount=nodes.length;
+                      }
+                      return JSON.stringify(state);
+                    };
+                  }""")
+              def set_text(value):
+                  trace("before-tap",value)
+                  tap("glucose-input")
+                  until("JSON.parse(d4Ui()).glucoseFocus===true")
+                  trace("after-focus",value)
+                  page.keyboard.press("ControlOrMeta+a")
+                  trace("after-select-all",value)
+                  page.keyboard.press("Backspace")
+                  trace("after-backspace",value)
+                  wait_text("")
+                  for digit in value:
+                      page.keyboard.press(digit)
+                      page.wait_for_timeout(160)
+                  wait_text(value)
+                  assert ui()["glucoseControllerText"]==value,(value,ui()["glucoseControllerText"])
+                  trace("typed",value)
+              def has_warning(value):
+                  until("([t,v])=>JSON.parse(d4Ui()).paragraphs.some(p=>p.text===t)===v",[warning,value])
+              def check(name):
+                  record.setdefault("checks",[]).append(name)
+              try:
+                  page.goto(origin,wait_until="load")
+                  until("typeof d4Mount==='function'")
+                  page.evaluate("([ar,large])=>d4Mount(ar,false,large,true)",[lang=="ar",large])
+                  install_observer()
+                  until("JSON.parse(d4Ui()).nativeCount===4")
+                  wait_text("")
+                  enabled("glucose-input",True)
+                  for key in (plus,minus,save): enabled(key,False)
+                  untouched()
+                  shot("empty")
+                  record["nativeGeometry"]={key:rect(key) for key in ("glucose-input",minus,plus,"glucose-half-dial-arc")}
+                  assert all(rect(k)["w"]>=48 and rect(k)["h"]>=48 for k in (minus,plus))
+                  assert rect("glucose-input")["y"]+rect("glucose-input")["h"]<=rect("glucose-half-dial-arc")["y"]
+                  check("empty-no-implicit-value")
+                  for value in (".","0"):
+                      set_text(value)
+                      for key in (plus,minus,save): enabled(key,False)
+                      untouched()
+                  check("invalid-zero-disabled")
+                  for value in ("39","321"):
+                      set_text(value)
+                      enabled(plus,False); enabled(minus,False)
+                      enabled(save,True)
+                      assert read()==value
+                      untouched()
+                  check("outside-graphic-range-not-clamped")
+                  set_text("40"); enabled(minus,False); enabled(plus,True)
+                  set_text("320"); enabled(plus,False); enabled(minus,True)
+                  check("exact-dial-bounds")
+                  set_text("69"); has_warning(True)
+                  tap(plus); wait_text("70"); has_warning(False)
+                  tap(minus); wait_text("69"); has_warning(True)
+                  untouched()
+                  shot("low-warning")
+                  check("existing-low-warning-boundary")
+                  set_text("126")
+                  field=rect("glucose-input")
+                  stacked=rect(minus)["y"]>=field["y"]+field["h"]
+                  page.keyboard.press("Tab")
+                  page.wait_for_timeout(180)
+                  assert not ui()["glucoseFocus"]
+                  expect_focus(minus if stacked else plus)
+                  page.keyboard.press("Space")
+                  wait_text("125" if stacked else "127")
+                  shot("keyboard-first")
+                  if stacked:
+                      page.keyboard.press("Tab"); page.wait_for_timeout(180)
+                      expect_focus(plus)
+                      page.keyboard.press("Space"); wait_text("126")
+                      page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
+                      expect_focus(minus)
+                      page.keyboard.press("Space");wait_text("125")
+                      page.keyboard.press("Shift+Tab")
+                      until("JSON.parse(d4Ui()).glucoseFocus===true")
+                  else:
+                      page.keyboard.press("Shift+Tab")
+                      until("JSON.parse(d4Ui()).glucoseFocus===true")
+                      page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
+                      expect_focus(minus)
+                      page.keyboard.press("Space");wait_text("126")
+                      page.keyboard.press("Tab")
+                      until("JSON.parse(d4Ui()).glucoseFocus===true")
+                  untouched()
+                  check("tab-shift-tab-stepper-activation")
+                  set_text("126")
+                  first="glucose-input" if stacked else minus
+                  for _ in range(3):
+                      for key in (("Shift+Tab",) if stacked else ("Shift+Tab","Shift+Tab")):page.keyboard.press(key)
+                      until("()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('flt-semantics-identifier')==='d22-boundary-before'}")
+                      assert any("glucose-half-dial-unit-toggle" in x for x in ui()["focusPath"]),ui()["focusPath"]
+                      page.keyboard.press("Tab");expect_focus(first)
+                      if not stacked:page.keyboard.press("Tab");expect_focus("glucose-input")
+                  for _ in range(3):
+                      if stacked:page.keyboard.press("Tab")
+                      page.keyboard.press("Tab");expect_focus(plus)
+                      page.keyboard.press("Tab");page.keyboard.press("Shift+Tab")
+                      until("()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('data-d22-key')==='glucose-half-dial-plus'}")
+                      expect_focus(plus)
+                      page.keyboard.press("Shift+Tab")
+                      if stacked:page.keyboard.press("Shift+Tab")
+                      expect_focus("glucose-input")
+                  check("native-boundary-handoff")
+                  tap("glucose-half-dial-unit-toggle");wait_text("7.0")
+                  tap(plus);wait_text("7.1")
+                  tap(minus);wait_text("7.0")
+                  tap("glucose-half-dial-unit-toggle");wait_text("126")
+                  check("unit-round-trip")
+                  aria=page.locator("body").aria_snapshot(timeout=15000)
+                  labels=("Augmenter la glycémie","Diminuer la glycémie") if lang=="fr" else ("زيادة قيمة الغلوكوز","خفض قيمة الغلوكوز")
+                  assert all(label in aria for label in labels),aria
+                  record["aria"]=aria
+                  check("localized-stepper-semantics")
+                  set_text("126")
+                  arc=visible("glucose-half-dial-arc")
+                  for _ in range(12):
+                      arc=rect("glucose-half-dial-arc")
+                      view=rect("scrollViewport")
+                      top=max(0,view["y"]);bottom=min(h,view["y"]+view["h"])
+                      x=arc["x"]+arc["w"]/2
+                      y=arc["y"]+arc["h"]-38
+                      if top+105<y<bottom-12: break
+                      page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
+                      page.mouse.wheel(0,max(-250,min(250,y-(top+bottom)/2)))
+                      page.wait_for_timeout(200)
+                  else: raise AssertionError("interior not reachable")
+                  old_y=arc["y"]
+                  if ENGINE=="chromium" and w<1000:
+                      cdp=ctx.new_cdp_session(page)
+                      cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
+                      for k in range(1,6):
+                          cdp.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":x,"y":y-18*k}]})
+                          page.wait_for_timeout(45)
+                      cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+                      record["outsideGesture"]="cdp-touch"
+                  else:
+                      page.mouse.move(x,y);page.mouse.wheel(0,120)
+                      record["outsideGesture"]="wheel"
+                  page.wait_for_timeout(500)
+                  moved=old_y-rect("glucose-half-dial-arc")["y"]
+                  assert moved>15,(moved,read())
+                  assert read()=="126"
+                  untouched()
+                  record["outsideScrollDelta"]=moved
+                  check("outside-track-scroll-no-edit")
+                  tap("amina-page-exit")
+                  rect("dialog")
+                  tap("continue-editing")
+                  until("!JSON.parse(d4Ui()).dialog")
+                  wait_text("126"); untouched()
+                  check("discard-cancel-preserves-draft")
+                  tap("glucose-half-dial-unit-toggle");wait_text("7.0")
+                  tap(plus);wait_text("7.1")
+                  untouched()
+                  tap(save)
+                  until("d4Read().then(s=>JSON.parse(s).a.calls===1)")
+                  assert db()["a"]["rows"]==[]
+                  for key in ("glucose-input",plus,minus):enabled(key,False)
+                  tap("glucose-input");page.keyboard.press("9")
+                  assert read()=="7.1" and ui()["glucoseControllerText"]=="7.1"
+                  assert db()["a"]["calls"]==1
+                  check("native-save-freeze")
+                  page.evaluate("d4Release()")
+                  rect("post-save-receipt")
+                  state=db()
+                  assert state["a"]["calls"]==1 and len(state["a"]["rows"])==1,state
+                  assert math.isclose(state["a"]["rows"][0]["value"],127.8,rel_tol=0,abs_tol=1e-7),state
+                  assert state["b"]["calls"]==0 and state["b"]["rows"]==[],state
+                  record["storedValue"]=state["a"]["rows"][0]["value"]
+                  shot("receipt")
+                  tap("post-save-add-another")
+                  wait_text("")
+                  for key in (plus,minus,save): enabled(key,False)
+                  assert db()["a"]["calls"]==1 and len(db()["a"]["rows"])==1
+                  check("exact-save-and-new-empty-draft")
+                  assert not blocked and not errors and not downloads and not ui()["errors"]
+                  record["verdict"]="PASS"
+              except Exception as exc:
+                  record["error"]=str(exc)
+                  trace("failure",None)
+                  try: shot("failure")
+                  except Exception: pass
+                  raise
+              finally:
+                  record.update(blocked=blocked,pageErrors=errors,downloads=downloads,lifecycle=lifecycle,consoleErrors=console_errors)
+                  (PROOF/"matrix.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2))
+                  ctx.close()
+          
+          def baseline(browser,origin,lang,w,h,large):
+              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale=lang,service_workers="block")
+              blocked=[]
               def guard(route):
                   u=route.request.url
                   if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):route.continue_()
                   else:blocked.append(u.split("?",1)[0]);route.abort()
               ctx.route("**/*",guard)
               page=ctx.new_page()
-              page.on("pageerror",lambda e:errors.append(str(e)))
-              console=[]
-              page.on("console",lambda msg:console.append(msg.text[:2000]) if msg.type=="error" else None)
-              page.on("download",lambda _:downloads.append("unexpected"))
-              page.add_init_script("""(() => {
-                const events=[];window.stockEvents=events;
-                for(const kind of ['focusin','focusout','keydown','keyup','selectionchange','input'])document.addEventListener(kind,e=>{
-                  const t=e.composedPath()[0];events.push({kind,t:performance.now(),key:e.key??null,tag:t?.tagName??null,id:t?.id??null});
-                  if(events.length>400)events.shift();
-                },true);
-              })()""")
-              r={"case":f"{ARM}-{'rtl' if rtl else 'ltr'}-{w}x{h}-{200 if large else 100}-r{iteration}","source":SHA,"verdict":"FAIL","cycles":0,"trace":[],"frames":[]}
-              r["sdk"]=SDK
-              r["sdkSha"]=os.environ["D22_SDK_SHA"]
-              reports.append(r)
-              def step(name):
-                  r["stage"]=name
-                  print("STOCK_STAGE",r["case"],name,flush=True)
-              def ui():return page.evaluate("JSON.parse(miniUi())")
-              def wait(expr,arg=None):page.wait_for_function(expr,arg=arg,timeout=10000)
-              def snapshot(name):
-                  state=ui()
-                  dom=page.evaluate("""() => {
-                    let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;
-                    let n=0;function count(root){n+=root.querySelectorAll('flt-semantics').length;for(const e of root.querySelectorAll('*'))if(e.shadowRoot)count(e.shadowRoot);}
-                    count(document);
-                    return {tag:a?.tagName,id:a?.id,role:a?.getAttribute('role'),value:a instanceof HTMLInputElement?a.value:null,semanticNodes:n,events:(window.stockEvents??[]).slice(-40)};
-                  }""")
-                  r["trace"].append({"stage":name,"t":time.monotonic(),"flutter":state,"dom":dom})
-                  return state,dom
-              def mode(state,dom):
-                  assert state["semanticsEnabled"]==ON,("semantics mode drift",state["semanticsEnabled"],ON)
-                  assert (dom["semanticNodes"]>0)==ON,("DOM semantics mode drift",dom["semanticNodes"],ON)
-              def text(v):wait("(v)=>JSON.parse(miniUi()).field?.text===v",v)
-              def focus(key):
-                  state,dom=snapshot("expect-"+key);mode(state,dom)
-                  if NATIVE and key in ("field","minus","plus"):
-                      assert dom["id"]=="d22-native-"+key,("native-focus",key,dom)
-                      assert state["field"]["text"]==state["field"]["domText"],"bridge divergence"
-                      return
-                  assert key in state["focusPath"],("flutter-focus",key,state["focusPath"])
-                  if key in ("before","after"):
-                      assert dom["id"]==boundary_ids[key],("boundary DOM mismatch",key,dom["id"])
-                  # Native input focus and framework focus are distinct. Record both;
-                  # require native INPUT only after field is expected to accept typing.
-                  if key=="field":
-                      r.setdefault("fieldDomObservations",[]).append(dom["tag"])
-                  else:
-                      assert dom["tag"] not in ("INPUT","TEXTAREA"),("native-focus-still-editing",key,dom["tag"])
-              def click(key):
-                  box=ui()[key];x=box["x"]+box["w"]/2;y=box["y"]+box["h"]/2
-                  assert 0<=x<w and 0<=y<h,(key,box)
-                  if w<1000:page.touchscreen.tap(x,y)
-                  else:page.mouse.click(x,y)
-              def shot(name):
-                  p=PROOF/(r["case"]+"-"+name+".png")
-                  page.screenshot(path=str(p),animations="disabled")
-                  with Image.open(p) as im:assert im.size==(w,h)
-                  r["frames"].append({"file":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"size":[w,h]})
-              def type_value(value):
-                  step("click-field");click("field")
-                  step("wait-framework-focus")
-                  if not NATIVE:wait("JSON.parse(miniUi()).focusPath.includes('field')")
-                  step("native-input-readiness")
-                  wait("""() => {let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.tagName==="INPUT";}""")
-                  focus("field")
-                  step("select-clear");page.keyboard.press("ControlOrMeta+a");page.keyboard.press("Backspace");text("")
-                  step("type-"+value)
-                  for digit in value:page.keyboard.press(digit)
-                  text(value)
-              def activate(key,v):
-                  focus(key);step("space-"+key);page.keyboard.press("Space");text(v)
               try:
-                  step("load");page.goto(origin,wait_until="load")
-                  r["navigator"]=page.evaluate("({language:navigator.language,languages:Array.from(navigator.languages),locale:Intl.DateTimeFormat().resolvedOptions().locale})")
-                  wait("typeof miniMount==='function'")
-                  step("mount");page.evaluate("([on,rtl,large])=>miniMount(on,rtl,large)",[ON,rtl,large]);wait("!!JSON.parse(miniUi()).field")
-                  assert ui()["native"]==NATIVE and ui()["routed"]==ROUTED and ui()["handoff"]==HANDOFF
-                  step("initial-semantics");wait("(on)=>JSON.parse(miniUi()).semanticsEnabled===on",ON)
-                  if ON:page.locator("flt-semantics").first.wait_for(state="attached",timeout=10000)
-                  mode(*snapshot("initial"))
-                  if NATIVE:
-                      step("native-accessibility")
-                      labels=("قياس الغلوكوز","خفض قيمة الغلوكوز","زيادة قيمة الغلوكوز") if rtl else ("Glycémie","Diminuer la glycémie","Augmenter la glycémie")
-                      for role,label in zip(("textbox","button","button"),labels):
-                          assert page.get_by_role(role,name=label,exact=True).count()==1,(role,label)
-                      assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
-                  boundary_ids={k:page.get_by_role("button",name=k.title(),exact=True).get_attribute("id") for k in ("before","after")}
-                  assert all(boundary_ids.values()) and boundary_ids["before"]!=boundary_ids["after"],boundary_ids
-                  r["boundaryIds"]=boundary_ids
-                  type_value("126");shot("before")
-                  for i in range(10):
-                      r["attemptedCycle"]=i+1
-                      step("cycle-field");focus("field");text("126")
-                      step("forward-tab");page.keyboard.press("Tab");page.wait_for_timeout(180);activate("plus","127")
-                      step("reverse-to-field");page.keyboard.press("Shift+Tab")
-                      if not NATIVE:wait("JSON.parse(miniUi()).focusPath.includes('field')")
-                      focus("field")
-                      step("reverse-to-minus");page.keyboard.press("Shift+Tab");page.wait_for_timeout(180);activate("minus","126")
-                      step("forward-to-field");page.keyboard.press("Tab")
-                      if not NATIVE:wait("JSON.parse(miniUi()).focusPath.includes('field')")
-                      else:focus("field")
-                      r["cycles"]+=1
-                  type_value("135")
-                  if NATIVE:
-                      for keypress,target in (("Shift+Tab","minus"),("Shift+Tab","before"),("Tab","minus"),("Tab","field"),("Tab","plus"),("Tab","after"),("Shift+Tab","plus"),("Shift+Tab","field")):
-                          step("boundary-"+target);page.keyboard.press(keypress)
-                          if target in ("before","after"):
-                              wait("""([k,id])=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return JSON.parse(miniUi()).focusPath.includes(k)&&a?.id===id}""",[target,boundary_ids[target]])
-                          else:
-                              wait("""(id)=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.id===id}""","d22-native-"+target)
-                          focus(target)
-                      r["boundaries"]="PASS"
-                      # Rapid round trips deliberately omit a boundary wait. Only
-                      # the final expected native focus is observed, not injected.
-                      for repetition in range(12):
-                          for edge,seq,target in (("before",("Shift+Tab","Shift+Tab","Tab"),"minus"),("after",("Tab","Tab","Shift+Tab"),"plus")):
-                              step("rapid-"+edge);focus("field")
-                              for keypress in seq:page.keyboard.press(keypress)
-                              wait("""(id)=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.id===id}""","d22-native-"+target)
-                              focus(target)
-                              if HANDOFF:assert ui()["handoffPending"] is None,ui()["handoffTrace"]
-                              page.keyboard.press("Tab" if edge=="before" else "Shift+Tab");focus("field")
-                      r["rapidBoundaries"]="PASS"
-                      type_value("40");assert not ui()["minus"]["enabled"] and ui()["plus"]["enabled"]
-                      type_value("320");assert ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
-                      type_value("321");assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
-                      type_value("135");r["bounds"]="PASS"
-                  if ROUTED:assert ui()["routingTrace"],"No routed events"
-                  if HANDOFF:
-                      assert ui()["handoffPending"] is None
-                      assert not any(x["event"]=="cancel" and x["detail"]!="complete" for x in ui()["handoffTrace"]),ui()["handoffTrace"]
-                  step("complete");assert not blocked and not errors and not downloads and not ui()["errors"]
-                  mode(*snapshot("complete"));shot("after");r["verdict"]="PASS"
-              except Exception as exc:
-                  r["error"]=str(exc);r["traceback"]=traceback.format_exc()
-                  try:snapshot("failure")
-                  except Exception as capture:r["captureError"]=str(capture)
-                  try:shot("failure")
-                  except Exception as capture:r["screenshotError"]=str(capture)
-                  print("STOCK_FAIL",r["case"],r["stage"],r.get("attemptedCycle"),str(exc),flush=True)
-              finally:
-                  r.update(blocked=blocked,pageErrors=errors,downloads=downloads,consoleErrors=console)
-                  (PROOF/"matrix.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2))
-                  ctx.close()
-              print("STOCK_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
-          
+                  page.goto(origin,wait_until="load")
+                  page.wait_for_function("typeof d4Mount==='function'")
+                  page.evaluate("([ar,large])=>d4Mount(ar,false,large,true)",[lang=="ar",large])
+                  page.wait_for_function("JSON.parse(d4Ui())['glucose-input']?.text===''")
+                  name=f"{ENGINE}-before-{lang}-{w}x{h}-{int(large)+1}-empty.png"
+                  f=PROOF/name
+                  page.screenshot(path=str(f),animations="disabled")
+                  with Image.open(f) as im:assert im.size==(w,h)
+                  (PROOF/(name+".json")).write_text(json.dumps({"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[w,h],"source":SHA,"blocked":blocked}))
+                  assert not blocked
+              finally:ctx.close()
           def main():
-              cases=[(False,390,844,False,i) for i in range(1,4)]+[(True,390,844,True,1),(False,1280,900,False,1),(True,768,1024,True,1)]
+              cases=[(lang,w,h,large) for w,h in ((390,844),(768,1024),(1280,900)) for lang in ("fr","ar") for large in (False,True)]
               with sync_playwright() as pw:
-                  browser=pw.chromium.launch()
+                  browser=getattr(pw,ENGINE).launch()
                   try:
+                      with serve(Path(os.environ["D22_BEFORE_WEB"])) as origin:
+                          for case in cases:baseline(browser,origin,*case)
                       with serve(Path(os.environ["D4_AFTER_WEB"])) as origin:
-                          # Fail fast on startup/setup, not on the focus defect under investigation.
-                          preflight=[cases[0],cases[1]]
-                          for case in preflight:
-                              exercise(browser,origin,*case)
-                              first=reports[-1]
-                              assert first.get("attemptedCycle") is not None, ("PREFLIGHT_SETUP_FAIL",first["case"],first["stage"],first.get("pageErrors"))
-                              print("STOCK_PREFLIGHT_REACHED_CYCLE",first["case"],flush=True)
                           for case in cases:
-                              if case not in preflight:exercise(browser,origin,*case)
-                  finally:browser.close()
-              assert len(reports)==6
-              passed=sum(r["verdict"]=="PASS" and r["cycles"]==10 for r in reports)
-              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/6",sum(r["cycles"] for r in reports),"/60 cycles",flush=True)
-              assert passed==6,"Boundary handoff pilot failure; no release gate"
-          if __name__=="__main__":main()
+                              try:
+                                  exercise(browser,origin,"after",*case)
+                              except Exception as exc:
+                                  print("D22_CASE_FAIL",ENGINE,case,str(exc),flush=True)
+                              else:
+                                  print("D22_CASE_PASS",ENGINE,case,flush=True)
+                  finally: browser.close()
+              assert len(reports)==12
+              assert all(r["verdict"]=="PASS" and len(r["checks"])==13 for r in reports)
+              print("D22_PRODUCT_PASS",ENGINE,SHA,"12/12",VARIANT)
+          if __name__=="__main__":
+              main()
           PY
-          python3 -m py_compile "$RUNNER_TEMP/d22-stock.py"
-          PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-stock.py"
+          python3 -m py_compile "$RUNNER_TEMP/d22-residual.py"
+          D22_VARIANT=native-real-form D4_AFTER_WEB="$RUNNER_TEMP/d4-ac-after" PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-residual.py"
       - name: Preserve browser evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-boundary-handoff-${{ matrix.arm }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-native-real-form-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
