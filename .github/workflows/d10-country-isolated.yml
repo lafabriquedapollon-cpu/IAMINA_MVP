@@ -216,6 +216,19 @@ jobs:
                               label={'fr':'Rechercher un pays','ar':'ابحث عن بلد'}[lang]
                               target_label={'fr':'Maroc','ar':'المغرب'}[lang]
                               field=page.get_by_role('textbox',name=label,exact=True)
+                              # Capture semantics before any interaction; do not replace the named oracle.
+                              snapshot=page.locator('body').aria_snapshot(timeout=5000)
+                              (proof/(name+'-aria-before.txt')).write_text(snapshot)
+                              row['initialRoles']=page.evaluate("""() => Array.from(document.querySelectorAll('[role],input,flt-semantics-placeholder')).slice(0,150).map(e=>({tag:e.tagName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),labelledby:e.getAttribute('aria-labelledby'),placeholder:e.getAttribute('placeholder'),hidden:e.getAttribute('aria-hidden'),rect:[e.getBoundingClientRect().x,e.getBoundingClientRect().y,e.getBoundingClientRect().width,e.getBoundingClientRect().height]}))""")
+                              row['exactCount']=field.count()
+                              row['textboxCount']=page.get_by_role('textbox').count()
+                              row['placeholderCount']=page.locator('flt-semantics-placeholder').count()
+                              # User-facing Flutter accessibility activation, only if explicitly exposed.
+                              enable=page.get_by_role('button',name='Enable accessibility',exact=True)
+                              if field.count()==0 and enable.count()==1:
+                                  row['activation']='explicit accessibility button'
+                                  enable.click(timeout=5000)
+                                  (proof/(name+'-aria-after.txt')).write_text(page.locator('body').aria_snapshot(timeout=5000))
                               field.wait_for(timeout=15000)
                               box=field.bounding_box(timeout=5000)
                               assert box
