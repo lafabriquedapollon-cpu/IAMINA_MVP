@@ -1,11 +1,11 @@
-name: IAMINA CONV-04 D22 AURA logical form order preflight
+name: IAMINA CONV-04 D22 AURA passive focus topology
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
 # Exact base plus three AURA form donors and passive observer. Preflight only.
-# Retrigger CI: original logical-order commit had no associated run.
+# Restore the precision-qualified view; only the passive probe changes.
 jobs:
   d22-product-focus:
     strategy:
@@ -66,7 +66,7 @@ jobs:
           file=lib/features/dashboard/widgets/glucose_half_dial_input.dart
           test "$(git hash-object "$probe")" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
           git show "$GITHUB_SHA:frontend/$probe" > "$probe"
-          test "$(git hash-object "$probe")" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
+          test "$(git hash-object "$probe")" = 0989899772c3cabf49683ba79b72a4895bf2e981
           test "$(git hash-object "$file")" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-before"
           git show "$GITHUB_SHA:frontend/$file" > "$file"
@@ -76,14 +76,14 @@ jobs:
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = dddb77f2c30d44735c3d83413bc7a44b321e6d8b
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 0a1da4f1935e945ad5e0b9c0ad77ebeb2f0a6573
           git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_view.dart" > 'lib/features/dashboard/widgets/add_log_view.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = bcbb2fcf8b3bb6d8aa855ec2925768e898d4a8b7
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 2c53f9086983e6bf39ba1da03170ec0cecaf90ab
           git diff --binary HEAD > "$proof/candidate.diff"
           flutter test --no-pub test/features/dashboard/glucose_half_dial_input_test.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
           test "$(git hash-object "$file")" = f6bba96387cca3edba40b37bc7c049c449dbe3cc
-          test "$(git hash-object "$probe")" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
+          test "$(git hash-object "$probe")" = 0989899772c3cabf49683ba79b72a4895bf2e981
           git diff --exit-code -- pubspec.lock
-          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"widget\":\"f6bba96387cca3edba40b37bc7c049c449dbe3cc\",\"observer\":\"1847256e6ef53fb0ca2d56d95006a8fadac711a2\"}" > "$proof/variant-provenance.json"
+          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"widget\":\"f6bba96387cca3edba40b37bc7c049c449dbe3cc\",\"observer\":\"0989899772c3cabf49683ba79b72a4895bf2e981\"}" > "$proof/variant-provenance.json"
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
@@ -280,9 +280,16 @@ jobs:
                   untouched()
                   shot("low-warning")
                   check("existing-low-warning-boundary")
-                  # Targeted navigation gate; precision and full FUE remain separate.
+                  # Diagnostic collection only: restore known precision candidate.
                   set_text("126")
                   record["navigation"]=[]
+                  def topology(label):
+                      tree=page.evaluate("JSON.parse(d4FocusTree())")
+                      assert tree["available"] and not tree["truncated"],tree.get("totalNodes")
+                      assert tree["primary"] in [n["id"] for n in tree["attachmentOrder"]],tree["primary"]
+                      assert len(set(n["id"] for n in tree["attachmentOrder"]))==tree["totalNodes"]
+                      record.setdefault("topology",{})[label]=tree
+                  topology("initial-field")
                   record["aria"]=page.locator("body").aria_snapshot(timeout=15000)
                   def snap():
                       trace("nav-sample",None)
@@ -310,6 +317,7 @@ jobs:
                           early=snap()
                           page.wait_for_timeout(320)
                           settled=snap()
+                          if i==0: topology(direction+"-destination")
                           page.keyboard.press(reverse)
                           returned_immediate=snap()
                           page.wait_for_timeout(400)
@@ -331,11 +339,30 @@ jobs:
                   rapid=[n for n in record["navigation"] if n["mode"]=="rapid"]
                   record["normalExpected"]=sum(n["destination"]==n["expected"] and n["returnIdentity"]=="field" for n in normal)
                   record["rapidReturned"]=sum(n["returnIdentity"]=="field" for n in rapid)
+                  # Walk the actual browser keyboard sequence in both directions.
+                  # The pauses are observation points, not a product workaround.
+                  record["walks"]={}
+                  for direction in ("Tab","Shift+Tab"):
+                      reset_field()
+                      trail=[]
+                      for i in range(12):
+                          page.keyboard.press(direction)
+                          page.wait_for_timeout(180)
+                          state=snap()
+                          tree=page.evaluate("JSON.parse(d4FocusTree())")
+                          assert tree["available"]
+                          primary=next((n for n in tree["attachmentOrder"] if n["id"]==tree["primary"]),None)
+                          trail.append({"step":i+1,"identity":identity(state),"focusPath":state["focusPath"],"active":state["active"],"primary":tree["primary"],"node":primary})
+                          assert read()=="126"
+                          untouched()
+                      record["walks"][direction]=trail
+                  reset_field()
+                  topology("final-field")
                   record["fullEvents"]=page.evaluate("window.__d22InputTrace")
                   shot("navigation-observation")
                   check("navigation-observations-collected")
                   assert not blocked and not errors and not downloads and not ui()["errors"]
-                  record["verdict"]="PASS" if record["normalExpected"]==10 and record["rapidReturned"]==16 else "FAIL"
+                  record["verdict"]="OBSERVED"
               except Exception as exc:
                   record["error"]=str(exc)
                   trace("failure",None)
@@ -385,8 +412,8 @@ jobs:
                                   print("D22_NAV_OBSERVED",ENGINE,case,reports[-1]["normalExpected"],reports[-1]["rapidReturned"],flush=True)
                   finally: browser.close()
               assert len(reports)==4
-              assert all(r["verdict"]=="PASS" and len(r["navigation"])==26 and len(r["checks"])==6 for r in reports)
-              print("D22_NAV_PREFLIGHT_PASS",ENGINE,SHA,"4/4",VARIANT)
+              assert all(r["verdict"]=="OBSERVED" and len(r["navigation"])==26 and len(r["checks"])==6 and len(r["topology"])==4 and all(len(t)==12 for t in r["walks"].values()) for r in reports)
+              print("D22_TOPOLOGY_COLLECTED",ENGINE,SHA,"4/4",VARIANT)
           if __name__=="__main__":
               main()
           PY
@@ -396,7 +423,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-aura-logical-order-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-aura-focus-topology-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14

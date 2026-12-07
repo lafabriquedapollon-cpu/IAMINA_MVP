@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../../core/data/nutrition_catalog.dart';
@@ -104,7 +103,7 @@ class AddLogSurface extends StatelessWidget {
     final isDesktop = MediaQuery.sizeOf(context).width >= 1000;
     final isDark = AminaTheme.isDark(context);
 
-    final surface = DecoratedBox(
+    return DecoratedBox(
       key: const Key('add-log-ambient-backdrop'),
       decoration: BoxDecoration(
         color: AminaTheme.bg(context),
@@ -162,11 +161,6 @@ class AddLogSurface extends StatelessWidget {
         ),
       ),
     );
-    // Use logical form order instead of screen geometry on Web: primary
-    // reading/context, details, then save, including RTL and large text.
-    return kIsWeb
-        ? FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(), child: surface)
-        : surface;
   }
 }
 

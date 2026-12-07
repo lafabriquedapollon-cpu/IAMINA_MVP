@@ -28,6 +28,8 @@ external set _release(JSFunction f);
 external set _switch(JSFunction f);
 @JS('d4Ui')
 external set _ui(JSFunction f);
+@JS('d4FocusTree')
+external set _focusTree(JSFunction f);
 
 class ProbeDb extends AppDatabase {
   ProbeDb(super.e);
@@ -165,6 +167,66 @@ Map<String, Object?> uiState() {
   return output;
 }
 
+// Read-only snapshot of real focus attachment and grouping. No focus request,
+// policy invocation, sorting, listeners or changes to the application.
+Map<String, Object?> focusTopology() {
+  final current = FocusManager.instance.primaryFocus;
+  final scope = current?.nearestScope;
+  if (current == null || scope == null) return {'available': false};
+  int id(FocusNode node) => identityHashCode(node);
+  Map<String, Object?> describe(FocusNode node) {
+    final path = <Map<String, Object?>>[];
+    final ctx = node.context;
+    void add(Widget w, int elementId) {
+      final group = w is FocusTraversalGroup ? w : null;
+      final marker = w is FocusTraversalOrder ? w.order : null;
+      final policy = group?.policy;
+      path.add({
+        'type': w.runtimeType.toString(),
+        'key': w.key?.toString(),
+        'element': elementId,
+        if (group != null) 'group': policy is ReadingOrderTraversalPolicy
+            ? 'reading' : policy is WidgetOrderTraversalPolicy
+                ? 'widget' : policy is OrderedTraversalPolicy
+                    ? 'ordered' : policy.runtimeType.toString(),
+        if (marker is NumericFocusOrder) 'numericOrder': marker.order,
+      });
+    }
+    if (ctx != null) {
+      add(ctx.widget, identityHashCode(ctx));
+      ctx.visitAncestorElements((e) {
+        add(e.widget, identityHashCode(e));
+        return path.length < 90;
+      });
+    }
+    List<double>? geometry;
+    try {
+      final rect = node.rect;
+      final coords = [rect.left, rect.top, rect.width, rect.height];
+      if (coords.every((v) => v.isFinite)) geometry = coords;
+    } catch (_) {
+      // A detached or non-rendering focus node has no usable rectangle.
+    }
+    return {
+      'id': id(node), 'parent': node.parent == null ? null : id(node.parent!),
+      'scope': node is FocusScopeNode,
+      'skip': node.skipTraversal, 'canRequest': node.canRequestFocus,
+      'descendantsFocusable': node.descendantsAreFocusable,
+      'descendantsTraversable': node.descendantsAreTraversable,
+      'primary': node.hasPrimaryFocus, 'rect': geometry, 'path': path,
+    };
+  }
+  final descendants = scope.descendants.toList();
+  final traversal = scope.traversalDescendants.toList();
+  return {
+    'available': true, 'primary': id(current), 'scope': id(scope),
+    'scopeNode': describe(scope),
+    'totalNodes': descendants.length, 'truncated': descendants.length > 300,
+    'attachmentOrder': descendants.take(300).map(describe).toList(),
+    'traversalCandidates': traversal.map(id).toList(),
+  };
+}
+
 Future<void> mount(bool arabic, bool ack, bool large, bool semantics) async {
   _probeSemantics?.dispose();
   _probeSemantics = semantics ? SemanticsBinding.instance.ensureSemantics() : null;
@@ -236,4 +298,5 @@ void main() {
   }).toJS;
   _switch = ((JSBoolean value) { switched.value = value.toDart; }).toJS;
   _ui = (() => jsonEncode(uiState()).toJS).toJS;
+  _focusTree = (() => jsonEncode(focusTopology()).toJS).toJS;
 }
