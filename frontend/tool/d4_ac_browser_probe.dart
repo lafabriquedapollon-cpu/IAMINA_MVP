@@ -8,6 +8,7 @@ import 'package:amina/core/theme/amina_visual_language.dart';
 import 'package:amina/core/theme/app_theme.dart';
 import 'package:amina/data/drift/database.dart';
 import 'package:amina/features/journal/add_log_screen.dart';
+import 'package:amina/features/dashboard/widgets/add_log_view.dart';
 import 'package:go_router/go_router.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:drift/wasm.dart';
@@ -77,12 +78,16 @@ Map<String, Object?> uiState() {
     'glucose-input', 'save-log-button', 'save-log-notice',
     'post-save-receipt', 'post-save-add-another', 'amina-page-exit',
     'd4-dashboard', 'save-log-glass-bar',
+    'glucose-half-dial-arc', 'glucose-half-dial-plus', 'glucose-half-dial-minus',
+    'glucose-half-dial-edit-center', 'glucose-half-dial-low-guide',
+    'glucose-half-dial-high-guide', 'glucose-half-dial-unit-toggle',
   };
   void visit(Element element) {
     final widget = element.widget;
     final key = widget.key;
     String? name;
     if (key is ValueKey<String> && keys.contains(key.value)) name = key.value;
+    if (widget is AddLogGlucoseCard) output['glucoseControllerText'] = widget.controller.text;
     if (widget is AddLogScreen) {
       output['direction'] = Directionality.of(element).name;
       output['textScale'] = MediaQuery.textScalerOf(element).scale(16) / 16;
@@ -132,6 +137,7 @@ Map<String, Object?> uiState() {
           output[name] = {
             'x': pos.dx, 'y': pos.dy, 'w': box.size.width, 'h': box.size.height,
             if (widget is FilledButton) 'enabled': widget.onPressed != null,
+            if (widget is IconButton) 'enabled': widget.onPressed != null,
             if (widget is TextField) 'text': widget.controller?.text,
             if (widget is Text) 'text': widget.data,
           };
@@ -148,6 +154,14 @@ Map<String, Object?> uiState() {
     return !focusInSave;
   });
   output['focusInSave'] = focusInSave;
+  final focusPath = <String>[];
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext != null) {
+    void capture(Widget w) { focusPath.add('${w.runtimeType}:${w.key ?? ""}'); }
+    capture(focusContext.widget);
+    focusContext.visitAncestorElements((e) { capture(e.widget); return focusPath.length < 40; });
+  }
+  output['focusPath'] = focusPath;
   return output;
 }
 

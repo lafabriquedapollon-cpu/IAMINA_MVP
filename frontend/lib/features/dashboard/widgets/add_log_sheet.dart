@@ -18,6 +18,7 @@ import '../../../services/api_client.dart';
 import '../../../services/consent_service.dart';
 import '../../journal/widgets/post_save_receipt.dart';
 import 'add_log_view.dart';
+import 'glucose_half_dial_input.dart';
 
 /// Accept only finite positive numbers entered by the patient. Do not
 /// substitute defaults or silently convert malformed input into a reading.
@@ -112,6 +113,8 @@ class AddLogSheetState extends State<AddLogSheet> {
   }
 
   final TextEditingController _glucoseController = TextEditingController();
+  final _d22Before = FocusNode(debugLabel: 'd22-before');
+  final _d22After = FocusNode(debugLabel: 'd22-after');
   // The entry unit changes only this draft; changing it must not mutate the
   // patient's profile preference, legacy target bounds, or recorded readings.
   String? _entryUnit;
@@ -155,6 +158,8 @@ class AddLogSheetState extends State<AddLogSheet> {
     unawaited(_mealVoiceSubscription?.cancel() ?? Future<void>.value());
     final recorder = _mealVoiceRecorder;
     if (recorder != null) unawaited(recorder.dispose());
+    _d22Before.dispose();
+    _d22After.dispose();
     _glucoseController.dispose();
     _mealNoteController.dispose();
     super.dispose();
@@ -453,6 +458,10 @@ class AddLogSheetState extends State<AddLogSheet> {
       isWeb: kIsWeb,
     );
 
+    final frozen = _saving || _pendingSave != null;
+    final route = ModalRoute.of(context);
+    bool canEditGlucose() => mounted && !_saving && _pendingSave == null &&
+        _savedReceipt == null && (route?.isCurrent ?? true);
     final primaryEvent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -466,9 +475,17 @@ class AddLogSheetState extends State<AddLogSheet> {
           }),
           onValueSelected: (mgdl) => _setGlucoseFromDial(mgdl, unit),
           onToggleUnit: () => _changeEntryUnit(unit),
+          beforeFocus: _d22Before, afterFocus: _d22After,
+          enabled: !frozen, canEdit: canEditGlucose,
+          onStep: (direction) {
+            if (!canEditGlucose()) return;
+            final next = d22AdjustedGlucose(_mgdlGlucose(unit), unit, direction);
+            if (next != null) _setGlucoseFromDial(next, unit);
+          },
         ),
         const SizedBox(height: 18),
         AddLogMeasurementContext(
+          firstFocus: _d22After,
           selected: _glycemicContext,
           onChanged: (value) => setState(() => _glycemicContext = value),
         ),
@@ -526,7 +543,6 @@ class AddLogSheetState extends State<AddLogSheet> {
       onBadSleepChanged: (value) => setState(() => _badSleep = value),
     );
 
-    final frozen = _saving || _pendingSave != null;
     final sessionChanged = _pendingDb != null && !identical(_pendingDb, db);
     final retrying = _pendingSave != null;
     final saveNotice = sessionChanged
