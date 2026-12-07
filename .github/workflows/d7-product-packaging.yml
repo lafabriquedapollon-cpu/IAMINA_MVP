@@ -1,0 +1,156 @@
+name: D7 product packaging isolated baseline
+on:
+  push:
+    branches: [qa/d7-product-packaging]
+permissions:
+  contents: read
+jobs:
+  packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      SOURCE: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Compile exact unmodified offline demo package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git hash-object frontend/vercel_build.sh)" = c28ed33f49c6b2affd819a43b4b5a6c03d85758f
+          test "$(git hash-object frontend/web/flutter_bootstrap.js)" = 7a3e7054028c4786d94a1e5be5f0a8a87b5fd1e5
+          mkdir -p "$RUNNER_TEMP/d7-package-proof"
+          printf '%s\n' "$SOURCE" > "$RUNNER_TEMP/d7-package-proof/source.txt"
+          cd frontend
+          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" bash vercel_build.sh 2>&1 | tee "$RUNNER_TEMP/d7-package-proof/build.log"
+          cd ..
+          git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
+          /tmp/flutter-3.41.0/bin/flutter --version --machine > "$RUNNER_TEMP/d7-package-proof/sdk.json"
+          git -C /tmp/flutter-3.41.0 rev-parse HEAD > "$RUNNER_TEMP/d7-package-proof/sdk-head.txt"
+          mv frontend/build/web "$RUNNER_TEMP/d7-product-package"
+      - name: Inspect exact package without executing legacy entrypoint
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,pathlib,json,re,hashlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          root=p/"d7-product-package"; proof=p/"d7-package-proof"
+          sdk=json.loads((proof/"sdk.json").read_text())
+          assert sdk["frameworkVersion"]=="3.41.0",sdk
+          sw=(root/"iamina_service_worker.js").read_text()
+          raw=(root/"flutter_bootstrap.js").read_text()
+          paths=re.findall(r"'(\./[^']*)'",sw.split("const PRECACHE = [",1)[1].split("];",1)[0])
+          missing=[x for x in paths if x!="./" and not (root/x[2:]).is_file()]
+          icons=[x["src"] for x in json.loads((root/"manifest.json").read_text())["icons"]]
+          missing_icons=[x for x in icons if not (root/x).is_file()]
+          files=[{"path":str(f.relative_to(root)),"bytes":f.stat().st_size,"sha256":hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(root.rglob("*")) if f.is_file()]
+          report={"source":os.environ["SOURCE"],"sdk":sdk,"scope":"compiled offline-demo product; not executed","files":files,"missingPrecache":missing,"missingIcons":missing_icons,"loaderDefault":"_flutter.loader.load();" in raw,"localEngineFontFallbackDir":(root/"assets/engine-font-fallback").is_dir()}
+          (proof/"product-package.json").write_text(json.dumps(report,indent=2))
+          print("D7_PRODUCT_PACKAGE_OBSERVED",len(files),"missing precache",missing,"missing icons",missing_icons,"default loader",report["loaderDefault"],"fallback dir",report["localEngineFontFallbackDir"],flush=True)
+          assert not missing and not missing_icons
+          for name in ("main.dart.js","index.html","flutter_bootstrap.js","iamina_service_worker.js","assets/assets/fonts/NotoSansArabic.ttf","assets/assets/fonts/NotoSansSymbols.ttf"):
+              assert (root/name).is_file() and (root/name).stat().st_size>0,name
+          PY
+      - name: Build separate guest-only entry with same SDK and asset options
+        run: |
+          set -euo pipefail
+          cd frontend
+          env -i HOME="$HOME" PATH="/tmp/flutter-3.41.0/bin:$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true --dart-define=IAMINA_D2_GUEST_CANDIDATE=true
+          cd ..
+          git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
+          mv frontend/build/web "$RUNNER_TEMP/d7-guest-package"
+          python - <<'PY'
+          import os,pathlib,json,hashlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          a,b=p/"d7-product-package",p/"d7-guest-package"
+          sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
+          names=["index.html","flutter_bootstrap.js","iamina_service_worker.js","manifest.json","assets/assets/fonts/NotoSansArabic.ttf","assets/assets/fonts/NotoSansSymbols.ttf"]
+          comparison=[{"path":n,"product":sha(a/n),"guest":sha(b/n)} for n in names]
+          (p/"d7-package-proof"/"guest-asset-comparison.json").write_text(json.dumps(comparison,indent=2))
+          PY
+      - name: Install pinned browser harness
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/d7-venv"
+          "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium webkit
+      - name: Observe guest-only FR AR render in loopback-only network namespace
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/d7-guest.py" <<'PY'
+          import os,pathlib,json,threading,hashlib,http.server,functools,subprocess
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          p=pathlib.Path(os.environ["RUNNER_TEMP"]); proof=p/"d7-package-proof"
+          interfaces=json.loads(subprocess.check_output(["ip","-j","link","show"]))
+          assert {i["ifname"] for i in interfaces}=={"lo"},interfaces
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  if urlsplit(self.path).path.startswith("/api/"):
+                      self.send_error(403);return
+                  super().do_GET()
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(p/"d7-guest-package")))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          origin=f"http://127.0.0.1:{server.server_port}"
+          results=[]
+          try:
+              with sync_playwright() as pw:
+                  for engine in ("chromium","webkit"):
+                      browser=getattr(pw,engine).launch()
+                      try:
+                          for w,h in ((390,844),(1280,900)):
+                              for locale,label in (("fr-FR","Aucune donnée personnelle affichée."),("ar-MA","لا تُعرض أي بيانات شخصية.")):
+                                  case=f"{engine}-{locale}-{w}x{h}"
+                                  blocked=[];errors=[];http_errors=[]
+                                  row={"case":case,"source":os.environ["SOURCE"],"scope":"guest only; no auth or clinical UI","viewport":[w,h],"locale":locale,"result":"FAIL","blocked":blocked,"pageErrors":errors,"httpErrors":http_errors}
+                                  ctx=browser.new_context(viewport={"width":w,"height":h},locale=locale,service_workers="block")
+                                  def route(r):
+                                      u=urlsplit(r.request.url)
+                                      allowed=(r.request.url.startswith(origin+"/") and r.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data")
+                                      if allowed:r.continue_()
+                                      else:blocked.append(r.request.url.split("?")[0]);r.abort()
+                                  ctx.route("**/*",route)
+                                  page=ctx.new_page()
+                                  page.on("pageerror",lambda e:errors.append(str(e)))
+                                  page.on("response",lambda r:http_errors.append({"url":r.url.split("?")[0],"status":r.status}) if r.status>=400 else None)
+                                  try:
+                                      page.goto(origin,wait_until="domcontentloaded",timeout=45000)
+                                      placeholder=page.locator("flt-semantics-placeholder")
+                                      if placeholder.count():placeholder.first.click(force=True,timeout=10000)
+                                      page.get_by_text(label,exact=True).wait_for(state="visible",timeout=30000)
+                                      row["semanticsTextPresent"]=True
+                                      page.wait_for_timeout(1500)
+                                      assert not blocked and not errors and not http_errors,(blocked,errors,http_errors)
+                                      row["result"]="PASS"
+                                  except Exception as e:row["error"]=repr(e)
+                                  finally:
+                                      f=proof/(case+".png")
+                                      try:
+                                          page.screenshot(path=str(f),animations="disabled",timeout=15000)
+                                          with Image.open(f) as img:
+                                              img.load();assert img.size==(w,h),img.size
+                                          row["frame"]={"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[w,h]}
+                                      except Exception as e:row["result"]="FAIL";row["captureError"]=repr(e)
+                                      results.append(row)
+                                      (proof/"guest-report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+                                      ctx.close()
+                      finally:browser.close()
+          finally:server.shutdown()
+          print("D7_GUEST_OBSERVED",sum(r["result"]=="PASS" for r in results),"/8",flush=True)
+          assert len(results)==8 and all(r["result"]=="PASS" for r in results),results
+          PY
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" SOURCE="$4" "$3/d7-venv/bin/python" "$3/d7-guest.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$SOURCE"
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d7-product-packaging-proof
+          path: ${{ runner.temp }}/d7-package-proof
+          retention-days: 14
+          if-no-files-found: error
