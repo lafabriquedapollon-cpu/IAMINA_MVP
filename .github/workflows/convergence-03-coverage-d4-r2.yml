@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 AURA keyboard navigation diagnostic
+name: IAMINA CONV-04 D22 AURA logical form order preflight
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -75,7 +75,7 @@ jobs:
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = dddb77f2c30d44735c3d83413bc7a44b321e6d8b
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 0a1da4f1935e945ad5e0b9c0ad77ebeb2f0a6573
           git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_view.dart" > 'lib/features/dashboard/widgets/add_log_view.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 2c53f9086983e6bf39ba1da03170ec0cecaf90ab
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = bcbb2fcf8b3bb6d8aa855ec2925768e898d4a8b7
           git diff --binary HEAD > "$proof/candidate.diff"
           flutter test --no-pub test/features/dashboard/glucose_half_dial_input_test.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
@@ -279,8 +279,7 @@ jobs:
                   untouched()
                   shot("low-warning")
                   check("existing-low-warning-boundary")
-                  # Observation, not a product admission gate. Keep the exact
-                  # qualified precision donor; no focus injection or custom routing.
+                  # Targeted navigation gate; precision and full FUE remain separate.
                   set_text("126")
                   record["navigation"]=[]
                   record["aria"]=page.locator("body").aria_snapshot(timeout=15000)
@@ -335,7 +334,7 @@ jobs:
                   shot("navigation-observation")
                   check("navigation-observations-collected")
                   assert not blocked and not errors and not downloads and not ui()["errors"]
-                  record["verdict"]="OBSERVED"
+                  record["verdict"]="PASS" if record["normalExpected"]==10 and record["rapidReturned"]==16 else "FAIL"
               except Exception as exc:
                   record["error"]=str(exc)
                   trace("failure",None)
@@ -385,8 +384,8 @@ jobs:
                                   print("D22_NAV_OBSERVED",ENGINE,case,reports[-1]["normalExpected"],reports[-1]["rapidReturned"],flush=True)
                   finally: browser.close()
               assert len(reports)==4
-              assert all(r["verdict"]=="OBSERVED" and len(r["navigation"])==26 and len(r["checks"])==6 for r in reports)
-              print("D22_NAV_DIAGNOSTIC_COLLECTED",ENGINE,SHA,"4/4",VARIANT)
+              assert all(r["verdict"]=="PASS" and len(r["navigation"])==26 and len(r["checks"])==6 for r in reports)
+              print("D22_NAV_PREFLIGHT_PASS",ENGINE,SHA,"4/4",VARIANT)
           if __name__=="__main__":
               main()
           PY
@@ -396,7 +395,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-aura-navigation-observations-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-aura-logical-order-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
