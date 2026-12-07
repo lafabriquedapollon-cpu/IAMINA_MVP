@@ -1,4 +1,4 @@
-name: D7 isolated CGM and notifications navigation
+name: D7 isolated notifications fail-closed navigation
 on:
   push:
     branches: [qa/d7-navigation-links]
@@ -72,6 +72,14 @@ jobs:
           replace_one(root/'d7_route_probe.py', "assert len(r[\"frames\"])==3", "assert len(r[\"frames\"])==5")
           replace_one(root/'d7_route_probe.py', "assert len(seen)==18", "assert len(seen)==30")
           replace_one(root/'d7_route_probe.py', "D7_IMPORT_PREFLIGHT_PASS source={SOURCE} engine={ENGINE} cases=6/6 journeys=6/6 frames=18/18", "D7_CGM_NOTIFICATIONS_PASS source={SOURCE} engine={ENGINE} cases=6/6 journeys=12/12 frames=30/30")
+          replace_one(root/'d7_route_probe.dart', "baseUrl: Uri.base.resolve('/forbidden-api').toString(),", "baseUrl: Uri.base.origin,")
+          replace_one(root/'d7_route_probe.py', "not url.startswith(origin + \"/forbidden-api\") and", "not url.startswith(origin + \"/forbidden-api\") and\n            not url.startswith(origin + \"/api/\") and")
+          replace_one(root/'d7_route_probe.py', "          (\"profile-data-section\",\"profile-data-cgm\",\"cgm-wizard-source-dexcom\",\"cgm\"),\n          (\"profile-notifications-section\",\"profile-notifications-inbox\",\"d2-live-unavailable\",\"notifications\")]:", "          (\"profile-notifications-section\",\"profile-notifications-inbox\",\"d2-live-unavailable\",\"notifications\")]:")
+          replace_one(root/'d7_route_probe.py', "assert len(result[\"links\"])==2", "assert len(result[\"links\"])==1")
+          replace_one(root/'d7_route_probe.py', "len(r[\"links\"])==2", "len(r[\"links\"])==1")
+          replace_one(root/'d7_route_probe.py', "assert len(r[\"frames\"])==5", "assert len(r[\"frames\"])==3")
+          replace_one(root/'d7_route_probe.py', "assert len(seen)==30", "assert len(seen)==18")
+          replace_one(root/'d7_route_probe.py', "D7_CGM_NOTIFICATIONS_PASS source={SOURCE} engine={ENGINE} cases=6/6 journeys=12/12 frames=30/30", "D7_NOTIFICATIONS_PREFLIGHT_PASS source={SOURCE} engine={ENGINE} cases=6/6 journeys=6/6 frames=18/18")
           proof=pathlib.Path(os.environ['RUNNER_TEMP'])/'d7-route-proof'
           proof.mkdir(parents=True,exist_ok=True)
           py_compile.compile(str(root/'d7_route_probe.py'),cfile=str(pathlib.Path(os.environ['RUNNER_TEMP'])/'d7_links.pyc'),doraise=True)
@@ -110,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-cgm-notifications-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d7-notifications-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d7-route-proof/
           if-no-files-found: error
           retention-days: 14
