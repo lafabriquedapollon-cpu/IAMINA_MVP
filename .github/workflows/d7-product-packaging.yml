@@ -1,4 +1,4 @@
-name: D7 isolated Linux WebKit display comparison
+name: D7 isolated CanvasKit causal startup diagnostic
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -74,20 +74,80 @@ jobs:
           comparison=[{"path":n,"product":sha(a/n),"guest":sha(b/n)} for n in names]
           (p/"d7-package-proof"/"guest-asset-comparison.json").write_text(json.dumps(comparison,indent=2))
           PY
+      - name: Build standalone minimal first-frame fixture
+        run: |
+          set -euo pipefail
+          cd frontend
+          fixture=$(mktemp "$PWD/d7_frame_XXXXXX.dart")
+          trap 'rm -f "$fixture"' EXIT
+          cat > "$fixture" <<'DART'
+          import 'dart:js_interop';
+          import 'package:flutter/material.dart';
+
+          @JS('d7FirstFrameCount')
+          external set _frameCount(JSNumber value);
+
+          void main() {
+            WidgetsFlutterBinding.ensureInitialized();
+            _frameCount = 0.toJS;
+            runApp(const _Fixture());
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _frameCount = 1.toJS;
+            });
+          }
+          class _Fixture extends StatelessWidget {
+            const _Fixture();
+            @override
+            Widget build(BuildContext context) => const MaterialApp(
+              debugShowCheckedModeBanner: false,
+              home: Scaffold(
+                backgroundColor: Color(0xfff0f7f5),
+                body: SafeArea(
+                  child: Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(height: 48, child: ColoredBox(color: Color(0xff19756e))),
+                        SizedBox(height: 8),
+                        SizedBox(height: 48, child: ColoredBox(color: Color(0xfff0b43e))),
+                        SizedBox(height: 16),
+                        Text('Rendu synthétique 126', style: TextStyle(fontSize: 20)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          DART
+          cp "$fixture" "$RUNNER_TEMP/d7-package-proof/minimal.dart.txt"
+          env -i HOME="$HOME" PATH="/tmp/flutter-3.41.7/bin:$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter build web --release --no-pub --no-web-resources-cdn --target="$fixture" --output="$RUNNER_TEMP/d7-minimal-package"
+          rm -f "$fixture"
+          trap - EXIT
+          cd ..
+          git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
+          python - <<'PY'
+          import os,pathlib,json,hashlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          reports={}
+          for variant in ("minimal","guest","product"):
+              root=p/("d7-"+variant+"-package")
+              reports[variant]={str(f.relative_to(root)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted((root/"canvaskit").rglob("*")) if f.is_file()}
+          assert reports["minimal"] and reports["minimal"]==reports["guest"]==reports["product"],reports
+          (p/"d7-package-proof"/"engine-hashes.json").write_text(json.dumps(reports,indent=2))
+          PY
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/d7-venv"
           "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps webkit
-          command -v Xvfb
-          command -v xvfb-run
-          command -v xauth
-      - name: Compare isolated WebKit headless and Xvfb initial render
+      - name: Compare four independent startup interventions in fresh WebKit processes
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/d7-guest.py" <<'PY'
-          import os,pathlib,json,threading,hashlib,http.server,functools,subprocess,time,sys
+          cat > "$RUNNER_TEMP/d7-causal.py" <<'PY'
+          import os,pathlib,json,threading,hashlib,http.server,functools,subprocess,time,io
           from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright
           from PIL import Image
@@ -97,156 +157,119 @@ jobs:
           routes=subprocess.check_output(["ip","route","show"],text=True)
           routes6=subprocess.check_output(["ip","-6","route","show"],text=True)
           assert not routes.strip() and not routes6.strip(),(routes,routes6)
-          mode=sys.argv[1]
-          assert mode in ("headless","xvfb")
-          assert bool(os.environ.get("DISPLAY"))==(mode=="xvfb")
-          if mode=="xvfb":assert os.environ["DISPLAY"].startswith(":")
-          (proof/("network-isolation-"+mode+".json")).write_text(json.dumps({"interfaces":interfaces,"routes":routes,"routes6":routes6,"display":os.environ.get("DISPLAY"),"mode":mode},indent=2))
-          root=p/"d7-guest-package"
-          server_events=[]
-          # Static synthetic control, served from a distinct path; does not alter the guest package.
-          control_html=b"""<!doctype html><html><head><meta charset="utf-8"><title>Graphics control</title><style>body{margin:0;background:#fff;color:#111}canvas{display:block;margin:8px}</style></head><body><div id="html" style="width:150px;height:90px;background:rgb(10,120,190)">HTML control</div><canvas id="two" width="180" height="120"></canvas><canvas id="gl" width="180" height="120"></canvas><script>
-          const out={};const c=document.querySelector('#two');const x=c.getContext('2d');if(x){x.fillStyle='rgb(220,40,70)';x.fillRect(0,0,180,120);out.two=Array.from(x.getImageData(90,60,1,1).data);}
-          const g=document.querySelector('#gl').getContext('webgl',{preserveDrawingBuffer:true});out.webgl=!!g;if(g){g.clearColor(0.1,0.7,0.2,1);g.clear(g.COLOR_BUFFER_BIT);g.finish();const pixel=new Uint8Array(4);g.readPixels(90,60,1,1,g.RGBA,g.UNSIGNED_BYTE,pixel);out.gl=Array.from(pixel);out.glError=g.getError();out.renderer=g.getParameter(g.RENDERER);out.version=g.getParameter(g.VERSION);}window.controlResult=out;
-          </script></body></html>"""
+          (proof/"network-isolation.json").write_text(json.dumps({"interfaces":interfaces,"routes":routes,"routes6":routes6},indent=2))
           class Handler(http.server.SimpleHTTPRequestHandler):
               def do_GET(self):
-                  if urlsplit(self.path).path=="/__d7_graphics_control":
-                      self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Length",str(len(control_html)));self.end_headers();self.wfile.write(control_html);return
                   if urlsplit(self.path).path.startswith("/api/"):
                       self.send_error(403);return
                   super().do_GET()
-              def log_request(self,code="-",size="-"):
-                  server_events.append({"path":self.path.split("?")[0],"status":str(code),"size":str(size)})
-          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
-          threading.Thread(target=server.serve_forever,daemon=True).start()
-          origin=f"http://127.0.0.1:{server.server_port}"
+          results=[]
+          def persist():
+              (proof/"causal-matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          focus_js="""() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?{tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),tabIndex:e.tabIndex}:null}"""
           snapshot_js="""() => {
-            const nodes=[]; const roots=[document];
-            for(let i=0;i<roots.length&&i<30;i++){
-              for(const e of roots[i].querySelectorAll('*')){
-                if(e.shadowRoot)roots.push(e.shadowRoot);
-                if(/^(flutter-view|flt-|canvas)/i.test(e.localName) && nodes.length<180){
-                  const r=e.getBoundingClientRect();
-                  nodes.push({tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent?.slice(0,250),rect:[r.x,r.y,r.width,r.height]});
-                }
+            const roots=[document],nodes=[];
+            for(let i=0;i<roots.length&&i<30;i++)for(const e of roots[i].querySelectorAll('*')){
+              if(e.shadowRoot)roots.push(e.shadowRoot);
+              if(/^(flutter-view|flt-|canvas)/i.test(e.localName)&&nodes.length<150){
+                const r=e.getBoundingClientRect();
+                nodes.push({tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),rect:[r.x,r.y,r.width,r.height]});
               }
             }
-            return {ready:document.readyState,url:location.origin,language:navigator.language,bodyText:document.body?.innerText?.slice(0,1000),nodes,resources:performance.getEntriesByType('resource').slice(0,150).map(e=>({name:e.name.split('?')[0],duration:e.duration,size:e.transferSize})),wasm:typeof WebAssembly,webgl:typeof WebGLRenderingContext};
+            return {ready:document.readyState,visibility:document.visibilityState,firstFrame:window.d7FirstFrameCount??null,nodes,glEvents:window.__d7GlEvents??[],t:performance.now()};
           }"""
-          results=[]
-          def save(row):
-              (proof/(row["engine"]+"-diagnostic.json")).write_text(json.dumps(row,ensure_ascii=False,indent=2))
-          try:
-              with sync_playwright() as pw:
-                  for engine in ("webkit-"+mode,):
-                      t=time.monotonic()
-                      row={"engine":engine,"source":os.environ["SOURCE"],"scope":"guest only; diagnostic collection, not certification","viewport":[390,844],"locale":"fr-FR","blocked":[],"console":[],"pageErrors":[],"requestFailures":[],"responses":[],"snapshots":[],"frames":[],"harnessErrors":[],"semanticActivation":"not attempted","functional":"NOT_PROVEN"}
-                      browser=None;ctx=None;page=None
-                      stamp=lambda:round(time.monotonic()-t,3)
-                      def event(key,record):
-                          row[key].append({"t":stamp(),**record})
-                      def snap(stage):
-                          event("snapshots",{"stage":stage,"dom":page.evaluate(snapshot_js)})
-                          f=proof/(engine+"-"+stage+".png")
-                          page.screenshot(path=str(f),animations="disabled",timeout=15000)
-                          with Image.open(f) as im:
-                              im.load();assert im.size==(390,844),im.size
-                              colors=len(im.getcolors(maxcolors=390*844))
-                          row["frames"].append({"stage":stage,"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[390,844],"colors":colors})
-                          save(row)
-                      try:
-                          browser=pw.webkit.launch(headless=(mode=="headless"))
-                          row["browserVersion"]=browser.version
-                          row["mode"]=mode
-                          ctx=browser.new_context(viewport={"width":390,"height":844},locale="fr-FR",service_workers="block")
-                          def route(r):
-                              u=urlsplit(r.request.url)
-                              allowed=(r.request.url.startswith(origin+"/") and r.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data")
-                              if allowed:r.continue_()
-                              else:event("blocked",{"url":r.request.url.split("?")[0],"method":r.request.method});r.abort()
-                          ctx.route("**/*",route)
-                          page=ctx.new_page()
-                          page.on("console",lambda m:event("console",{"type":m.type,"text":m.text[:1500]}))
-                          page.on("pageerror",lambda e:event("pageErrors",{"error":str(e)}))
-                          page.on("requestfailed",lambda r:event("requestFailures",{"url":r.url.split("?")[0],"failure":r.failure}))
-                          page.on("response",lambda r:event("responses",{"url":r.url.split("?")[0],"status":r.status,"mime":r.headers.get("content-type","")}))
-                          page.goto(origin,wait_until="domcontentloaded",timeout=45000)
-                          snap("initial")
+          with sync_playwright() as pw:
+              for variant in ("minimal","guest"):
+                  root=p/("d7-"+variant+"-package")
+                  server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
+                  threading.Thread(target=server.serve_forever,daemon=True).start()
+                  origin=f"http://127.0.0.1:{server.server_port}"
+                  try:
+                      for arm in ("passive","pointer-move","tab-only","tab-enter"):
+                          row={"variant":variant,"arm":arm,"source":os.environ["SOURCE"],"viewport":[390,844],"locale":"fr-FR","frames":[],"focusTrace":[],"blocked":[],"pageErrors":[],"requestFailures":[],"httpErrors":[],"console":[],"harnessErrors":[],"activation":"not attempted","collectionComplete":False}
+                          results.append(row);persist()
+                          browser=None;ctx=None
                           try:
+                              browser=pw.webkit.launch()
+                              row["browserVersion"]=browser.version
+                              ctx=browser.new_context(viewport={"width":390,"height":844},locale="fr-FR",service_workers="block")
+                              def guard(route):
+                                  u=urlsplit(route.request.url)
+                                  if (route.request.url.startswith(origin+"/") and route.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data"):route.continue_()
+                                  else:row["blocked"].append(route.request.url.split("?")[0]);route.abort()
+                              ctx.route("**/*",guard)
+                              page=ctx.new_page()
+                              page.on("pageerror",lambda e:row["pageErrors"].append(str(e)))
+                              page.on("console",lambda m:row["console"].append({"type":m.type,"text":m.text}))
+                              page.on("requestfailed",lambda r:row["requestFailures"].append({"url":r.url.split("?")[0],"error":r.failure}))
+                              page.on("response",lambda r:row["httpErrors"].append({"url":r.url.split("?")[0],"status":r.status}) if r.status>=400 else None)
+                              page.add_init_script("""() => {window.__d7GlEvents=[];for(const type of ['webglcontextlost','webglcontextrestored','webglcontextcreationerror'])window.addEventListener(type,e=>window.__d7GlEvents.push({type,t:performance.now(),message:e.statusMessage??null}),true);}""")
+                              page.goto(origin,wait_until="domcontentloaded",timeout=45000)
                               page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
-                              row["viewAttached"]=True
-                          except Exception as e:row["viewAttached"]=False;row["viewWaitError"]=repr(e)
-                          page.wait_for_timeout(2000)
-                          snap("before")
-                          page.wait_for_timeout(8000)
-                          snap("pre-keyboard")
-                          row["initialNonMonochrome"]=next(f["colors"] for f in row["frames"] if f["stage"]=="pre-keyboard")>1
-                          row["initialEarlyNonMonochrome"]=next(f["colors"] for f in row["frames"] if f["stage"]=="before")>1
-                          placeholder=page.locator("flt-semantics-placeholder").first
-                          try:
-                              placeholder.wait_for(state="attached",timeout=8000)
-                              row["placeholderBefore"]=placeholder.evaluate("(e)=>({html:e.outerHTML.slice(0,1200),rect:e.getBoundingClientRect().toJSON()})")
-                              row["keyboardTrace"]=[]
-                              # Observe actual focused element across open shadow roots.
-                              focus_js="""() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?{tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),tabIndex:e.tabIndex}:null}"""
-                              for i in range(12):
-                                  page.keyboard.press("Tab")
-                                  focus=page.evaluate(focus_js)
-                                  row["keyboardTrace"].append({"key":"Tab","focus":focus})
-                                  if focus and focus["tag"]=="flt-semantics-placeholder" and focus["label"]=="Enable accessibility":
-                                      page.keyboard.press("Enter")
-                                      row["keyboardTrace"].append({"key":"Enter","focus":page.evaluate(focus_js)})
-                                      row["semanticActivation"]="real Tab/Enter on observed accessibility button"
-                                      break
-                              else:row["semanticActivation"]="placeholder not reached by Tab"
-                          except Exception as e:row["semanticActivation"]="not completed";row["activationError"]=repr(e)
-                          page.wait_for_timeout(1500)
-                          snap("after")
-                          # No forced activation or changes to product DOM/JS.
-                          expected="Aucune donnée personnelle affichée."
-                          row["expectedTextCount"]=page.get_by_text(expected,exact=True).count()
-                          row["expectedAriaCount"]=page.get_by_label(expected,exact=True).count()
-                          row["ariaSnapshot"]=page.locator("body").aria_snapshot(timeout=5000)[:18000]
-                          row["semanticsObserved"]=bool(row["expectedTextCount"] or row["expectedAriaCount"] or expected in row["ariaSnapshot"])
-                          row["renderObserved"]=next(f["colors"] for f in row["frames"] if f["stage"]=="after")>1
-                          row["functional"]="PASS_TARGETED" if row["semanticsObserved"] and row["renderObserved"] and row["semanticActivation"].startswith("real Tab/Enter") and not row["blocked"] and not row["pageErrors"] and not row["requestFailures"] and not any(r["status"]>=400 for r in row["responses"]) else "NOT_PROVEN"
-                          # Separate page, identical browser context and network confinement.
-                          page.goto(origin+"/__d7_graphics_control",wait_until="load",timeout=15000)
-                          page.wait_for_function("typeof window.controlResult === 'object'",timeout=5000)
-                          row["graphicsControl"]=page.evaluate("window.controlResult")
-                          snap("graphics")
-                          f=proof/(engine+"-graphics.png")
-                          with Image.open(f) as im:
-                              rgb=im.convert("RGB")
-                              row["graphicsPixels"]={"html":rgb.getpixel((30,60)),"canvas2d":rgb.getpixel((98,158)),"webgl":rgb.getpixel((98,286))}
-                          row["graphicsControl"]["htmlScreenshotPass"]=row["graphicsPixels"]["html"]==(10,120,190)
-                          row["graphicsControl"]["canvas2dScreenshotPass"]=row["graphicsPixels"]["canvas2d"]==(220,40,70)
-                          row["graphicsControl"]["webglScreenshotPass"]=all(abs(a-b)<=2 for a,b in zip(row["graphicsPixels"]["webgl"],(26,179,51)))
-                          row["initialRenderVerdict"]="NON_MONOCHROME" if row["initialNonMonochrome"] else "MONOCHROME"
-                          row["graphicsPass"]=all(row["graphicsControl"].get(k,False) for k in ("htmlScreenshotPass","canvas2dScreenshotPass","webglScreenshotPass")) and row["graphicsControl"].get("glError")==0
-                          row["initialAndGraphicsCandidate"]=row["initialNonMonochrome"] and row["graphicsPass"] and row["functional"]=="PASS_TARGETED"
-                          save(row)
-                      except Exception as e:
-                          row["harnessErrors"].append(repr(e))
-                      finally:
-                          row["collectionComplete"]=all(k in [f["stage"] for f in row["frames"]] for k in ("initial","before","pre-keyboard","after","graphics")) and "graphicsControl" in row
-                          save(row);results.append(row)
-                          if ctx:ctx.close()
-                          if browser:browser.close()
-          finally:
-              server.shutdown()
-              (proof/("server-requests-"+mode+".json")).write_text(json.dumps(server_events,indent=2))
-              (proof/("diagnostic-summary-"+mode+".json")).write_text(json.dumps([{"engine":r["engine"],"collectionComplete":r["collectionComplete"],"functional":r["functional"],"blocked":len(r["blocked"]),"requestFailures":len(r["requestFailures"]),"harnessErrors":r["harnessErrors"]} for r in results],indent=2))
-          print("D7_KEYBOARD_GRAPHICS_DIAGNOSTIC",[(r["engine"],r["collectionComplete"],r["functional"]) for r in results],flush=True)
-          assert len(results)==1 and all(r["collectionComplete"] for r in results),"diagnostic incomplete"
-          assert not any(r["blocked"] for r in results),"external or prohibited request attempted"
+                              t0=time.monotonic()
+                              if variant=="minimal":page.wait_for_function("window.d7FirstFrameCount===1",timeout=15000)
+                              def until(seconds):
+                                  left=seconds-(time.monotonic()-t0)
+                                  if left>0:page.wait_for_timeout(left*1000)
+                              def shot(stage):
+                                  data=page.screenshot(animations="disabled",timeout=15000)
+                                  f=proof/(variant+"-"+arm+"-"+stage+".png");f.write_bytes(data)
+                                  with Image.open(io.BytesIO(data)) as im:
+                                      rgb=im.convert("RGB");assert rgb.size==(390,844)
+                                      hist=rgb.getcolors(maxcolors=390*844);assert hist is not None
+                                      count=390*844
+                                      dark=sum(n for n,c in hist if max(c)<190)
+                                      buckets=len({tuple(v//32 for v in c) for n,c in hist})
+                                      teal=sum(n for n,c in hist if all(abs(a-b)<=3 for a,b in zip(c,(25,117,110))))
+                                      amber=sum(n for n,c in hist if all(abs(a-b)<=3 for a,b in zip(c,(240,180,62))))
+                                      meaningful=dark/count>=.005 and buckets>=8
+                                      if variant=="minimal":meaningful=meaningful and teal>=100 and amber>=100
+                                      stats={"darkRatio":dark/count,"buckets":buckets,"teal":teal,"amber":amber,"colors":len(hist),"meaningful":meaningful}
+                                  row["frames"].append({"stage":stage,"file":f.name,"sha256":hashlib.sha256(data).hexdigest(),"size":[390,844],"elapsedMs":round((time.monotonic()-t0)*1000),"stats":stats,"dom":page.evaluate(snapshot_js)})
+                                  persist()
+                              until(2);shot("pre-2s")
+                              until(8);shot("pre-8s")
+                              row["interventionStartMs"]=round((time.monotonic()-t0)*1000)
+                              if arm=="pointer-move":
+                                  page.mouse.move(190,400)
+                              elif arm in ("tab-only","tab-enter"):
+                                  for _ in range(12):
+                                      page.keyboard.press("Tab")
+                                      focus=page.evaluate(focus_js)
+                                      row["focusTrace"].append({"key":"Tab","focus":focus,"ms":round((time.monotonic()-t0)*1000)})
+                                      if focus and focus["tag"]=="flt-semantics-placeholder" and focus["label"]=="Enable accessibility":
+                                          row["activation"]="placeholder focused only"
+                                          break
+                                  else:row["activation"]="placeholder not reached"
+                              # Same observation point for every arm, before any Enter.
+                              until(11);shot("pre-enter-11s")
+                              if arm=="tab-enter" and row["activation"]=="placeholder focused only":
+                                  assert page.evaluate(focus_js).get("tag")=="flt-semantics-placeholder"
+                                  page.keyboard.press("Enter")
+                                  row["activation"]="real Tab/Enter"
+                                  row["focusTrace"].append({"key":"Enter","focus":page.evaluate(focus_js),"ms":round((time.monotonic()-t0)*1000)})
+                              until(13);shot("post-13s")
+                              until(18);shot("post-18s")
+                              row["ariaSnapshot"]=page.locator("body").aria_snapshot(timeout=5000)[:18000]
+                              row["collectionComplete"]=len(row["frames"])==5
+                              row["initialMeaningful"]=all(f["stats"]["meaningful"] for f in row["frames"][:2])
+                              row["preEnterMeaningful"]=row["frames"][2]["stats"]["meaningful"]
+                              row["postMeaningful"]=all(f["stats"]["meaningful"] for f in row["frames"][-2:])
+                              row["semanticsObserved"]=("Rendu synthétique 126" if variant=="minimal" else "Aucune donnée personnelle affichée.") in row["ariaSnapshot"]
+                          except Exception as e:row["harnessErrors"].append(repr(e))
+                          finally:
+                              if ctx:ctx.close()
+                              if browser:browser.close()
+                              persist()
+                              print("D7_CAUSAL_CASE",variant,arm,row.get("initialMeaningful"),row.get("preEnterMeaningful"),row.get("postMeaningful"),row["activation"],flush=True)
+                  finally:server.shutdown();server.server_close()
+          assert len(results)==8 and all(r["collectionComplete"] for r in results),"incomplete causal collection"
+          assert not any(r["blocked"] for r in results),"network policy violation"
+          assert not any(r["harnessErrors"] for r in results),"harness errors"
+          print("D7_CAUSAL_COLLECTION_ONLY",len(results),"/8",flush=True)
           PY
-          # Isolate both browser and private X server from all non-loopback networking.
-          # Fresh mount namespace hides host display sockets; Xvfb only uses a private UNIX socket.
-          for mode in headless xvfb; do
-            sudo unshare --net --mount --propagation private -- bash -c 'set -euo pipefail; ip link set lo up; mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix; exec runuser -u "$1" -- env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY HOME="$2" RUNNER_TEMP="$3" SOURCE="$4" bash -c '"'"'set -euo pipefail; if [ "$1" = xvfb ]; then exec xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" "$RUNNER_TEMP/d7-venv/bin/python" "$RUNNER_TEMP/d7-guest.py" xvfb; else exec "$RUNNER_TEMP/d7-venv/bin/python" "$RUNNER_TEMP/d7-guest.py" headless; fi'"'"' _ "$5"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$SOURCE" "$mode"
-          done
+          "$RUNNER_TEMP/d7-venv/bin/python" -m py_compile "$RUNNER_TEMP/d7-causal.py"
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY HOME="$2" RUNNER_TEMP="$3" SOURCE="$4" "$3/d7-venv/bin/python" "$3/d7-causal.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$SOURCE"
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
