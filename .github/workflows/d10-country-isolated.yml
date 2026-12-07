@@ -215,7 +215,9 @@ jobs:
                               page.wait_for_function('window.countryLabReady===true',timeout=15000)
                               label={'fr':'Rechercher un pays','ar':'ابحث عن بلد'}[lang]
                               target_label={'fr':'Maroc','ar':'المغرب'}[lang]
-                              field=page.get_by_role('textbox',name=label,exact=True)
+                              # Flutter Chromium combines the label and hint; allow only the two exact localized names.
+                              hint={'fr':'Saisissez le nom du pays','ar':'اكتب اسم البلد'}[lang]
+                              field=page.get_by_role('textbox',name=label,exact=True).or_(page.get_by_role('textbox',name=label+' '+hint,exact=True))
                               # Capture semantics before any interaction; do not replace the named oracle.
                               snapshot=page.locator('body').aria_snapshot(timeout=5000)
                               (proof/(name+'-aria-before.txt')).write_text(snapshot)
@@ -230,6 +232,7 @@ jobs:
                                   enable.click(timeout=5000)
                                   (proof/(name+'-aria-after.txt')).write_text(page.locator('body').aria_snapshot(timeout=5000))
                               field.wait_for(timeout=15000)
+                              assert field.count()==1, 'expected a unique accessible country textbox'
                               box=field.bounding_box(timeout=5000)
                               assert box
                               assert page.evaluate('window.countryLabSelected')=='NONE'
