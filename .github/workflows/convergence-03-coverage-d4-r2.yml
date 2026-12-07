@@ -1,23 +1,22 @@
-name: IAMINA CONV-04 D22 explicit local keyboard traversal
+name: IAMINA CONV-04 D22 stock Flutter semantics isolation
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Diagnostic only: minimal actual widget, exact product control vs explicit local focus traversal.
-# No heavy DOM hooks, no artificial settling, no release gate.
+# Stock Material controls only. Semantics ON vs OFF for diagnosis, never admission.
 jobs:
-  d22-local-traversal:
+  d22-stock-flutter:
     strategy:
       fail-fast: false
       matrix:
         include:
           - engine: chromium
             runner: ubuntu-24.04
-            cadence: control
+            cadence: semantics-on
           - engine: chromium
             runner: ubuntu-24.04
-            cadence: local-traversal
+            cadence: semantics-off
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -104,138 +103,117 @@ jobs:
           test "$(git hash-object "$file")" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           probe=tool/d4_ac_browser_probe.dart
           test "$(git hash-object "$probe")" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
-          trap 'git restore --source="$EXPECTED_SHA" -- "$probe" "$file"' EXIT
+          trap 'git restore --source="$EXPECTED_SHA" -- "$probe"' EXIT
           cat > "$probe" <<'DART'
           import 'dart:convert';
           import 'dart:js_interop';
-          import 'package:amina/core/theme/amina_visual_language.dart';
-          import 'package:amina/core/theme/app_theme.dart';
-          import 'package:amina/features/dashboard/widgets/glucose_half_dial_input.dart';
-          import 'package:amina/l10n/app_localizations.dart';
           import 'package:flutter/material.dart';
           import 'package:flutter/semantics.dart';
           
           @JS('miniMount')
-          external set _mount(JSFunction f);
+          external set mount(JSFunction f);
           @JS('miniUi')
-          external set _ui(JSFunction f);
+          external set read(JSFunction f);
           final errors = <String>[];
-          SemanticsHandle? semantics;
+          SemanticsHandle? handle;
           
-          class Mini extends StatefulWidget {
-            const Mini({super.key});
+          class Stock extends StatefulWidget {
+            const Stock({super.key, required this.rtl});
+            final bool rtl;
             @override
-            State<Mini> createState() => _MiniState();
+            State<Stock> createState() => _StockState();
           }
-          class _MiniState extends State<Mini> {
+          class _StockState extends State<Stock> {
             final controller = TextEditingController();
-            double? value;
+            int? value;
             @override
             void dispose() { controller.dispose(); super.dispose(); }
-            @override
-            Widget build(BuildContext context) => Scaffold(
-              body: Center(child: SingleChildScrollView(child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-                  OutlinedButton(key: const Key('before-dial'), onPressed: () {}, child: const Text('Before')),
-                  GlucoseHalfDialInput(
-                    controller: controller, unit: 'mg/dL', valueMgdl: value,
-                    onTextChanged: (text) => setState(() { value = double.tryParse(text.replaceAll(',', '.')); }),
-                    onValueSelected: (mgdl) {
-                      final text = mgdl.round().toString();
-                      setState(() {
-                        controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
-                        value = mgdl;
-                      });
-                    },
-                    onToggleUnit: () {},
-                  ),
-                  OutlinedButton(key: const Key('after-dial'), onPressed: () {}, child: const Text('After')),
-                ])),
-              ))),
+            void adjust(int delta) {
+              final next = (value ?? 126) + delta;
+              final text = next.toString();
+              setState(() {
+                value = next;
+                controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+              });
+            }
+            Widget step(bool positive) => Semantics(
+              label: positive ? 'Increase' : 'Decrease',
+              child: IconButton.outlined(key: Key(positive ? 'plus' : 'minus'),
+                onPressed: value == null ? null : () => adjust(positive ? 1 : -1),
+                icon: Icon(positive ? Icons.add : Icons.remove),
+              ),
             );
+            @override
+            Widget build(BuildContext context) => Scaffold(body: Center(
+              child: SizedBox(width: 340, child: Directionality(
+                textDirection: widget.rtl ? TextDirection.rtl : TextDirection.ltr,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  OutlinedButton(key: const Key('before'), onPressed: () {}, child: const Text('Before')),
+                  FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(), child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Row(children: [
+                      step(false),
+                      Expanded(child: TextField(key: const Key('field'), controller: controller,
+                        textAlign: TextAlign.center, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Number'),
+                        onChanged: (text) => setState(() { value = int.tryParse(text); }),
+                      )),
+                      step(true),
+                    ]),
+                  )),
+                  OutlinedButton(key: const Key('after'), onPressed: () {}, child: const Text('After')),
+                ]),
+              )),
+            ));
           }
-          Map<String, Object?> ui() {
-            final output = <String, Object?>{'errors': List<String>.of(errors)};
-            final keys = {'glucose-input','glucose-half-dial-plus','glucose-half-dial-minus','before-dial','after-dial'};
+          Map<String,Object?> ui() {
+            final out = <String,Object?>{'errors':List<String>.of(errors),
+              'semanticsEnabled':SemanticsBinding.instance.semanticsEnabled};
+            final keys = {'field','minus','plus','before','after'};
             void visit(Element e) {
-              final w = e.widget;
-              final k = w.key;
-              if (k is ValueKey<String> && keys.contains(k.value)) {
-                final box = e.findRenderObject();
-                if (box is RenderBox && box.attached && box.hasSize) {
-                  final p = box.localToGlobal(Offset.zero);
-                  if (p.dx.isFinite && p.dy.isFinite) {
-                    output[k.value] = {'x':p.dx,'y':p.dy,'w':box.size.width,'h':box.size.height,
-                      if (w is TextField) 'text':w.controller?.text,
-                      if (w is IconButton) 'enabled':w.onPressed != null};
-                  }
+              final w=e.widget; final k=w.key;
+              if(k is ValueKey<String> && keys.contains(k.value)) {
+                final box=e.findRenderObject();
+                if(box is RenderBox && box.attached && box.hasSize) {
+                  final p=box.localToGlobal(Offset.zero);
+                  out[k.value]={'x':p.dx,'y':p.dy,'w':box.size.width,'h':box.size.height,
+                    if(w is TextField) 'text':w.controller?.text,
+                    if(w is TextField) 'selection':[w.controller?.selection.baseOffset,w.controller?.selection.extentOffset],
+                    if(w is IconButton) 'enabled':w.onPressed!=null};
                 }
               }
               e.visitChildren(visit);
             }
-            final root = WidgetsBinding.instance.rootElement;
-            if (root != null) visit(root);
-            final path = <String>[];
-            final focus = FocusManager.instance.primaryFocus?.context;
-            if (focus != null) {
-              void capture(Widget w) { if (w.key is ValueKey<String>) path.add((w.key as ValueKey<String>).value); }
-              capture(focus.widget);
-              focus.visitAncestorElements((e) { capture(e.widget); return true; });
+            final root=WidgetsBinding.instance.rootElement;
+            if(root!=null)visit(root);
+            final path=<String>[];
+            final focus=FocusManager.instance.primaryFocus?.context;
+            if(focus!=null) {
+              void capture(Widget w) { if(w.key is ValueKey<String>)path.add((w.key as ValueKey<String>).value); }
+              capture(focus.widget);focus.visitAncestorElements((e){capture(e.widget);return true;});
             }
-            output['focusPath'] = path;
-            return output;
+            out['focusPath']=path;
+            return out;
           }
           void main() {
             WidgetsFlutterBinding.ensureInitialized();
-            FlutterError.onError = (details) { errors.add(details.exceptionAsString()); FlutterError.presentError(details); };
-            _ui = (() => jsonEncode(ui()).toJS).toJS;
-            _mount = ((JSBoolean ar, JSBoolean large) {
-              final arabic = ar.toDart;
-              final base = AminaVisualLanguage.harmonize(AminaTheme.light);
-              final family = arabic ? 'NotoSansArabic' : 'Inter';
-              semantics ??= SemanticsBinding.instance.ensureSemantics();
-              runApp(MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: base.copyWith(textTheme: base.textTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
-                  primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks)),
-                locale: Locale(arabic ? 'ar' : 'fr'),
-                localizationsDelegates: AppLocalizations.localizationsDelegates,
-                supportedLocales: AppLocalizations.supportedLocales,
-                builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(large.toDart ? 2 : 1)), child: child!),
-                home: const Mini(),
-              ));
+            FlutterError.onError=(d){errors.add(d.exceptionAsString());FlutterError.presentError(d);};
+            read=(()=>jsonEncode(ui()).toJS).toJS;
+            mount=((JSBoolean enabled, JSBoolean rtl){
+              if(enabled.toDart)handle??=SemanticsBinding.instance.ensureSemantics();
+              runApp(MaterialApp(debugShowCheckedModeBanner:false,home:Stock(rtl:rtl.toDart)));
               return true.toJS;
             }).toJS;
           }
           DART
-          if [[ "$D22_CADENCE" == local-traversal ]]; then
-            python3 - <<'PY'
-          import json
-          from pathlib import Path
-          p=Path("lib/features/dashboard/widgets/glucose_half_dial_input.dart")
-          s=p.read_text()
-          patches=json.loads("[[\"    Widget button(bool increase) {\",\"    Widget button(bool increase, FocusNode focusNode) {\"],[\"        key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),\",\"        key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),\\n        focusNode: focusNode,\"],[\"            child: LayoutBuilder(builder: (context, constraints) {\\n              final editor = Container(\",\"            child: LayoutBuilder(builder: (context, constraints) {\\n              return _D22LocalFocusOwner(builder: (context, fieldFocus, minusFocus, plusFocus) {\\n              final editor = Container(\"],[\"                            controller: controller,\\n                            textAlign: TextAlign.center,\",\"                            controller: controller,\\n                            focusNode: fieldFocus,\\n                            textAlign: TextAlign.center,\"],[\"              return FocusTraversalGroup(\\n                policy: WidgetOrderTraversalPolicy(),\\n                child: Directionality(\",\"              return FocusTraversalGroup(\\n                policy: WidgetOrderTraversalPolicy(),\\n                child: Focus(\\n                  canRequestFocus: false,\\n                  skipTraversal: true,\\n                  onKeyEvent: (node, event) {\\n                    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {\\n                      return KeyEventResult.ignored;\\n                    }\\n                    if (event.logicalKey != LogicalKeyboardKey.tab || !fieldFocus.hasPrimaryFocus) {\\n                      return KeyEventResult.ignored;\\n                    }\\n                    final keyboard = HardwareKeyboard.instance;\\n                    if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) {\\n                      return KeyEventResult.ignored;\\n                    }\\n                    final reverse = keyboard.isShiftPressed;\\n                    // Only handle adjacent enabled controls. Boundary and disabled\\n                    // transitions retain the default traversal policy.\\n                    final target = reverse\\n                        ? (!stacked && lower != null ? minusFocus : null)\\n                        : (stacked ? (lower != null ? minusFocus : upper != null ? plusFocus : null) : (upper != null ? plusFocus : null));\\n                    if (target == null || !target.canRequestFocus) return KeyEventResult.ignored;\\n                    target.requestFocus();\\n                    return KeyEventResult.handled;\\n                  },\\n                  child: Directionality(\"],[\"children: [button(false), button(true)]),\",\"children: [button(false, minusFocus), button(true, plusFocus)]),\"],[\"                        button(false),\\n                        const SizedBox(width: 8),\",\"                        button(false, minusFocus),\\n                        const SizedBox(width: 8),\"],[\"                        button(true),\\n                      ]),\\n              ));\\n            }),\",\"                        button(true, plusFocus),\\n                      ]),\\n              )));\\n              });\\n            }),\"],[\"class _DialPointerSurface extends StatefulWidget {\",\"// The group owns stable nodes across value-dependent rebuilds.\\nclass _D22LocalFocusOwner extends StatefulWidget {\\n  const _D22LocalFocusOwner({required this.builder});\\n  final Widget Function(BuildContext, FocusNode, FocusNode, FocusNode) builder;\\n  @override\\n  State<_D22LocalFocusOwner> createState() => _D22LocalFocusOwnerState();\\n}\\n\\nclass _D22LocalFocusOwnerState extends State<_D22LocalFocusOwner> {\\n  final field = FocusNode(debugLabel: 'd22-field');\\n  final minus = FocusNode(debugLabel: 'd22-minus');\\n  final plus = FocusNode(debugLabel: 'd22-plus');\\n\\n  @override\\n  Widget build(BuildContext context) => widget.builder(context, field, minus, plus);\\n\\n  @override\\n  void dispose() {\\n    field.dispose();\\n    minus.dispose();\\n    plus.dispose();\\n    super.dispose();\\n  }\\n}\\n\\nclass _DialPointerSurface extends StatefulWidget {\"]]")
-          for a,b in patches:
-              assert s.count(a)==1, a[:120]
-              s=s.replace(a,b)
-          p.write_text(s)
-          PY
-          fi
           probe_hash=$(git hash-object "$probe")
-          widget_hash=$(git hash-object "$file")
-          test "$probe_hash" = e6ff7e16422898236b40d477f4ffc89f12a020d4
-          if [[ "$D22_CADENCE" == control ]]; then
-            test "$widget_hash" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
-          else
-            test "$widget_hash" != 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
-          fi
-          git diff -- "$probe" "$file" > "$RUNNER_TEMP/d4-ac-browser-proof/minimal.patch"
-          python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" verify "frontend/$probe=$probe_hash" "frontend/$file=$widget_hash"
+          git diff -- "$probe" > "$RUNNER_TEMP/d4-ac-browser-proof/stock.patch"
+          python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" verify "frontend/$probe=$probe_hash"
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
-          python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" verify "frontend/$probe=$probe_hash" "frontend/$file=$widget_hash"
-          printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"widget\":\"$widget_hash\",\"probe\":\"$probe_hash\",\"arm\":\"$D22_CADENCE\",\"qualification\":\"minimal diagnostic only\"}" > "$RUNNER_TEMP/d4-ac-browser-proof/variant-provenance.json"
-          git restore --source="$EXPECTED_SHA" -- "$probe" "$file"
+          python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" verify "frontend/$probe=$probe_hash"
+          test "$(git hash-object "$file")" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
+          printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"probe\":\"$probe_hash\",\"arm\":\"$D22_CADENCE\",\"sdk\":\"cc0734ac716fbb8b90f3f9db8020958b1553afa7\",\"qualification\":\"stock Flutter diagnostic only\"}" > "$RUNNER_TEMP/d4-ac-browser-proof/variant-provenance.json"
+          git restore --source="$EXPECTED_SHA" -- "$probe"
           trap - EXIT
           python3 "$RUNNER_TEMP/d4-generated-guard.py" "$RUNNER_TEMP/d4-ac-browser-proof" cleanup
           git diff --exit-code HEAD -- .
@@ -249,153 +227,149 @@ jobs:
           else
             "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install webkit
           fi
-      - name: Minimal focus stress on actual widget
+      - name: Stock Flutter focus stress
         env:
           D4_AFTER_WEB: ${{ runner.temp }}/d4-ac-after
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          cat > "$RUNNER_TEMP/d22-minimal.py" <<'PY'
-          """Minimal real widget focus stress, no DB, no native hooks, no focus override."""
-          import hashlib
-          import json
-          import os
+          cat > "$RUNNER_TEMP/d22-stock.py" <<'PY'
+          """Stock Flutter diagnostic. No product imports in the Dart executable."""
+          import json,os,hashlib,time,traceback
           from pathlib import Path
           from PIL import Image
           from playwright.sync_api import sync_playwright
           from d4_ac_browser_probe import serve
           
           ARM=os.environ["D22_CADENCE"]
+          ON=ARM=="semantics-on"
+          assert ARM in ("semantics-on","semantics-off")
           SHA=os.environ["EXPECTED_SHA"]
-          assert ARM in ("control","local-traversal")
           PROOF=Path(os.environ["RUNNER_TEMP"])/"d4-ac-browser-proof"/ARM
           PROOF.mkdir(parents=True,exist_ok=True)
           reports=[]
-          field,plus,minus="glucose-input","glucose-half-dial-plus","glucose-half-dial-minus"
-          def exercise(browser,origin,lang,w,h,large,iteration):
-              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale=lang,service_workers="block")
+          def exercise(browser,origin,rtl,w,h,iteration):
+              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,service_workers="block")
               blocked=[];errors=[];downloads=[]
               def guard(route):
                   u=route.request.url
-                  if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")): route.continue_()
-                  else: blocked.append(u.split("?",1)[0]);route.abort()
+                  if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):route.continue_()
+                  else:blocked.append(u.split("?",1)[0]);route.abort()
               ctx.route("**/*",guard)
               page=ctx.new_page()
               page.on("pageerror",lambda e:errors.append(str(e)))
               page.on("download",lambda _:downloads.append("unexpected"))
               page.add_init_script("""(() => {
-                const e=[];window.miniEvents=e;
-                for(const kind of ['focusin','focusout','keydown','keyup','selectionchange'])document.addEventListener(kind,x=>{
-                  const t=x.composedPath()[0];
-                  e.push({kind,t:performance.now(),key:x.key??null,tag:t?.tagName??null,id:t?.id??null});
-                  if(e.length>300)e.shift();
+                const events=[];window.stockEvents=events;
+                for(const kind of ['focusin','focusout','keydown','keyup','selectionchange','input'])document.addEventListener(kind,e=>{
+                  const t=e.composedPath()[0];events.push({kind,t:performance.now(),key:e.key??null,tag:t?.tagName??null,id:t?.id??null});
+                  if(events.length>400)events.shift();
                 },true);
               })()""")
-              r={"case":f"{ARM}-{lang}-{w}x{h}-{int(large)+1}-r{iteration}","source":SHA,"verdict":"FAIL","cycles":0,"trace":[],"frames":[]}
+              r={"case":f"{ARM}-{'rtl' if rtl else 'ltr'}-{w}x{h}-r{iteration}","source":SHA,"verdict":"FAIL","cycles":0,"trace":[],"frames":[]}
               reports.append(r)
-              def ui(): return page.evaluate("JSON.parse(miniUi())")
-              def wait(expr,arg=None): page.wait_for_function(expr,arg=arg,timeout=10000)
-              def text(value): wait("(v)=>JSON.parse(miniUi())['glucose-input']?.text===v",value)
-              def snap(stage):
+              def step(name):
+                  r["stage"]=name
+                  print("STOCK_STAGE",r["case"],name,flush=True)
+              def ui():return page.evaluate("JSON.parse(miniUi())")
+              def wait(expr,arg=None):page.wait_for_function(expr,arg=arg,timeout=10000)
+              def snapshot(name):
                   state=ui()
-                  dom=page.evaluate("""() => {let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return {tag:a?.tagName,id:a?.id,role:a?.getAttribute('role'),value:a instanceof HTMLInputElement?a.value:null,events:(window.miniEvents??[]).slice(-36)};}""")
-                  r["trace"].append({"stage":stage,"focus":state.get("focusPath"),"field":state.get(field),"dom":dom})
-                  return state
+                  dom=page.evaluate("""() => {
+                    let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;
+                    let n=0;function count(root){n+=root.querySelectorAll('flt-semantics').length;for(const e of root.querySelectorAll('*'))if(e.shadowRoot)count(e.shadowRoot);}
+                    count(document);
+                    return {tag:a?.tagName,id:a?.id,role:a?.getAttribute('role'),value:a instanceof HTMLInputElement?a.value:null,semanticNodes:n,events:(window.stockEvents??[]).slice(-40)};
+                  }""")
+                  r["trace"].append({"stage":name,"t":time.monotonic(),"flutter":state,"dom":dom})
+                  return state,dom
+              def mode(state,dom):
+                  assert state["semanticsEnabled"]==ON,("semantics mode drift",state["semanticsEnabled"],ON)
+                  assert (dom["semanticNodes"]>0)==ON,("DOM semantics mode drift",dom["semanticNodes"],ON)
+              def text(v):wait("(v)=>JSON.parse(miniUi()).field?.text===v",v)
               def focus(key):
-                  state=snap("expect-"+key)
-                  assert key in state["focusPath"],(key,state["focusPath"])
+                  state,dom=snapshot("expect-"+key);mode(state,dom)
+                  assert key in state["focusPath"],("flutter-focus",key,state["focusPath"])
+                  # Native input focus and framework focus are distinct. Record both;
+                  # require native INPUT only after field is expected to accept typing.
+                  if key=="field":
+                      r.setdefault("fieldDomObservations",[]).append(dom["tag"])
+                  else:
+                      assert dom["tag"] not in ("INPUT","TEXTAREA"),("native-focus-still-editing",key,dom["tag"])
               def click(key):
-                  box=ui()[key]
-                  x=box["x"]+box["w"]/2;y=box["y"]+box["h"]/2
+                  box=ui()[key];x=box["x"]+box["w"]/2;y=box["y"]+box["h"]/2
                   assert 0<=x<w and 0<=y<h,(key,box)
                   if w<1000:page.touchscreen.tap(x,y)
                   else:page.mouse.click(x,y)
-              def type_value(v):
-                  click(field)
-                  wait("JSON.parse(miniUi()).focusPath.includes('glucose-input')")
-                  page.keyboard.press("ControlOrMeta+a")
-                  page.keyboard.press("Backspace");text("")
-                  for digit in v:page.keyboard.press(digit)
-                  text(v)
-              def shot(stage):
-                  p=PROOF/(r["case"]+"-"+stage+".png")
+              def shot(name):
+                  p=PROOF/(r["case"]+"-"+name+".png")
                   page.screenshot(path=str(p),animations="disabled")
-                  with Image.open(p) as im: assert im.size==(w,h)
+                  with Image.open(p) as im:assert im.size==(w,h)
                   r["frames"].append({"file":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"size":[w,h]})
-              def step_focus(key,expected):
-                  focus(key);page.keyboard.press("Space");text(expected)
+              def type_value(value):
+                  step("click-field");click("field")
+                  step("wait-framework-focus");wait("JSON.parse(miniUi()).focusPath.includes('field')")
+                  step("native-input-readiness")
+                  wait("""() => {let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.tagName==="INPUT";}""")
+                  focus("field")
+                  step("select-clear");page.keyboard.press("ControlOrMeta+a");page.keyboard.press("Backspace");text("")
+                  step("type-"+value)
+                  for digit in value:page.keyboard.press(digit)
+                  text(value)
+              def activate(key,v):
+                  focus(key);step("space-"+key);page.keyboard.press("Space");text(v)
               try:
-                  page.goto(origin,wait_until="load")
-                  wait("typeof miniMount==='function'")
-                  page.evaluate("([ar,large])=>miniMount(ar,large)",[lang=="ar",large])
-                  wait("!!JSON.parse(miniUi())['glucose-input']")
-                  type_value("69");click(plus);text("70");click(minus);text("69")
-                  type_value("126")
-                  labels=("Augmenter la glycémie","Diminuer la glycémie") if lang=="fr" else ("زيادة قيمة الغلوكوز","خفض قيمة الغلوكوز")
-                  aria=page.locator("body").aria_snapshot(timeout=15000)
-                  assert all(label in aria for label in labels),aria
-                  r["aria"]=aria
-                  state=ui();stacked=state[minus]["y"]>=state[field]["y"]+state[field]["h"]
-                  r["stacked"]=stacked
-                  shot("before")
-                  for cycle in range(10):
-                      r["attemptedCycle"]=cycle+1
-                      focus(field);text("126")
-                      page.keyboard.press("Tab");page.wait_for_timeout(180)
-                      if stacked:
-                          step_focus(minus,"125")
-                          page.keyboard.press("Tab");page.wait_for_timeout(180);step_focus(plus,"126")
-                          page.keyboard.press("Shift+Tab");page.wait_for_timeout(180);focus(minus)
-                          page.keyboard.press("Shift+Tab")
-                          wait("JSON.parse(miniUi()).focusPath.includes('glucose-input')")
-                      else:
-                          step_focus(plus,"127")
-                          page.keyboard.press("Shift+Tab")
-                          wait("JSON.parse(miniUi()).focusPath.includes('glucose-input')")
-                          page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
-                          step_focus(minus,"126")
-                          page.keyboard.press("Tab")
-                          wait("JSON.parse(miniUi()).focusPath.includes('glucose-input')")
+                  step("load");page.goto(origin,wait_until="load");wait("typeof miniMount==='function'")
+                  step("mount");page.evaluate("([on,rtl])=>miniMount(on,rtl)",[ON,rtl]);wait("!!JSON.parse(miniUi()).field")
+                  step("initial-semantics");wait("(on)=>JSON.parse(miniUi()).semanticsEnabled===on",ON)
+                  if ON:page.locator("flt-semantics").first.wait_for(state="attached",timeout=10000)
+                  mode(*snapshot("initial"))
+                  type_value("126");shot("before")
+                  for i in range(10):
+                      r["attemptedCycle"]=i+1
+                      step("cycle-field");focus("field");text("126")
+                      step("forward-tab");page.keyboard.press("Tab");page.wait_for_timeout(180);activate("plus","127")
+                      step("reverse-to-field");page.keyboard.press("Shift+Tab");wait("JSON.parse(miniUi()).focusPath.includes('field')")
+                      focus("field")
+                      step("reverse-to-minus");page.keyboard.press("Shift+Tab");page.wait_for_timeout(180);activate("minus","126")
+                      step("forward-to-field");page.keyboard.press("Tab");wait("JSON.parse(miniUi()).focusPath.includes('field')")
                       r["cycles"]+=1
-                  # Deliberate keyboard editing remains supported even when auto-selection is disabled.
-                  type_value("135");text("135")
-                  assert not blocked and not errors and not downloads and not ui()["errors"]
-                  shot("after")
-                  r["verdict"]="PASS"
+                  type_value("135")
+                  step("complete");assert not blocked and not errors and not downloads and not ui()["errors"]
+                  mode(*snapshot("complete"));shot("after");r["verdict"]="PASS"
               except Exception as exc:
-                  r["error"]=str(exc)
-                  try:snap("failure");shot("failure")
-                  except Exception:pass
-                  print("D22_MINIMAL_FAIL",r["case"],r.get("attemptedCycle"),str(exc),flush=True)
+                  r["error"]=str(exc);r["traceback"]=traceback.format_exc()
+                  try:snapshot("failure");shot("failure")
+                  except Exception as capture:r["captureError"]=str(capture)
+                  print("STOCK_FAIL",r["case"],r["stage"],r.get("attemptedCycle"),str(exc),flush=True)
               finally:
                   r.update(blocked=blocked,pageErrors=errors,downloads=downloads)
                   (PROOF/"matrix.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2))
                   ctx.close()
-              print("D22_MINIMAL_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
+              print("STOCK_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
           
           def main():
-              cases=[(lang,w,h,False,i) for i in range(1,6) for lang in ("fr","ar") for w,h in ((768,1024),(1280,900))]
-              # Mobile and 200% smoke in the same diagnostic, never product qualification.
-              cases += [(lang,w,h,large,1) for lang in ("fr","ar") for w,h in ((390,844),(768,1024),(1280,900)) for large in (False,True) if w==390 or large]
+              cases=[(rtl,w,h,i) for i in range(1,6) for rtl in (False,True) for w,h in ((768,1024),(1280,900))]
+              cases += [(rtl,390,844,i) for i in (1,2) for rtl in (False,True)]
               with sync_playwright() as pw:
                   browser=pw.chromium.launch()
                   try:
                       with serve(Path(os.environ["D4_AFTER_WEB"])) as origin:
-                          for case in cases: exercise(browser,origin,*case)
-                  finally: browser.close()
-              assert len(reports)==28
+                          for case in cases:exercise(browser,origin,*case)
+                  finally:browser.close()
+              assert len(reports)==24
               passed=sum(r["verdict"]=="PASS" and r["cycles"]==10 for r in reports)
-              print("D22_MINIMAL_RESULT",ARM,SHA,f"{passed}/28",sum(r["cycles"] for r in reports),"/280 cycles",flush=True)
-              assert passed==28,"Diagnostic observed failures, not release gate"
+              print("STOCK_RESULT",ARM,SHA,f"{passed}/24",sum(r["cycles"] for r in reports),"/240 cycles",flush=True)
+              assert passed==24,"Stock diagnostic failure; no release gate"
           if __name__=="__main__":main()
           PY
-          python3 -m py_compile "$RUNNER_TEMP/d22-minimal.py"
-          PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-minimal.py"
+          python3 -m py_compile "$RUNNER_TEMP/d22-stock.py"
+          PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-stock.py"
       - name: Preserve browser evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-local-traversal-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-stock-flutter-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
