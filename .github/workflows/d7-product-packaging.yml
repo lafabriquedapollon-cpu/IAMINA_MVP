@@ -1,146 +1,257 @@
-name: D7 macOS Intel WebKit isolation preflight
+name: D7 isolated Linux WebKit display comparison
 on:
   push:
     branches: [qa/d7-product-packaging]
 permissions:
   contents: read
 jobs:
-  isolation-preflight:
-    runs-on: macos-15-intel
-    timeout-minutes: 25
+  packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      SOURCE: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Install pinned synthetic browser harness
+      - name: Compile exact unmodified offline demo package
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/d7-mac-proof"
-          sw_vers > "$RUNNER_TEMP/d7-mac-proof/os.txt"
-          uname -m >> "$RUNNER_TEMP/d7-mac-proof/os.txt"
-          python -m venv "$RUNNER_TEMP/d7-mac-venv"
-          "$RUNNER_TEMP/d7-mac-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/d7-mac-browsers" "$RUNNER_TEMP/d7-mac-venv/bin/python" -m playwright install webkit
-      - name: Prove confinement on synthetic local canaries only
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git hash-object frontend/vercel_build.sh)" = e39bfa12acb5aff5873ede013fb727aee304b59c
+          test "$(git hash-object frontend/web/flutter_bootstrap.js)" = 7a3e7054028c4786d94a1e5be5f0a8a87b5fd1e5
+          mkdir -p "$RUNNER_TEMP/d7-package-proof"
+          printf '%s\n' "$SOURCE" > "$RUNNER_TEMP/d7-package-proof/source.txt"
+          cd frontend
+          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" bash vercel_build.sh 2>&1 | tee "$RUNNER_TEMP/d7-package-proof/build.log"
+          /tmp/flutter-3.41.7/bin/flutter gen-l10n
+          cd ..
+          git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
+          /tmp/flutter-3.41.7/bin/flutter --version --machine > "$RUNNER_TEMP/d7-package-proof/sdk.json"
+          git -C /tmp/flutter-3.41.7 rev-parse HEAD > "$RUNNER_TEMP/d7-package-proof/sdk-head.txt"
+          mv frontend/build/web "$RUNNER_TEMP/d7-product-package"
+      - name: Inspect exact package without executing legacy entrypoint
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/d7-mac-preflight.py" <<'PY'
-          import os,sys,json,pathlib,socket,threading,http.server,subprocess,re,errno,hashlib,ipaddress,time
-          from PIL import Image
-          from playwright.sync_api import sync_playwright
-          p=pathlib.Path(os.environ["RUNNER_TEMP"]); proof=p/"d7-mac-proof"
-          def write(name,data):
-              (proof/name).write_text(json.dumps(data,indent=2,ensure_ascii=False))
-          def probe(host,port):
-              try:
-                  with socket.create_connection((host,port),timeout=3):
-                      return {"connected":True}
-              except OSError as e:
-                  return {"connected":False,"errno":e.errno,"error":str(e)}
-          if len(sys.argv)>1 and sys.argv[1]=="socket-probe":
-              print(json.dumps([probe(h,v) for h,v in json.loads(sys.argv[2])]))
-              sys.exit(0)
-          if len(sys.argv)>1 and sys.argv[1]=="sandboxed":
-              cfg=json.loads(sys.argv[2]); addresses=cfg["addresses"]
-              direct=[probe(h,v) for h,v in addresses]
-              child=json.loads(subprocess.check_output([sys.executable,__file__,"socket-probe",json.dumps(addresses)],text=True,timeout=15))
-              report={"direct":direct,"child":child,"scope":"synthetic only; no IAMINA checkout or runtime"}
-              write("sandboxed.json",report)
-              def valid(a):
-                  return a[0]["connected"] and all(not x["connected"] and x.get("errno") in (errno.EPERM,errno.EACCES) for x in a[1:])
-              assert valid(direct) and valid(child),"process confinement not proven"
-              with sync_playwright() as pw:
-                  browser=pw.webkit.launch()
-                  try:
-                      ctx=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
-                      page=ctx.new_page()
-                      events=[]; failures=[]; errors=[]
-                      page.on("request",lambda r:events.append(r.url))
-                      page.on("requestfailed",lambda r:failures.append({"url":r.url,"failure":r.failure}))
-                      page.on("pageerror",lambda e:errors.append(str(e)))
-                      page.goto(cfg["origin"],wait_until="load",timeout=20000)
-                      page.wait_for_function("typeof window.controlResult === 'object'",timeout=10000)
-                      report["browserVersion"]=browser.version
-                      report["graphicsReadback"]=page.evaluate("window.controlResult")
-                      f=proof/"webkit-initial-no-interaction.png"
-                      page.screenshot(path=str(f),animations="disabled",timeout=15000)
-                      with Image.open(f) as im:
-                          rgb=im.convert("RGB");assert rgb.size==(390,844)
-                          report["pixels"]={"html":rgb.getpixel((30,60)),"canvas2d":rgb.getpixel((98,158)),"webgl":rgb.getpixel((98,286))}
-                      report["image"]={"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[390,844]}
-                      # No route interception: synthetic local destinations only.
-                      urls=cfg["canaryUrls"]
-                      report["browserCanaries"]=page.evaluate("""async urls => {const results=[];for(const url of urls){try{await fetch(url,{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(4000)});results.push({url,resolved:true});}catch(e){results.push({url,resolved:false,error:String(e)});}}return results;}""",urls)
-                      report["requests"]=events
-                      report["requestFailures"]=failures
-                      report["pageErrors"]=errors
-                      report["browserCanaryPass"]=all(not x["resolved"] for x in report["browserCanaries"]) and all(any(y["url"]==u for y in failures) for u in urls)
-                      report["graphicsPass"]=report["pixels"]["html"]==(10,120,190) and report["pixels"]["canvas2d"]==(220,40,70) and all(abs(a-b)<=2 for a,b in zip(report["pixels"]["webgl"],(26,179,51))) and report["graphicsReadback"].get("webgl")==True and report["graphicsReadback"].get("glError")==0
-                      write("sandboxed.json",report)
-                      assert report["browserCanaryPass"],"browser canary confinement not proven"
-                      assert not errors,errors
-                  finally:browser.close()
-              sys.exit(0)
-          route=subprocess.check_output(["/sbin/route","-n","get","default"],text=True)
-          interface=re.search(r"interface:\s*(\S+)",route)
-          assert interface,"no default interface for local canary"
-          local_ip=subprocess.check_output(["/usr/sbin/ipconfig","getifaddr",interface.group(1)],text=True).strip()
-          ip=ipaddress.ip_address(local_ip)
-          assert ip.version==4 and not ip.is_loopback and not ip.is_unspecified
-          html=b"""<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:white;color:#111}canvas{display:block;margin:8px}</style></head><body><div style="width:150px;height:90px;background:rgb(10,120,190)">HTML control</div><canvas id="two" width="180" height="120"></canvas><canvas id="gl" width="180" height="120"></canvas><script>const out={};const c=document.querySelector('#two');const x=c.getContext('2d');if(x){x.fillStyle='rgb(220,40,70)';x.fillRect(0,0,180,120);out.two=Array.from(x.getImageData(90,60,1,1).data);}const g=document.querySelector('#gl').getContext('webgl',{preserveDrawingBuffer:true});out.webgl=!!g;if(g){g.clearColor(0.1,0.7,0.2,1);g.clear(g.COLOR_BUFFER_BIT);g.finish();const pixel=new Uint8Array(4);g.readPixels(90,60,1,1,g.RGBA,g.UNSIGNED_BYTE,pixel);out.gl=Array.from(pixel);out.glError=g.getError();out.renderer=g.getParameter(g.RENDERER);}window.controlResult=out;</script></body></html>"""
-          hits=[]; lock=threading.Lock()
-          class Handler(http.server.BaseHTTPRequestHandler):
-              def do_GET(self):
-                  with lock:hits.append({"fixture":self.server.fixture,"path":self.path})
-                  body=html if self.server.fixture=="allowed" and self.path=="/" else b"synthetic canary"
-                  self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
-              def log_message(self,*args):pass
-          class Server(http.server.ThreadingHTTPServer):
-              def get_request(self):
-                  conn,addr=super().get_request()
-                  with lock:hits.append({"fixture":self.fixture,"connection":True})
-                  return conn,addr
-          servers=[]
-          for host,name in [("127.0.0.1","allowed"),("127.0.0.1","wrong-port"),(local_ip,"non-loopback")]:
-              srv=Server((host,0),Handler);srv.fixture=name;servers.append(srv)
-              threading.Thread(target=srv.serve_forever,daemon=True).start()
-          try:
-              addresses=[[s.server_address[0],s.server_address[1]] for s in servers]
-              baseline=[probe(h,v) for h,v in addresses]
-              assert all(x["connected"] for x in baseline),baseline
-              deadline=time.monotonic()+3
-              while time.monotonic()<deadline:
-                  with lock:
-                      if sum(x.get("connection",False) for x in hits)>=3:break
-                  time.sleep(.05)
-              with lock:
-                  assert sum(x.get("connection",False) for x in hits)>=3
-                  hits.clear()
-              port=addresses[0][1]
-              profile=proof/"loopback-port-only.sb"
-              profile.write_text(f'(version 1)\n(allow default)\n(deny network*)\n(allow network-outbound (remote ip "localhost:{port}"))\n')
-              origin=f"http://127.0.0.1:{port}"
-              cfg={"origin":origin,"addresses":addresses,"canaryUrls":[f"http://{h}:{v}/canary" for h,v in addresses[1:]]}
-              write("host-baseline.json",{"addresses":addresses,"baseline":baseline,"interface":interface.group(1)})
-              env={k:os.environ[k] for k in ("HOME","PATH","TMPDIR","RUNNER_TEMP","PLAYWRIGHT_BROWSERS_PATH") if k in os.environ}
-              command=["/usr/bin/sandbox-exec","-f",str(profile),sys.executable,__file__,"sandboxed",json.dumps(cfg)]
-              completed=subprocess.run(command,env=env,capture_output=True,text=True,timeout=180)
-              (proof/"sandbox-stdout.txt").write_text(completed.stdout)
-              (proof/"sandbox-stderr.txt").write_text(completed.stderr)
-              with lock:observed=list(hits)
-              denied_hits=[x for x in observed if x["fixture"]!="allowed"]
-              write("host-verdict.json",{"exitCode":completed.returncode,"hits":observed,"canaryHits":denied_hits,"preflightPass":completed.returncode==0 and not denied_hits,"scope":"IPv4 local canary evidence only; not a formal equivalent to Linux namespace"})
-              assert completed.returncode==0 and not denied_hits,"HOLD: macOS confinement not demonstrated; no product execution"
-              print("D7_MAC_SYNTHETIC_PREFLIGHT_PASS",flush=True)
-          finally:
-              for srv in servers:srv.shutdown();srv.server_close()
+          python - <<'PY'
+          import os,pathlib,json,re,hashlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          root=p/"d7-product-package"; proof=p/"d7-package-proof"
+          sdk=json.loads((proof/"sdk.json").read_text())
+          assert sdk["frameworkVersion"]=="3.41.7" and sdk["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7",sdk
+          sw=(root/"iamina_service_worker.js").read_text()
+          raw=(root/"flutter_bootstrap.js").read_text()
+          paths=re.findall(r"'(\./[^']*)'",sw.split("const PRECACHE = [",1)[1].split("];",1)[0])
+          missing=[x for x in paths if x!="./" and not (root/x[2:]).is_file()]
+          icons=[x["src"] for x in json.loads((root/"manifest.json").read_text())["icons"]]
+          missing_icons=[x for x in icons if not (root/x).is_file()]
+          files=[{"path":str(f.relative_to(root)),"bytes":f.stat().st_size,"sha256":hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(root.rglob("*")) if f.is_file()]
+          report={"source":os.environ["SOURCE"],"sdk":sdk,"scope":"compiled offline-demo product; not executed","files":files,"missingPrecache":missing,"missingIcons":missing_icons,"loaderDefault":"_flutter.loader.load();" in raw,"localEngineFontFallbackDir":(root/"assets/engine-font-fallback").is_dir()}
+          (proof/"product-package.json").write_text(json.dumps(report,indent=2))
+          print("D7_PRODUCT_PACKAGE_OBSERVED",len(files),"missing precache",missing,"missing icons",missing_icons,"default loader",report["loaderDefault"],"fallback dir",report["localEngineFontFallbackDir"],flush=True)
+          assert not missing and not missing_icons
+          for name in ("main.dart.js","index.html","flutter_bootstrap.js","iamina_service_worker.js","assets/assets/fonts/NotoSansArabic.ttf","assets/assets/fonts/NotoSansSymbols.ttf"):
+              assert (root/name).is_file() and (root/name).stat().st_size>0,name
           PY
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/d7-mac-browsers" "$RUNNER_TEMP/d7-mac-venv/bin/python" "$RUNNER_TEMP/d7-mac-preflight.py"
-      - name: Preserve synthetic preflight evidence
+      - name: Build separate guest-only entry with same SDK and asset options
+        run: |
+          set -euo pipefail
+          cd frontend
+          env -i HOME="$HOME" PATH="/tmp/flutter-3.41.7/bin:$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true --dart-define=IAMINA_D2_GUEST_CANDIDATE=true
+          cd ..
+          git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
+          mv frontend/build/web "$RUNNER_TEMP/d7-guest-package"
+          python - <<'PY'
+          import os,pathlib,json,hashlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          a,b=p/"d7-product-package",p/"d7-guest-package"
+          sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
+          names=["index.html","flutter_bootstrap.js","iamina_service_worker.js","manifest.json","assets/assets/fonts/NotoSansArabic.ttf","assets/assets/fonts/NotoSansSymbols.ttf"]
+          comparison=[{"path":n,"product":sha(a/n),"guest":sha(b/n)} for n in names]
+          (p/"d7-package-proof"/"guest-asset-comparison.json").write_text(json.dumps(comparison,indent=2))
+          PY
+      - name: Install pinned browser harness
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/d7-venv"
+          "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps webkit
+          command -v Xvfb
+          command -v xvfb-run
+          command -v xauth
+      - name: Compare isolated WebKit headless and Xvfb initial render
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/d7-guest.py" <<'PY'
+          import os,pathlib,json,threading,hashlib,http.server,functools,subprocess,time,sys
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          p=pathlib.Path(os.environ["RUNNER_TEMP"]); proof=p/"d7-package-proof"
+          interfaces=json.loads(subprocess.check_output(["ip","-j","link","show"]))
+          assert {i["ifname"] for i in interfaces}=={"lo"},interfaces
+          routes=subprocess.check_output(["ip","route","show"],text=True)
+          routes6=subprocess.check_output(["ip","-6","route","show"],text=True)
+          assert not routes.strip() and not routes6.strip(),(routes,routes6)
+          mode=sys.argv[1]
+          assert mode in ("headless","xvfb")
+          assert bool(os.environ.get("DISPLAY"))==(mode=="xvfb")
+          if mode=="xvfb":assert os.environ["DISPLAY"].startswith(":")
+          (proof/("network-isolation-"+mode+".json")).write_text(json.dumps({"interfaces":interfaces,"routes":routes,"routes6":routes6,"display":os.environ.get("DISPLAY"),"mode":mode},indent=2))
+          root=p/"d7-guest-package"
+          server_events=[]
+          # Static synthetic control, served from a distinct path; does not alter the guest package.
+          control_html=b"""<!doctype html><html><head><meta charset="utf-8"><title>Graphics control</title><style>body{margin:0;background:#fff;color:#111}canvas{display:block;margin:8px}</style></head><body><div id="html" style="width:150px;height:90px;background:rgb(10,120,190)">HTML control</div><canvas id="two" width="180" height="120"></canvas><canvas id="gl" width="180" height="120"></canvas><script>
+          const out={};const c=document.querySelector('#two');const x=c.getContext('2d');if(x){x.fillStyle='rgb(220,40,70)';x.fillRect(0,0,180,120);out.two=Array.from(x.getImageData(90,60,1,1).data);}
+          const g=document.querySelector('#gl').getContext('webgl',{preserveDrawingBuffer:true});out.webgl=!!g;if(g){g.clearColor(0.1,0.7,0.2,1);g.clear(g.COLOR_BUFFER_BIT);g.finish();const pixel=new Uint8Array(4);g.readPixels(90,60,1,1,g.RGBA,g.UNSIGNED_BYTE,pixel);out.gl=Array.from(pixel);out.glError=g.getError();out.renderer=g.getParameter(g.RENDERER);out.version=g.getParameter(g.VERSION);}window.controlResult=out;
+          </script></body></html>"""
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  if urlsplit(self.path).path=="/__d7_graphics_control":
+                      self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Length",str(len(control_html)));self.end_headers();self.wfile.write(control_html);return
+                  if urlsplit(self.path).path.startswith("/api/"):
+                      self.send_error(403);return
+                  super().do_GET()
+              def log_request(self,code="-",size="-"):
+                  server_events.append({"path":self.path.split("?")[0],"status":str(code),"size":str(size)})
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          origin=f"http://127.0.0.1:{server.server_port}"
+          snapshot_js="""() => {
+            const nodes=[]; const roots=[document];
+            for(let i=0;i<roots.length&&i<30;i++){
+              for(const e of roots[i].querySelectorAll('*')){
+                if(e.shadowRoot)roots.push(e.shadowRoot);
+                if(/^(flutter-view|flt-|canvas)/i.test(e.localName) && nodes.length<180){
+                  const r=e.getBoundingClientRect();
+                  nodes.push({tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent?.slice(0,250),rect:[r.x,r.y,r.width,r.height]});
+                }
+              }
+            }
+            return {ready:document.readyState,url:location.origin,language:navigator.language,bodyText:document.body?.innerText?.slice(0,1000),nodes,resources:performance.getEntriesByType('resource').slice(0,150).map(e=>({name:e.name.split('?')[0],duration:e.duration,size:e.transferSize})),wasm:typeof WebAssembly,webgl:typeof WebGLRenderingContext};
+          }"""
+          results=[]
+          def save(row):
+              (proof/(row["engine"]+"-diagnostic.json")).write_text(json.dumps(row,ensure_ascii=False,indent=2))
+          try:
+              with sync_playwright() as pw:
+                  for engine in ("webkit-"+mode,):
+                      t=time.monotonic()
+                      row={"engine":engine,"source":os.environ["SOURCE"],"scope":"guest only; diagnostic collection, not certification","viewport":[390,844],"locale":"fr-FR","blocked":[],"console":[],"pageErrors":[],"requestFailures":[],"responses":[],"snapshots":[],"frames":[],"harnessErrors":[],"semanticActivation":"not attempted","functional":"NOT_PROVEN"}
+                      browser=None;ctx=None;page=None
+                      stamp=lambda:round(time.monotonic()-t,3)
+                      def event(key,record):
+                          row[key].append({"t":stamp(),**record})
+                      def snap(stage):
+                          event("snapshots",{"stage":stage,"dom":page.evaluate(snapshot_js)})
+                          f=proof/(engine+"-"+stage+".png")
+                          page.screenshot(path=str(f),animations="disabled",timeout=15000)
+                          with Image.open(f) as im:
+                              im.load();assert im.size==(390,844),im.size
+                              colors=len(im.getcolors(maxcolors=390*844))
+                          row["frames"].append({"stage":stage,"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[390,844],"colors":colors})
+                          save(row)
+                      try:
+                          browser=pw.webkit.launch(headless=(mode=="headless"))
+                          row["browserVersion"]=browser.version
+                          row["mode"]=mode
+                          ctx=browser.new_context(viewport={"width":390,"height":844},locale="fr-FR",service_workers="block")
+                          def route(r):
+                              u=urlsplit(r.request.url)
+                              allowed=(r.request.url.startswith(origin+"/") and r.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data")
+                              if allowed:r.continue_()
+                              else:event("blocked",{"url":r.request.url.split("?")[0],"method":r.request.method});r.abort()
+                          ctx.route("**/*",route)
+                          page=ctx.new_page()
+                          page.on("console",lambda m:event("console",{"type":m.type,"text":m.text[:1500]}))
+                          page.on("pageerror",lambda e:event("pageErrors",{"error":str(e)}))
+                          page.on("requestfailed",lambda r:event("requestFailures",{"url":r.url.split("?")[0],"failure":r.failure}))
+                          page.on("response",lambda r:event("responses",{"url":r.url.split("?")[0],"status":r.status,"mime":r.headers.get("content-type","")}))
+                          page.goto(origin,wait_until="domcontentloaded",timeout=45000)
+                          snap("initial")
+                          try:
+                              page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
+                              row["viewAttached"]=True
+                          except Exception as e:row["viewAttached"]=False;row["viewWaitError"]=repr(e)
+                          page.wait_for_timeout(2000)
+                          snap("before")
+                          page.wait_for_timeout(8000)
+                          snap("pre-keyboard")
+                          row["initialNonMonochrome"]=next(f["colors"] for f in row["frames"] if f["stage"]=="pre-keyboard")>1
+                          row["initialEarlyNonMonochrome"]=next(f["colors"] for f in row["frames"] if f["stage"]=="before")>1
+                          placeholder=page.locator("flt-semantics-placeholder").first
+                          try:
+                              placeholder.wait_for(state="attached",timeout=8000)
+                              row["placeholderBefore"]=placeholder.evaluate("(e)=>({html:e.outerHTML.slice(0,1200),rect:e.getBoundingClientRect().toJSON()})")
+                              row["keyboardTrace"]=[]
+                              # Observe actual focused element across open shadow roots.
+                              focus_js="""() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?{tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),tabIndex:e.tabIndex}:null}"""
+                              for i in range(12):
+                                  page.keyboard.press("Tab")
+                                  focus=page.evaluate(focus_js)
+                                  row["keyboardTrace"].append({"key":"Tab","focus":focus})
+                                  if focus and focus["tag"]=="flt-semantics-placeholder" and focus["label"]=="Enable accessibility":
+                                      page.keyboard.press("Enter")
+                                      row["keyboardTrace"].append({"key":"Enter","focus":page.evaluate(focus_js)})
+                                      row["semanticActivation"]="real Tab/Enter on observed accessibility button"
+                                      break
+                              else:row["semanticActivation"]="placeholder not reached by Tab"
+                          except Exception as e:row["semanticActivation"]="not completed";row["activationError"]=repr(e)
+                          page.wait_for_timeout(1500)
+                          snap("after")
+                          # No forced activation or changes to product DOM/JS.
+                          expected="Aucune donnée personnelle affichée."
+                          row["expectedTextCount"]=page.get_by_text(expected,exact=True).count()
+                          row["expectedAriaCount"]=page.get_by_label(expected,exact=True).count()
+                          row["ariaSnapshot"]=page.locator("body").aria_snapshot(timeout=5000)[:18000]
+                          row["semanticsObserved"]=bool(row["expectedTextCount"] or row["expectedAriaCount"] or expected in row["ariaSnapshot"])
+                          row["renderObserved"]=next(f["colors"] for f in row["frames"] if f["stage"]=="after")>1
+                          row["functional"]="PASS_TARGETED" if row["semanticsObserved"] and row["renderObserved"] and row["semanticActivation"].startswith("real Tab/Enter") and not row["blocked"] and not row["pageErrors"] and not row["requestFailures"] and not any(r["status"]>=400 for r in row["responses"]) else "NOT_PROVEN"
+                          # Separate page, identical browser context and network confinement.
+                          page.goto(origin+"/__d7_graphics_control",wait_until="load",timeout=15000)
+                          page.wait_for_function("typeof window.controlResult === 'object'",timeout=5000)
+                          row["graphicsControl"]=page.evaluate("window.controlResult")
+                          snap("graphics")
+                          f=proof/(engine+"-graphics.png")
+                          with Image.open(f) as im:
+                              rgb=im.convert("RGB")
+                              row["graphicsPixels"]={"html":rgb.getpixel((30,60)),"canvas2d":rgb.getpixel((98,158)),"webgl":rgb.getpixel((98,286))}
+                          row["graphicsControl"]["htmlScreenshotPass"]=row["graphicsPixels"]["html"]==(10,120,190)
+                          row["graphicsControl"]["canvas2dScreenshotPass"]=row["graphicsPixels"]["canvas2d"]==(220,40,70)
+                          row["graphicsControl"]["webglScreenshotPass"]=all(abs(a-b)<=2 for a,b in zip(row["graphicsPixels"]["webgl"],(26,179,51)))
+                          row["initialRenderVerdict"]="NON_MONOCHROME" if row["initialNonMonochrome"] else "MONOCHROME"
+                          row["graphicsPass"]=all(row["graphicsControl"].get(k,False) for k in ("htmlScreenshotPass","canvas2dScreenshotPass","webglScreenshotPass")) and row["graphicsControl"].get("glError")==0
+                          row["initialAndGraphicsCandidate"]=row["initialNonMonochrome"] and row["graphicsPass"] and row["functional"]=="PASS_TARGETED"
+                          save(row)
+                      except Exception as e:
+                          row["harnessErrors"].append(repr(e))
+                      finally:
+                          row["collectionComplete"]=all(k in [f["stage"] for f in row["frames"]] for k in ("initial","before","pre-keyboard","after","graphics")) and "graphicsControl" in row
+                          save(row);results.append(row)
+                          if ctx:ctx.close()
+                          if browser:browser.close()
+          finally:
+              server.shutdown()
+              (proof/("server-requests-"+mode+".json")).write_text(json.dumps(server_events,indent=2))
+              (proof/("diagnostic-summary-"+mode+".json")).write_text(json.dumps([{"engine":r["engine"],"collectionComplete":r["collectionComplete"],"functional":r["functional"],"blocked":len(r["blocked"]),"requestFailures":len(r["requestFailures"]),"harnessErrors":r["harnessErrors"]} for r in results],indent=2))
+          print("D7_KEYBOARD_GRAPHICS_DIAGNOSTIC",[(r["engine"],r["collectionComplete"],r["functional"]) for r in results],flush=True)
+          assert len(results)==1 and all(r["collectionComplete"] for r in results),"diagnostic incomplete"
+          assert not any(r["blocked"] for r in results),"external or prohibited request attempted"
+          PY
+          # Isolate both browser and private X server from all non-loopback networking.
+          # Fresh mount namespace hides host display sockets; Xvfb only uses a private UNIX socket.
+          for mode in headless xvfb; do
+            sudo unshare --net --mount --propagation private -- bash -c 'set -euo pipefail; ip link set lo up; mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix; exec runuser -u "$1" -- env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY HOME="$2" RUNNER_TEMP="$3" SOURCE="$4" bash -c '"'"'set -euo pipefail; if [ "$1" = xvfb ]; then exec xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" "$RUNNER_TEMP/d7-venv/bin/python" "$RUNNER_TEMP/d7-guest.py" xvfb; else exec "$RUNNER_TEMP/d7-venv/bin/python" "$RUNNER_TEMP/d7-guest.py" headless; fi'"'"' _ "$5"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$SOURCE" "$mode"
+          done
+      - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-mac-isolation-preflight-proof
-          path: ${{ runner.temp }}/d7-mac-proof
+          name: d7-product-packaging-proof
+          path: ${{ runner.temp }}/d7-package-proof
           retention-days: 14
           if-no-files-found: error
