@@ -1,0 +1,687 @@
+name: D7 isolated preference UI preflight
+on:
+  push:
+    branches: [qa/d7-preferences-ui]
+permissions:
+  contents: read
+jobs:
+  links:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+      D7_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest exact candidate and pinned SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Extend existing fixture for UI preferences only
+        run: |
+          set -euo pipefail
+          test "$(git hash-object frontend/tool/d7_route_probe.dart)" = c888cf7d262c553fd1907aa7a9dfcc8d37b21c8b
+          test "$(git hash-object frontend/tool/d7_route_probe.py)" = f90991b64a50063658e355eea8ecd8d1b2ebd3ac
+          mkdir -p "$RUNNER_TEMP/d7-route-proof"
+          cat > frontend/tool/d7_route_probe.dart <<'DART'
+          // D7 candidate fixture, test-only. No runtime admission or remote service.
+          import 'dart:convert';
+          import 'dart:js_interop';
+          import 'package:amina/services/locale_preference_service.dart';
+          import 'package:amina/features/auth/onboarding_chat_screen.dart';
+          import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+          import 'package:amina/core/theme/amina_visual_language.dart';
+          import 'package:amina/core/theme/app_theme.dart';
+          import 'package:amina/data/drift/database.dart';
+          import 'package:amina/data/drift/patient_vault_scope.dart';
+          import 'package:amina/data/drift/patient_treatment_declaration_store.dart';
+          import 'package:amina/features/profile/profile_screen.dart';
+          import 'package:amina/l10n/app_localizations.dart';
+          import 'package:amina/services/api_client.dart';
+          import 'package:amina/services/auth_service.dart';
+          import 'package:amina/services/modules_provider.dart';
+          import 'package:amina/routes/app_router.dart';
+          import 'package:go_router/go_router.dart';
+          import 'package:amina/services/consent_service.dart';
+          import 'package:amina/services/app_lock_service.dart';
+          import 'package:drift/drift.dart' as drift;
+          import 'package:drift/wasm.dart';
+          import 'package:flutter/material.dart';
+          import 'package:flutter/rendering.dart';
+          import 'package:provider/provider.dart';
+          import 'package:sqlite3/wasm.dart';
+          
+          @JS('d7Mount')
+          external set _mount(JSFunction f);
+          @JS('d7Ui')
+          external set _ui(JSFunction f);
+          @JS('d7Read')
+          external set _read(JSFunction f);
+          
+          // Synthetic state is confined to this executable, never the product entrypoint.
+          class FixtureAuth extends AuthService {
+            @override bool get isInitialized => true;
+            @override bool get isAuthenticated => true;
+            @override bool get isAnonymous => false;
+            @override bool get isAuditSession => false;
+            @override bool get hasRemoteApiCredential => false;
+          }
+          class FixtureLock extends AppLockService {
+            @override bool get isInitialized => true;
+            @override bool get isConfigured => true;
+            @override bool get isUnlocked => true;
+            @override bool get isExplicitlySkipped => false;
+            @override bool get recoveryRequired => false;
+          }
+          late AppDatabase db;
+          late GoRouter router;
+          late LocalePreferenceService prefs;
+          const preferenceStorage = FlutterSecureStorage();
+          const preferenceScope = 'd7_ui_qa_synthetic';
+          @JS('d7Prefs')
+          external set _prefs(JSFunction f);
+          final errors = <String>[];
+          
+          Future<void> mount(bool arabic, bool large) async {
+            final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
+            sqlite.registerVirtualFileSystem(InMemoryFileSystem(), makeDefault: true);
+            db = AppDatabase.testPatientVault(
+              WasmDatabase(sqlite3: sqlite, path: '/synthetic-d7.sqlite'),
+              PatientVaultScope.nativeDjango(900001),
+            );
+            await db.into(db.patientProfiles).insert(PatientProfilesCompanion.insert(
+              userId: const drift.Value(900001),
+              preferredLanguage: drift.Value(arabic ? 'ar' : 'fr'),
+              updatedAt: DateTime.utc(2026, 11, 1),
+              diabetesType: const drift.Value('type2'),
+              treatment: const drift.Value('tablets'),
+              unitPreference: const drift.Value('mg/dL'),
+            ));
+            await PatientTreatmentDeclarationStore(db).write(
+              state: 'declared', codes: ['oral_meds'],
+            );
+            final auth = FixtureAuth();
+            final consent = ConsentService()
+              ..seedInitialProfile((await db.getProfileForLocalUserId(900001))!);
+            final lock = FixtureLock();
+            final api = ApiClient(authService: auth,
+                baseUrl: Uri.base.origin,
+                canUsePatientSyncTransport: () => false);
+            prefs = LocalePreferenceService(api, storage: preferenceStorage, systemLocale: Locale(arabic ? 'ar' : 'fr'));
+            await prefs.bindCountryScope(preferenceScope);
+            await prefs.setExperience(language: arabic ? 'ar' : 'fr', country: 'MA', tone: 'neutral');
+            router = createAppRouterHolder(authService: auth, consentService: consent,
+                appLockService: lock).router;
+            router.go('/profile?probe=alias');
+            final base = AminaVisualLanguage.harmonize(AminaTheme.light);
+            final family = arabic ? 'NotoSansArabic' : 'Inter';
+            runApp(MultiProvider(
+              providers: [
+                Provider<AppDatabase>.value(value: db),
+                ChangeNotifierProvider<LocalePreferenceService>.value(value: prefs),
+                Provider<ApiClient>.value(value: api),
+                ChangeNotifierProvider<AuthService>.value(value: auth),
+                ChangeNotifierProvider<ConsentService>.value(value: consent),
+                ChangeNotifierProvider<AppLockService>.value(value: lock),
+                ChangeNotifierProvider<ModulesProvider>.value(value: ModulesProvider(api)),
+                Provider<PatientProfileData?>.value(value: null),
+              ],
+              child: Consumer<LocalePreferenceService>(builder: (context, preference, _) => MaterialApp.router(
+                routerConfig: router,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
+                  child: child!,
+                ),
+                debugShowCheckedModeBanner: false,
+                theme: base.copyWith(
+                  textTheme: base.textTheme.apply(fontFamily: preference.locale.languageCode == 'ar' ? 'NotoSansArabic' : 'Inter',
+                      fontFamilyFallback: kOfflineFontFallbacks),
+                  primaryTextTheme: base.primaryTextTheme.apply(fontFamily: preference.locale.languageCode == 'ar' ? 'NotoSansArabic' : 'Inter',
+                      fontFamilyFallback: kOfflineFontFallbacks),
+                ),
+                locale: preference.locale,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+              )),
+            ));
+          }
+          
+          Map<String, Object?> inspectUi() {
+            final output = <String, Object?>{'errors': List<String>.of(errors),
+              'uri': router.routeInformationProvider.value.uri.toString(),
+              'navSettings': 0, 'navProfile': 0, 'settingsSelected': false,
+              'readableLabels': <String, Object?>{}, 'subtitles': <String, Object?>{}};
+            final keys = {
+              'profile-first-use', 'profile-medical-section', 'profile-iamina-section',
+              'profile-data-section', 'profile-account-section',
+              'profile-ramadan-section', 'profile-privacy-section',
+              'profile-notifications-section', 'profile-data-cgm',
+              'profile-notifications-inbox', 'mobile-nav-/settings',
+              'cgm-wizard-source-dexcom', 'amina-page-exit', 'onboarding-country-search', 'onboarding-sticky-start',
+            };
+            Map<String, Object?>? rect(Element element) {
+              final box = element.findRenderObject();
+              if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+              final p = box.localToGlobal(Offset.zero);
+              if (!p.dx.isFinite || !p.dy.isFinite) return null;
+              return {'x': p.dx, 'y': p.dy, 'w': box.size.width, 'h': box.size.height};
+            }
+            void visit(Element element, String? section) {
+              final widget = element.widget;
+              if (widget is OnboardingChatScreen) {
+                output['preferenceDirection'] = Directionality.of(element).name;
+              }
+              if (widget is Text && widget.data != null) {
+                final label = widget.data!;
+                if (const ['Langue et pays','اللغة والبلد','Français','العربية','France','فرنسا','Enregistrer','حفظ'].contains(label)) {
+                  Element? target;
+                  element.visitAncestorElements((ancestor) {
+                    final aw = ancestor.widget;
+                    if ((label == 'Langue et pays' || label == 'اللغة والبلد') && aw is InkWell) { target = ancestor; return false; }
+                    if ((label == 'Français' || label == 'العربية') && aw is ChoiceChip) { target = ancestor; return false; }
+                    if ((label == 'France' || label == 'فرنسا') && aw is MenuItemButton) { target = ancestor; return false; }
+                    if ((label == 'Enregistrer' || label == 'حفظ') && aw is FilledButton) { target = ancestor; return false; }
+                    return true;
+                  });
+                  if (target != null) {
+                    final bounds = rect(target!);
+                    if (bounds != null) output['text-'+label] = bounds;
+                  }
+                }
+              }
+              if (widget is DropdownMenu && widget.key == const Key('onboarding-country-search')) {
+                output['countryText'] = widget.controller?.text;
+              }
+              if (widget is ProfileScreen) {
+                output['direction'] = Directionality.of(element).name;
+                output['textScale'] = MediaQuery.textScalerOf(element).scale(10)/10;
+              }
+              if (widget is Semantics && widget.properties.button == true) {
+                final label = widget.properties.label;
+                if (const ['Paramètres','Settings','الإعدادات'].contains(label)) {
+                  output['navSettings'] = (output['navSettings'] as int) + 1;
+                  output['settingsSelected'] = widget.properties.selected == true;
+                  final bounds = rect(element);
+                  if (bounds != null) output['settingsNav'] = bounds;
+                }
+                if (const ['Profil','Profile','الملف الشخصي'].contains(label)) {
+                  output['navProfile'] = (output['navProfile'] as int) + 1;
+                }
+              }
+              // The actual profile scroll viewport, not a guessed header height.
+              if (widget is SingleChildScrollView && !output.containsKey('scrollViewport')) {
+                final bounds = rect(element);
+                if (bounds != null) output['scrollViewport'] = bounds;
+              }
+              final key = widget.key;
+              if (key is ValueKey<String> && key.value == 'd7-readable-bottom-nav') {
+                output['readableNav'] = rect(element);
+              }
+              if (key is ValueKey<String> && key.value.startsWith('mobile-nav-')) {
+                final bounds = rect(element);
+                if (bounds != null) output[key.value] = bounds;
+              }
+              if (widget is Text && key is ValueKey<String>) {
+                final paragraph = element.findRenderObject();
+                if (paragraph is RenderParagraph && paragraph.attached && paragraph.hasSize) {
+                  final text = widget.data ?? '';
+                  final wordLines = <int>[];
+                  for (final word in RegExp(r'\S+').allMatches(text)) {
+                    final boxes = paragraph.getBoxesForSelection(
+                      TextSelection(baseOffset: word.start, extentOffset: word.end));
+                    final tops = <double>[];
+                    for (final box in boxes) {
+                      if (!tops.any((top) => (top-box.top).abs() < 2)) tops.add(box.top);
+                    }
+                    wordLines.add(tops.length);
+                  }
+                  final info = {'text': widget.data, 'exceeded': paragraph.didExceedMaxLines,
+                    'maxLines': widget.maxLines, 'bounds': rect(element), 'wordLines': wordLines};
+                  if (key.value.startsWith('d7-readable-label-')) {
+                    (output['readableLabels'] as Map<String, Object?>)[key.value.substring(18)] = info;
+                  }
+                  if (key.value == 'd7-section-subtitle' && section != null) {
+                    (output['subtitles'] as Map<String, Object?>)[section] = info;
+                  }
+                }
+              }
+              if (key is ValueKey<String> && keys.contains(key.value)) {
+                section = key.value;
+                final bounds = rect(element);
+                if (bounds != null) output[section] = bounds;
+              }
+              if (section != null && widget is ListTile && !output.containsKey('$section-header')) {
+                final bounds = rect(element);
+                if (bounds != null) output['$section-header'] = bounds;
+              }
+              element.visitChildren((child) => visit(child, section));
+            }
+            final root = WidgetsBinding.instance.rootElement;
+            if (root != null) visit(root, null);
+            // Observe focus without invoking handlers or mutating the widget tree.
+            bool inTile = false;
+            FocusManager.instance.primaryFocus?.context?.visitAncestorElements((element) {
+              if (element.widget is ListTile) inTile = true;
+              final key = element.widget.key;
+              if (inTile && key is ValueKey<String> &&
+                  const {'profile-medical-section','profile-iamina-section',
+                    'profile-data-section','profile-privacy-section',
+                    'profile-notifications-section','profile-account-section'}.contains(key.value)) {
+                output['focusedHeader'] = key.value;
+                return false;
+              }
+              return true;
+            });
+            return output;
+          }
+          
+          Future<JSString> readState() async {
+            final rows = await db.select(db.patientProfiles).get();
+            final treatment = await PatientTreatmentDeclarationStore(db).read();
+            return jsonEncode({
+              'rows': rows.map((r) => r.toJson()).toList(),
+              'treatment': treatment == null ? null : {
+                'state': treatment.state, 'codes': treatment.codes,
+                'generation': treatment.localGeneration, 'sync': treatment.syncStatus,
+              },
+              'logs': await db.countLogs(),
+            }).toJS;
+          }
+          void main() {
+            WidgetsFlutterBinding.ensureInitialized();
+            FlutterError.onError = (details) {
+              errors.add(details.exceptionAsString());
+              FlutterError.presentError(details);
+            };
+            _mount = ((JSBoolean ar, JSBoolean large) =>
+                mount(ar.toDart, large.toDart).then((_) => true.toJS).toJS).toJS;
+            _ui = (() => jsonEncode(inspectUi()).toJS).toJS;
+            _read = (() => readState().toJS).toJS;
+            _prefs = (() => (() async => jsonEncode({
+              'language': prefs.locale.languageCode,
+              'country': prefs.country,
+              'storedLanguage': await preferenceStorage.read(key: 'iamina.ui_language'),
+              'storedCountry': await preferenceStorage.read(key: 'iamina.country.v1.' + preferenceScope),
+            }).toJS)().toJS).toJS;
+          }
+          DART
+          cat > frontend/tool/d7_route_probe.py <<'PY'
+          """Real product router and shell, synthetic auth only; text scale 100/200%."""
+          import hashlib
+          import base64
+          import tempfile
+          import traceback
+          import http.server
+          import json
+          import os
+          import re
+          from pathlib import Path
+          import threading
+          from functools import partial
+          from PIL import Image
+          from playwright.sync_api import sync_playwright
+          
+          ENGINE = os.environ["D7_ENGINE"]
+          SOURCE = os.environ["EXPECTED_SHA"]
+          BASELINE = SOURCE
+          PROOF = Path(os.environ["RUNNER_TEMP"]) / "d7-route-proof"
+          PROOF.mkdir(parents=True, exist_ok=True)
+          VIEWPORTS = [(390,844),(430,932),(768,1024),(1280,900)]
+          SECTIONS = ["profile-medical-section", "profile-iamina-section",
+                      "profile-data-section", "profile-privacy-section",
+                      "profile-notifications-section", "profile-account-section"]
+          
+          def exercise(browser, origin, locale, w, h, large, zoom_context=None):
+              result = dict(engine=ENGINE, source=SOURCE, productBaseline=BASELINE,
+                            locale=locale, viewport=[w,h], textScale=2 if large else 1, frames=[])
+              zoom = zoom_context is not None
+              case_id = f"{ENGINE}-{locale}-native-zoom" if zoom else f"{ENGINE}-{locale}-{w}x{h}-scale{2 if large else 1}"
+              result["caseId"] = case_id
+              folder = PROOF / "zoom" if zoom else PROOF
+              folder.mkdir(exist_ok=True)
+              ctx = zoom_context if zoom else browser.new_context(viewport={"width":w,"height":h},
+                                        device_scale_factor=1, has_touch=w<700,
+                                        locale={"fr":"fr-FR","ar":"ar-MA"}[locale], service_workers="block")
+              blocked, errors = [], []
+              def guard(route):
+                  url = route.request.url
+                  if (url.startswith(origin + "/") and
+                      not url.startswith(origin + "/forbidden-api") and
+                      not url.startswith(origin + "/api/") and
+                      route.request.method == "GET") or url.startswith(("blob:","data:")):
+                      route.continue_()
+                  else:
+                      blocked.append(url.split("?")[0])
+                      route.abort()
+              ctx.route("**/*", guard)
+              page = ctx.new_page()
+              downloads=[]
+              page.on("download",lambda d:downloads.append(d.suggested_filename))
+              if zoom:
+                  page.add_init_script("""(() => {
+                    if (location.origin === '"""+origin+"""' && 'serviceWorker' in navigator) {
+                      Object.defineProperty(navigator.serviceWorker, 'register', {
+                        value: () => Promise.reject(new Error('D7 isolated fixture: worker disabled'))
+                      });
+                    }
+                  })();""")
+              page.on("pageerror", lambda err: errors.append(str(err)))
+              cdp=ctx.new_cdp_session(page) if zoom else None
+              def metrics():return page.evaluate("()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio})")
+              stage = "boot"
+              def ui():
+                  return page.evaluate("JSON.parse(d7Ui())")
+              def shot(name):
+                  p = folder / f"{case_id}-{name}.png"
+                  assert re.fullmatch(r"[a-z0-9-]+\.png", p.name), p.name
+                  assert not p.exists(), f"Duplicate screenshot: {p.name}"
+                  m=metrics()
+                  if zoom:
+                      dom=page.evaluate("""()=>({documentWidth:document.documentElement.scrollWidth,
+                          views:[...document.querySelectorAll('flutter-view')].map(e=>{
+                          const r=e.getBoundingClientRect();return {x:r.x,w:r.width};})})""")
+                      assert dom["documentWidth"]<=m["width"]+2 and dom["views"],dom
+                      assert all(abs(v["x"])<=2 and abs(v["w"]-m["width"])<=2 for v in dom["views"]),dom
+                      for key,b in ui().items():
+                          if (key.startswith("mobile-nav-") or key.endswith("-header")) and isinstance(b,dict) and "x" in b:
+                              assert b["x"]>=-2 and b["x"]+b["w"]<=m["width"]+2,(key,b,m)
+                      p.write_bytes(base64.b64decode(cdp.send("Page.captureScreenshot",{
+                          "format":"png","fromSurface":True,"captureBeyondViewport":False})["data"],validate=True))
+                      result.setdefault("geometry",{})[name]=dict(metrics=m,dom=dom)
+                  else:
+                      page.screenshot(path=str(p), animations="disabled", timeout=15000)
+                  with Image.open(p) as image:
+                      target=[round(m["width"]*m["dpr"]),round(m["height"]*m["dpr"])] if zoom else [w,h]
+                      assert all(abs(a-b)<=2 for a,b in zip(image.size,target)),(image.size,target)
+                      assert len(image.convert("RGB").getcolors(image.width*image.height) or []) > 50
+                      size=list(image.size)
+                  result["frames"].append({"file":p.name,"size":size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()})
+              def header(section):
+                  return reach(section + "-header")
+              def reach(key):
+                  page.wait_for_function("key => Boolean(JSON.parse(d7Ui())[key])",arg=key,timeout=15000)
+                  for _ in range(30):
+                      state=ui()
+                      r=state[key]
+                      viewport=state["scrollViewport"]
+                      left=max(0,viewport["x"])
+                      top=max(0,viewport["y"])
+                      right=min(w,viewport["x"]+viewport["w"])
+                      bottom=min(h,viewport["y"]+viewport["h"])
+                      assert right>left and bottom>top, viewport
+                      x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                      if left+1 <= x <= right-1 and top+1 <= y <= bottom-1:
+                          return r
+                      cx,cy=(left+right)/2,(top+bottom)/2
+                      page.mouse.move(cx,cy)
+                      page.mouse.wheel(0, max(-400,min(400,y-cy)))
+                      page.wait_for_timeout(160)
+                  raise AssertionError(f"header not reachable {key}: {ui()[key]}")
+              def toggle(section):
+                  r=header(section)
+                  x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                  old=ui()[section]["h"]
+                  if w<700 and not zoom:
+                      page.touchscreen.tap(x,y)
+                  else:
+                      page.mouse.click(x,y)
+                  page.wait_for_function("([key, old]) => Math.abs(JSON.parse(d7Ui())[key].h-old)>20",
+                                         arg=[section,old],timeout=5000)
+                  page.wait_for_timeout(400)
+              try:
+                  page.goto(origin,wait_until="load")
+                  page.wait_for_function("typeof d7Mount === 'function'",timeout=60000)
+                  page.evaluate("([ar,large]) => d7Mount(ar,large)", [locale=="ar",large])
+                  page.wait_for_function("""() => {
+                    const u=JSON.parse(d7Ui());
+                    return u['profile-account-section-header'] && !u['profile-first-use'];
+                  }""",timeout=20000)
+                  page.wait_for_function("JSON.parse(d7Ui()).uri === '/settings?probe=alias'",timeout=15000)
+                  page.wait_for_timeout(450)
+                  if zoom:
+                      stage="native-zoom"
+                      result["before"]=metrics()
+                      shot("100")
+                      worker=next((v for v in ctx.service_workers if v.url.startswith("chrome-extension://")),None)
+                      if worker is None:worker=ctx.wait_for_event("serviceworker",timeout=15000)
+                      assert page.url.startswith(origin+"/"),page.url
+                      observed=worker.evaluate("""async url=>{
+                          const tabs=await chrome.tabs.query({});
+                          const matches=tabs.filter(t=>t.url===url);
+                          if(matches.length!==1)throw Error('fixture tab not unique');
+                          const id=matches[0].id;
+                          const before=await chrome.tabs.getZoom(id);
+                          await chrome.tabs.setZoom(id,2);
+                          return {before,after:await chrome.tabs.getZoom(id)};
+                      }""",page.url)
+                      assert observed=={"before":1,"after":2},observed
+                      page.wait_for_function("b=>Math.abs(innerWidth*2-b.width)<=8 && Math.abs(devicePixelRatio/b.dpr-2)<0.05",arg=result["before"],timeout=15000)
+                      result["tabZoom"]=observed
+                      result["after"]=metrics()
+                      w,h=result["after"]["width"],result["after"]["height"]
+                      result["viewport"]=[w,h]
+                      assert not [v.url for v in ctx.service_workers if not v.url.startswith("chrome-extension://")]
+                      assert page.evaluate("async()=> (await navigator.serviceWorker.getRegistrations()).length")==0
+                      page.wait_for_timeout(500)
+                  initial=ui()
+                  assert initial["uri"] == "/settings?probe=alias", initial
+                  assert initial["navSettings"] == 1 and initial["navProfile"] == 0, initial
+                  assert initial["settingsSelected"], initial
+                  assert initial["textScale"] == (2 if large else 1)
+                  assert initial["direction"] == ("rtl" if locale=="ar" else "ltr")
+                  assert "profile-ramadan-section" not in initial
+                  assert all(section in initial for section in SECTIONS)
+                  for section in SECTIONS:
+                      assert initial[section]["h"] <= initial[section+"-header"]["h"]+15, (section,initial)
+                  assert [initial[section]["y"] for section in SECTIONS] == sorted(initial[section]["y"] for section in SECTIONS)
+                  before=page.evaluate("d7Read().then(JSON.parse)")
+                  assert len(before["rows"])==1 and before["logs"]==0
+                  result["initial"]=initial
+                  # Layout oracle, not just a successful tap. Check actual rendered paragraphs.
+                  if large:
+                      assert set(initial["subtitles"]) == set(SECTIONS), initial
+                      for key, subtitle in initial["subtitles"].items():
+                          assert subtitle["maxLines"] is None and not subtitle["exceeded"], (key,subtitle)
+                  if large and w<700:
+                      labels=initial["readableLabels"]
+                      assert set(labels)=={"/dashboard","/journal","/summary","/settings","/ajouter"}, labels
+                      targets=[]
+                      for route,paragraph in labels.items():
+                          assert paragraph["text"] and paragraph["maxLines"] is None and not paragraph["exceeded"], (route,paragraph)
+                          if locale=="fr":
+                              assert all(n==1 for n in paragraph["wordLines"]), (route,paragraph)
+                          r=initial["mobile-nav-"+route]
+                          b=paragraph["bounds"]
+                          assert r["w"]>=48 and r["h"]>=48, (route,r)
+                          assert 0<=r["x"] and 0<=r["y"] and r["x"]+r["w"]<=w+1 and r["y"]+r["h"]<=h+1, (route,r)
+                          assert b["x"]>=r["x"]-1 and b["y"]>=r["y"]-1 and b["x"]+b["w"]<=r["x"]+r["w"]+1 and b["y"]+b["h"]<=r["y"]+r["h"]+1, (route,b,r)
+                          targets.append(r)
+                      for i,a in enumerate(targets):
+                          for b in targets[i+1:]:
+                              assert min(a["x"]+a["w"],b["x"]+b["w"])-max(a["x"],b["x"])<=0.5 or min(a["y"]+a["h"],b["y"]+b["h"])-max(a["y"],b["y"])<=0.5, (a,b)
+                  elif not large:
+                      assert "readableNav" not in initial, initial
+                  shot("initial")
+                  stage="open-preferences"
+                  section="profile-iamina-section"
+                  toggle(section)
+                  label="Langue et pays" if locale=="fr" else "اللغة والبلد"
+                  def tap(r):
+                      x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                      assert 0<=x<w and 0<=y<h, r
+                      if w<700:
+                          page.touchscreen.tap(x,y)
+                      else:
+                          page.mouse.click(x,y)
+                  def wait_key(key):
+                      page.wait_for_function("k=>Boolean(JSON.parse(d7Ui())[k])",arg=key,timeout=15000)
+                  def pref():
+                      return page.evaluate("d7Prefs().then(JSON.parse)")
+                  def scroll_to(key):
+                      wait_key(key)
+                      for _ in range(24):
+                          r=ui()[key]
+                          x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+                          if 0<x<w and 100<y<h-90:
+                              return r
+                          page.mouse.move(w/2,h/2)
+                          page.mouse.wheel(0,max(-350,min(350,y-h/2)))
+                          page.wait_for_timeout(160)
+                      raise AssertionError(("not reachable",key,ui()[key]))
+                  tap(reach("text-"+label))
+                  wait_key("onboarding-country-search")
+                  page.wait_for_timeout(500)
+                  assert ui()["preferenceDirection"]==("ltr" if locale=="fr" else "rtl")
+                  assert pref()=={"language":locale,"country":"MA","storedLanguage":locale,"storedCountry":"MA"}
+                  shot("preferences-before")
+                  stage="language-change"
+                  dest="ar" if locale=="fr" else "fr"
+                  tap(scroll_to("text-"+("العربية" if dest=="ar" else "Français")))
+                  page.wait_for_function("d=>JSON.parse(d7Ui()).preferenceDirection===d",arg="rtl" if dest=="ar" else "ltr",timeout=15000)
+                  assert pref()=={"language":dest,"country":"MA","storedLanguage":dest,"storedCountry":"MA"}
+                  stage="explicit-country"
+                  target="فرنسا" if dest=="ar" else "France"
+                  tap(scroll_to("onboarding-country-search"))
+                  page.keyboard.press("ControlOrMeta+a")
+                  page.keyboard.insert_text(target)
+                  wait_key("text-"+target)
+                  tap(ui()["text-"+target])
+                  page.wait_for_function("v=>JSON.parse(d7Ui()).countryText===v",arg=target,timeout=10000)
+                  assert pref()["storedCountry"]=="MA"
+                  shot("preferences-selected")
+                  stage="save"
+                  save="onboarding-sticky-start" if w<900 else "text-"+("حفظ" if dest=="ar" else "Enregistrer")
+                  wait_key(save)
+                  tap(ui()[save] if w<900 else scroll_to(save))
+                  page.wait_for_function("()=>{const u=JSON.parse(d7Ui());return !u['onboarding-country-search'] && u['profile-account-section-header'] && u.uri==='/settings?probe=alias' && u.settingsSelected;}",timeout=15000)
+                  page.wait_for_timeout(400)
+                  assert pref()=={"language":dest,"country":"FR","storedLanguage":dest,"storedCountry":"FR"}
+                  assert page.evaluate("d7Read().then(JSON.parse)")==before
+                  assert not blocked and not errors and not downloads and not ui()["errors"], (blocked,errors,downloads,ui()["errors"])
+                  shot("preferences-returned")
+                  result["preferences"]=pref()
+                  result["medicalUnchanged"]=True
+                  result["result"]="PASS"
+              except Exception as err:
+                  result.update(result="FAIL", stage=stage, error=repr(err), trace=traceback.format_exc(), blocked=blocked,pageErrors=errors)
+                  try:
+                      page.screenshot(path=str(folder/f"{case_id}-failure.png"),timeout=5000)
+                      result["ui"]=ui()
+                  except Exception:
+                      pass
+              finally:
+                  ctx.close()
+              return result
+          
+          def native_zoom(pw,origin,locale):
+              with tempfile.TemporaryDirectory(prefix="d7-zoom-") as tmp:
+                  ext=Path(tmp)/"extension";ext.mkdir()
+                  (ext/"manifest.json").write_text(json.dumps({
+                      "manifest_version":3,"name":"D7 local CI zoom oracle","version":"1.0",
+                      "permissions":["tabs"],"background":{"service_worker":"worker.js"}}))
+                  (ext/"worker.js").write_text("// Isolated local fixture, no host permissions.\n")
+                  ctx=pw.chromium.launch_persistent_context(str(Path(tmp)/"profile"),
+                      channel="chromium",headless=True,no_viewport=True,
+                      args=["--window-size=1280,900","--disable-background-networking",
+                            f"--disable-extensions-except={ext}",f"--load-extension={ext}"])
+                  return exercise(None,origin,locale,1280,900,False,zoom_context=ctx)
+          
+          def main():
+              results=[]
+              handler=partial(http.server.SimpleHTTPRequestHandler,directory=os.environ["D7_WEB"])
+              with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
+                  thread=threading.Thread(target=server.serve_forever,daemon=True)
+                  thread.start()
+                  try:
+                      origin=f"http://127.0.0.1:{server.server_port}"
+                      with sync_playwright() as pw:
+                          browser=getattr(pw,ENGINE).launch()
+                          try:
+                              for w,h in [(390,844),(1280,900)]:
+                                  for locale in ("fr","ar"):
+                                      r=exercise(browser,origin,locale,w,h,False)
+                                      results.append(r)
+                                      print(r["caseId"],r["result"],r.get("error",""),flush=True)
+                          finally:
+                              browser.close()
+                  finally:
+                      server.shutdown()
+                      thread.join()
+              (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
+              assert len(results)==4 and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
+              seen=set()
+              for r in results:
+                  assert len(r["frames"])==4
+                  for frame in r["frames"]:
+                      p=PROOF/frame["file"]
+                      assert p.name not in seen
+                      seen.add(p.name)
+                      assert hashlib.sha256(p.read_bytes()).hexdigest()==frame["sha256"]
+              assert len(seen)==16
+              print(f"D7_PREFERENCES_UI_PASS source={SOURCE} engine={ENGINE} cases=4/4 frames=16/16")
+          if __name__=="__main__":
+              main()
+          PY
+          python3 -m py_compile frontend/tool/d7_route_probe.py
+          git diff --check
+          test "$(git diff --name-only | sort)" = "$(printf '%s\n' frontend/tool/d7_route_probe.dart frontend/tool/d7_route_probe.py)"
+          cp frontend/tool/d7_route_probe.dart frontend/tool/d7_route_probe.py "$RUNNER_TEMP/d7-route-proof/"
+      - name: Compile isolated candidate
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d7_route_probe.dart --output="$RUNNER_TEMP/d7-route"
+      - name: Install pinned browser harness
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d7-venv"
+          "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          if [[ "$D7_ENGINE" = chromium ]]; then
+            "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install webkit
+          fi
+      - name: Reuse pinned local engine fallback packaging (fixture only)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/d7-venv/bin/python" -m pip install fonttools==4.63.0 brotli==1.2.0
+          "$RUNNER_TEMP/d7-venv/bin/python" scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d7-route" frontend/assets/fonts | tee "$RUNNER_TEMP/d7-route-proof/local-fonts.log"
+      - name: Capture candidate and verify read-only interactions
+        env:
+          D7_WEB: ${{ runner.temp }}/d7-route
+        run: |
+          "$RUNNER_TEMP/d7-venv/bin/python" frontend/tool/d7_route_probe.py
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d7-preferences-ui-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          path: ${{ runner.temp }}/d7-route-proof/
+          if-no-files-found: error
+          retention-days: 14
+
