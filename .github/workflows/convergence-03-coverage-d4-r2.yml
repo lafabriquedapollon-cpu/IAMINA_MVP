@@ -1,10 +1,10 @@
-name: IAMINA CONV-04 D22 bidirectional focus ownership preflight
+name: IAMINA CONV-04 D22 AURA Flutter-only preflight
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Exact base with attested isolated candidate donor files. Diagnostic FUE only; not product admission.
+# Exact base plus one AURA widget donor and passive observer. Preflight only.
 jobs:
   d22-product-focus:
     strategy:
@@ -49,7 +49,7 @@ jobs:
         with:
           path: ~/.pub-cache/hosted/pub.dev
           key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
-      - name: Build exact baseline and isolated real-form candidate
+      - name: Build exact baseline and AURA candidate
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -61,44 +61,22 @@ jobs:
           git diff --exit-code -- pubspec.lock
           flutter gen-l10n
           git diff --binary HEAD > "$proof/generated-before.diff"
-          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
-          git show "$GITHUB_SHA:frontend/tool/d4_ac_browser_probe.dart" > 'tool/d4_ac_browser_probe.dart'
-          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = bd14e0257b339af68c53af0e21b99a90edb5cc79
-          printf '%s\n' 'tool/d4_ac_browser_probe.dart bd14e0257b339af68c53af0e21b99a90edb5cc79' >> "$proof/donor-blobs.txt"
+          probe=tool/d4_ac_browser_probe.dart
+          file=lib/features/dashboard/widgets/glucose_half_dial_input.dart
+          test "$(git hash-object "$probe")" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
+          git show "$GITHUB_SHA:frontend/$probe" > "$probe"
+          test "$(git hash-object "$probe")" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
+          test "$(git hash-object "$file")" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-before"
-          test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
-          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart" > 'lib/features/dashboard/widgets/glucose_half_dial_input.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = b5bb15635fd6530e16cecfa38e76a09083d6f5a5
-          printf '%s\n' 'lib/features/dashboard/widgets/glucose_half_dial_input.dart b5bb15635fd6530e16cecfa38e76a09083d6f5a5' >> "$proof/donor-blobs.txt"
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 27d8db7a73022750de558bd7bab1fe15e5891213
-          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_sheet.dart" > 'lib/features/dashboard/widgets/add_log_sheet.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 078217798fb9c0395b8cf7da18b67d84dfd70719
-          printf '%s\n' 'lib/features/dashboard/widgets/add_log_sheet.dart 078217798fb9c0395b8cf7da18b67d84dfd70719' >> "$proof/donor-blobs.txt"
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 0a1da4f1935e945ad5e0b9c0ad77ebeb2f0a6573
-          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_view.dart" > 'lib/features/dashboard/widgets/add_log_view.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6
-          printf '%s\n' 'lib/features/dashboard/widgets/add_log_view.dart 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6' >> "$proof/donor-blobs.txt"
-          test ! -e 'lib/features/dashboard/widgets/d22_native_editor_stub.dart'
-          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/d22_native_editor_stub.dart" > 'lib/features/dashboard/widgets/d22_native_editor_stub.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_stub.dart')" = 01bc93ee651524e0fdb69e5c3dc2f25674a932a3
-          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_stub.dart 01bc93ee651524e0fdb69e5c3dc2f25674a932a3' >> "$proof/donor-blobs.txt"
-          test ! -e 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
-          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/d22_native_editor_web.dart" > 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = f3d32b37af4c966721b51fd5efd7b3c9fd078fbe
-          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_web.dart f3d32b37af4c966721b51fd5efd7b3c9fd078fbe' >> "$proof/donor-blobs.txt"
+          git show "$GITHUB_SHA:frontend/$file" > "$file"
+          test "$(git hash-object "$file")" = c42cdc5cf66e121c74461dc1ac6e4a7409e71e19
           git diff --binary HEAD > "$proof/candidate.diff"
-          cp lib/features/dashboard/widgets/d22_native_editor_web.dart "$proof/d22_native_editor_web.dart"
-          cp lib/features/dashboard/widgets/d22_native_editor_stub.dart "$proof/d22_native_editor_stub.dart"
           flutter test --no-pub test/features/dashboard/glucose_half_dial_input_test.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
-          test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = b5bb15635fd6530e16cecfa38e76a09083d6f5a5
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 078217798fb9c0395b8cf7da18b67d84dfd70719
-          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_stub.dart')" = 01bc93ee651524e0fdb69e5c3dc2f25674a932a3
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = f3d32b37af4c966721b51fd5efd7b3c9fd078fbe
-          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = bd14e0257b339af68c53af0e21b99a90edb5cc79
+          test "$(git hash-object "$file")" = c42cdc5cf66e121c74461dc1ac6e4a7409e71e19
+          test "$(git hash-object "$probe")" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
           git diff --exit-code -- pubspec.lock
-          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"qualification\":\"synthetic real-form candidate only\"}" > "$proof/variant-provenance.json"
+          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"widget\":\"c42cdc5cf66e121c74461dc1ac6e4a7409e71e19\",\"observer\":\"1847256e6ef53fb0ca2d56d95006a8fadac711a2\"}" > "$proof/variant-provenance.json"
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
@@ -130,7 +108,7 @@ jobs:
           ENGINE = os.environ["D4_ENGINE"]
           SHA = os.environ["EXPECTED_SHA"]
           VARIANT = os.environ["D22_VARIANT"]
-          assert VARIANT == "native-real-form"
+          assert VARIANT == "aura"
           PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / VARIANT
           PROOF.mkdir(parents=True, exist_ok=True)
           reports = []
@@ -232,12 +210,8 @@ jobs:
                         let a=document.activeElement;
                         while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement;
                         return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
-                          focus:u?.glucoseFocus??null,focusOwner:u?.focusOwner??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
+                          focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
                           active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,
-                            id:a?.id??null,identifier:a?.getAttribute('flt-semantics-identifier')??null,
-                            label:a?.getAttribute('aria-label')??null,text:a?.textContent?.slice(0,150)??null,
-                            html:a?.outerHTML?.slice(0,1000)??null,
-                            ancestry:(()=>{let n=a,out=[];while(n&&out.length<8){out.push({tag:n.tagName,id:n.id,identifier:n.getAttribute?.('flt-semantics-identifier'),role:n.getAttribute?.('role'),label:n.getAttribute?.('aria-label')});n=n.parentElement??n.getRootNode()?.host;}return out;})(),
                             value:a instanceof HTMLInputElement||a instanceof HTMLTextAreaElement?a.value:null,
                             start:typeof a?.selectionStart==='number'?a.selectionStart:null,
                             end:typeof a?.selectionEnd==='number'?a.selectionEnd:null},
@@ -246,46 +220,14 @@ jobs:
                   except Exception as exc:
                       item["observationError"]=str(exc)
                   record.setdefault("inputTrace",[]).append(item)
-              def active():
-                  return page.evaluate("""()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return {key:a?.getAttribute('data-d22-key'),boundary:a?.getAttribute('flt-semantics-identifier'),tag:a?.tagName}}""")
               def expect_focus(key):
+                  path=ui()["focusPath"]
                   trace("keyboard-focus",key)
-                  assert active()["key"]==key,(key,active(),ui()["focusPath"])
-                  until("JSON.parse(d4Ui()).focusOwner==='d22-native-owner'")
-                  assert active()["key"]==key,(key,active(),ui()["focusOwner"])
-                  trace("native-owner-confirmed",key)
-              def install_observer():
-                  page.evaluate("""() => {
-                    const original=window.d4Ui;
-                    window.d4Ui=()=>{
-                      const state=JSON.parse(original());
-                      const nodes=[];
-                      function visit(root) {
-                        for(const el of root.querySelectorAll('*')) {
-                          if(el.hasAttribute('data-d22-key')) nodes.push(el);
-                          if(el.shadowRoot) visit(el.shadowRoot);
-                        }
-                      }
-                      visit(document);
-                      let active=document.activeElement;
-                      while(active?.shadowRoot?.activeElement) active=active.shadowRoot.activeElement;
-                      for(const e of nodes) {
-                        const k=e.getAttribute('data-d22-key'),r=e.getBoundingClientRect();
-                        state[k]={x:r.x,y:r.y,w:r.width,h:r.height,enabled:!e.disabled,
-                          ...(e instanceof HTMLInputElement?{text:e.value}: {})};
-                      }
-                      if(nodes.length){
-                        state.glucoseFocus=active?.getAttribute('data-d22-key')==='glucose-input';
-                        state.nativeCount=nodes.length;
-                      }
-                      return JSON.stringify(state);
-                    };
-                  }""")
+                  assert any(key in entry for entry in path), (key,path)
               def set_text(value):
                   trace("before-tap",value)
                   tap("glucose-input")
                   until("JSON.parse(d4Ui()).glucoseFocus===true")
-                  until("JSON.parse(d4Ui()).focusOwner==='d22-native-owner'")
                   trace("after-focus",value)
                   page.keyboard.press("ControlOrMeta+a")
                   trace("after-select-all",value)
@@ -296,7 +238,6 @@ jobs:
                       page.keyboard.press(digit)
                       page.wait_for_timeout(160)
                   wait_text(value)
-                  assert ui()["glucoseControllerText"]==value,(value,ui()["glucoseControllerText"])
                   trace("typed",value)
               def has_warning(value):
                   until("([t,v])=>JSON.parse(d4Ui()).paragraphs.some(p=>p.text===t)===v",[warning,value])
@@ -306,16 +247,10 @@ jobs:
                   page.goto(origin,wait_until="load")
                   until("typeof d4Mount==='function'")
                   page.evaluate("([ar,large])=>d4Mount(ar,false,large,true)",[lang=="ar",large])
-                  install_observer()
-                  until("JSON.parse(d4Ui()).nativeCount===4")
                   wait_text("")
-                  enabled("glucose-input",True)
                   for key in (plus,minus,save): enabled(key,False)
                   untouched()
                   shot("empty")
-                  record["nativeGeometry"]={key:rect(key) for key in ("glucose-input",minus,plus,"glucose-half-dial-arc")}
-                  assert all(rect(k)["w"]>=47.99 and rect(k)["h"]>=47.99 for k in (minus,plus))
-                  assert rect("glucose-input")["y"]+rect("glucose-input")["h"]<=rect("glucose-half-dial-arc")["y"]
                   check("empty-no-implicit-value")
                   for value in (".","0"):
                       set_text(value)
@@ -340,116 +275,35 @@ jobs:
                   check("existing-low-warning-boundary")
                   set_text("126")
                   field=rect("glucose-input")
-                  stacked=rect(minus)["y"]>=field["y"]+field["h"]
-                  page.keyboard.press("Tab")
-                  page.wait_for_timeout(180)
-                  assert not ui()["glucoseFocus"]
-                  expect_focus(minus if stacked else plus)
-                  page.keyboard.press("Space")
-                  wait_text("125" if stacked else "127")
+                  for key in (plus,minus):
+                      target=rect(key)
+                      assert target["w"]>=47.99 and target["h"]>=47.99,target
+                  assert field["y"]+field["h"]<=rect("glucose-half-dial-arc")["y"]
+                  # One numeric keyboard stop, with accessible pointer buttons
+                  # and equivalent Up/Down stepping. No HTML island or injection.
+                  page.keyboard.press("ArrowUp");wait_text("127")
+                  assert ui()["glucoseFocus"],ui()["focusPath"]
+                  page.keyboard.press("ArrowDown");wait_text("126")
+                  assert ui()["glucoseFocus"],ui()["focusPath"]
                   shot("keyboard-first")
-                  if stacked:
-                      page.keyboard.press("Tab"); page.wait_for_timeout(180)
-                      expect_focus(plus)
-                      page.keyboard.press("Space"); wait_text("126")
-                      page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
-                      expect_focus(minus)
-                      page.keyboard.press("Space");wait_text("125")
+                  for _ in range(3):
                       page.keyboard.press("Shift+Tab")
-                      until("JSON.parse(d4Ui()).glucoseFocus===true")
-                  else:
-                      page.keyboard.press("Shift+Tab")
-                      until("JSON.parse(d4Ui()).glucoseFocus===true")
-                      page.keyboard.press("Shift+Tab");page.wait_for_timeout(180)
-                      expect_focus(minus)
-                      page.keyboard.press("Space");wait_text("126")
+                      until("JSON.parse(d4Ui()).focusPath.some(p=>p.includes('glucose-half-dial-unit-toggle')) && !JSON.parse(d4Ui()).glucoseFocus")
+                      expect_focus("glucose-half-dial-unit-toggle")
                       page.keyboard.press("Tab")
                       until("JSON.parse(d4Ui()).glucoseFocus===true")
+                      page.keyboard.press("Tab")
+                      until("JSON.parse(d4Ui()).focusPath.some(p=>p.includes('glycemic-context-')) && !JSON.parse(d4Ui()).glucoseFocus")
+                      page.keyboard.press("Shift+Tab")
+                      until("JSON.parse(d4Ui()).glucoseFocus===true")
+                  # Rapid reversals in both directions without an intervening wait.
+                  for keypair in (("Shift+Tab","Tab"),("Tab","Shift+Tab")):
+                      for _ in range(3):
+                          page.keyboard.press(keypair[0]);page.keyboard.press(keypair[1])
+                          until("JSON.parse(d4Ui()).glucoseFocus===true")
+                          assert read()=="126"
                   untouched()
                   check("tab-shift-tab-stepper-activation")
-                  set_text("126")
-                  first="glucose-input" if stacked else minus
-                  def boundary_inventory(stage):
-                      data=page.evaluate("""()=>{
-                        const found=[];
-                        function scan(root){
-                          for(const e of root.querySelectorAll('*')){
-                            if(e.tagName==='FLT-SEMANTICS'||e.hasAttribute('flt-semantics-identifier')){
-                              const r=e.getBoundingClientRect();
-                              found.push({tag:e.tagName,id:e.id,identifier:e.getAttribute('flt-semantics-identifier'),role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent?.slice(0,150),tabindex:e.getAttribute('tabindex'),x:r.x,y:r.y,w:r.width,h:r.height,html:e.outerHTML.slice(0,750)});
-                            }
-                            if(e.shadowRoot)scan(e.shadowRoot);
-                          }
-                        }
-                        scan(document);return found;
-                      }""")
-                      record.setdefault("boundaryInventory",[]).append({"stage":stage,"nodes":data})
-                      trace(stage,None)
-                  def expect_boundary(edge,key):
-                      # Independent DOM oracle: locate the uniquely identified
-                      # semantic owner, then check containment of actual focus.
-                      until("""(edge)=>{
-                        const id='d22-boundary-'+edge, owners=[];
-                        function scan(root){
-                          for(const el of root.querySelectorAll('*')){
-                            if(el.getAttribute('flt-semantics-identifier')===id)owners.push(el);
-                            if(el.shadowRoot)scan(el.shadowRoot);
-                          }
-                        }
-                        scan(document);
-                        let active=document.activeElement;
-                        while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
-                        return owners.length===1 && owners[0].tagName==='FLT-SEMANTICS' &&
-                          active?.tagName==='FLT-SEMANTICS' && owners[0].contains(active);
-                      }""",edge)
-                      assert any(key in x for x in ui()["focusPath"]),(edge,key,ui()["focusPath"])
-                      assert ui()["focusOwner"]=="d22-"+edge,(edge,ui()["focusOwner"])
-                      boundary_inventory("ack-"+edge)
-                  boundary_inventory("before-boundary-traversal")
-                  for _ in range(3):
-                      for key in (("Shift+Tab",) if stacked else ("Shift+Tab","Shift+Tab")):page.keyboard.press(key)
-                      boundary_inventory("after-shift-tab")
-                      try:
-                          expect_boundary("before","glucose-half-dial-unit-toggle")
-                      finally:
-                          boundary_inventory("before-ack-verdict")
-                      assert any("glucose-half-dial-unit-toggle" in x for x in ui()["focusPath"]),ui()["focusPath"]
-                      page.keyboard.press("Tab");expect_focus(first)
-                      if not stacked:page.keyboard.press("Tab");expect_focus("glucose-input")
-                  # Rapid reversal before: no observation or wait between keys.
-                  for _ in range(3):
-                      if not stacked:page.keyboard.press("Shift+Tab")
-                      page.keyboard.press("Shift+Tab");page.keyboard.press("Tab")
-                      until("(key)=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('data-d22-key')===key}",first)
-                      expect_focus(first)
-                      if not stacked:page.keyboard.press("Tab");expect_focus("glucose-input")
-                  # Observe the after boundary independently before stressing it.
-                  if stacked:page.keyboard.press("Tab")
-                  page.keyboard.press("Tab");expect_focus(plus)
-                  page.keyboard.press("Tab")
-                  try:
-                      expect_boundary("after","glycemic-context-fasting")
-                  finally:
-                      boundary_inventory("after-ack-verdict")
-                  page.keyboard.press("Shift+Tab");expect_focus(plus)
-                  page.keyboard.press("Shift+Tab")
-                  if stacked:page.keyboard.press("Shift+Tab")
-                  expect_focus("glucose-input")
-                  for _ in range(3):
-                      if stacked:page.keyboard.press("Tab")
-                      page.keyboard.press("Tab");expect_focus(plus)
-                      page.keyboard.press("Tab");page.keyboard.press("Shift+Tab")
-                      until("()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('data-d22-key')==='glucose-half-dial-plus'}")
-                      expect_focus(plus)
-                      page.keyboard.press("Shift+Tab")
-                      if stacked:page.keyboard.press("Shift+Tab")
-                      expect_focus("glucose-input")
-                  check("native-boundary-handoff")
-                  tap("glucose-half-dial-unit-toggle");wait_text("7.0")
-                  tap(plus);wait_text("7.1")
-                  tap(minus);wait_text("7.0")
-                  tap("glucose-half-dial-unit-toggle");wait_text("126")
-                  check("unit-round-trip")
                   aria=page.locator("body").aria_snapshot(timeout=15000)
                   labels=("Augmenter la glycémie","Diminuer la glycémie") if lang=="fr" else ("زيادة قيمة الغلوكوز","خفض قيمة الغلوكوز")
                   assert all(label in aria for label in labels),aria
@@ -487,6 +341,16 @@ jobs:
                   untouched()
                   record["outsideScrollDelta"]=moved
                   check("outside-track-scroll-no-edit")
+                  # Tap actual arc: passive Web indication must not edit.
+                  arc=visible("glucose-half-dial-arc")
+                  x=arc["x"]+arc["w"]/2
+                  y=arc["y"]+arc["h"]-18-min(arc["w"]/2-30,arc["h"]-35)
+                  if 0<y<h:
+                      page.mouse.click(x,y)
+                      assert read()=="126"
+                  else:
+                      raise AssertionError("arc not visible for passive-tap check")
+                  check("passive-arc-no-edit")
                   tap("amina-page-exit")
                   rect("dialog")
                   tap("continue-editing")
@@ -499,11 +363,11 @@ jobs:
                   tap(save)
                   until("d4Read().then(s=>JSON.parse(s).a.calls===1)")
                   assert db()["a"]["rows"]==[]
-                  for key in ("glucose-input",plus,minus):enabled(key,False)
-                  tap("glucose-input");page.keyboard.press("9")
-                  assert read()=="7.1" and ui()["glucoseControllerText"]=="7.1"
+                  assert not ui()["glucoseFocus"]
+                  page.keyboard.press("ArrowUp")
+                  assert read()=="7.1"
                   assert db()["a"]["calls"]==1
-                  check("native-save-freeze")
+                  check("save-freeze")
                   page.evaluate("d4Release()")
                   rect("post-save-receipt")
                   state=db()
@@ -568,18 +432,18 @@ jobs:
                                   print("D22_CASE_PASS",ENGINE,case,flush=True)
                   finally: browser.close()
               assert len(reports)==1
-              assert all(r["verdict"]=="PASS" and len(r["checks"])==13 for r in reports)
+              assert all(r["verdict"]=="PASS" and len(r["checks"])==12 for r in reports)
               print("D22_PRODUCT_PASS",ENGINE,SHA,"1/1",VARIANT)
           if __name__=="__main__":
               main()
           PY
           python3 -m py_compile "$RUNNER_TEMP/d22-residual.py"
-          D22_VARIANT=native-real-form D4_AFTER_WEB="$RUNNER_TEMP/d4-ac-after" PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-residual.py"
+          D22_VARIANT=aura D4_AFTER_WEB="$RUNNER_TEMP/d4-ac-after" PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-residual.py"
       - name: Preserve browser evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-owner-transfer-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-aura-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14

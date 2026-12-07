@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
-import 'd22_native_editor_stub.dart'
-    if (dart.library.js_interop) 'd22_native_editor_web.dart';
 
 /// Visual reference only, NOT the patient's prescribed glucose targets.
 /// The five bands always show: red / amber / green / amber / red.
@@ -95,20 +93,10 @@ double d22DialMgdlForFraction(double fraction) {
   return _d22MgKnots.last;
 }
 
-/// One shared step calculation for the Flutter and Web controls.
-double? d22AdjustedGlucose(double? reading, String unit, int direction) {
-  if (reading == null || !reading.isFinite ||
-      reading < GlucoseHalfDialInput.minScale ||
-      reading > GlucoseHalfDialInput.maxScale) return null;
-  final next = reading + direction * (unit == 'mmol/L' ? 1.8 : 1.0);
-  if (next < GlucoseHalfDialInput.minScale ||
-      next > GlucoseHalfDialInput.maxScale) return null;
-  return next;
-}
-
 /// Actual reading input — keeps the existing journal save pipeline intact.
-/// Touch/drag the half-ring, edit the number above it, or adjust by one
-/// visible unit increment. The number and buttons are outside the track.
+/// AURA: a single numeric editor above an illustrative arc, with step buttons.
+/// Web uses a passive arc and one keyboard stop for numeric editing; native
+/// retains its existing direct-touch interaction.
 class GlucoseHalfDialInput extends StatelessWidget {
   const GlucoseHalfDialInput({
     super.key,
@@ -118,11 +106,6 @@ class GlucoseHalfDialInput extends StatelessWidget {
     required this.onTextChanged,
     required this.onValueSelected,
     required this.onToggleUnit,
-    this.beforeFocus,
-    this.afterFocus,
-    this.canEdit,
-    this.enabled = true,
-    this.onStep,
   });
 
   final TextEditingController controller;
@@ -131,10 +114,6 @@ class GlucoseHalfDialInput extends StatelessWidget {
   final ValueChanged<String> onTextChanged;
   final ValueChanged<double> onValueSelected;
   final VoidCallback? onToggleUnit;
-  final FocusNode? beforeFocus, afterFocus;
-  final bool Function()? canEdit;
-  final bool enabled;
-  final ValueChanged<int>? onStep;
 
   static const double minScale = 40;
   static const double maxScale = 320;
@@ -178,8 +157,18 @@ class GlucoseHalfDialInput extends StatelessWidget {
     final selected = reading != null && reading.isFinite
         ? reading.clamp(minScale, maxScale).toDouble() : null;
     final displayed = selected ?? 140.0;
-    final lower = d22AdjustedGlucose(reading, unit, -1);
-    final upper = d22AdjustedGlucose(reading, unit, 1);
+    final step = unit == 'mmol/L' ? 1.8 : 1.0;
+
+    double? adjusted(int direction) {
+      // No implicit default, and no silent clamp of a directly typed reading.
+      if (reading == null || !reading.isFinite ||
+          reading < minScale || reading > maxScale) return null;
+      final next = reading + direction * step;
+      if (next < minScale || next > maxScale) return null;
+      return next;
+    }
+    final lower = adjusted(-1);
+    final upper = adjusted(1);
     void adjust(double value) => onValueSelected(value);
 
     Widget button(bool increase) {
@@ -187,7 +176,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
       final label = increase
           ? _copy(context, 'Augmenter la glycémie', 'Increase glucose', 'زيادة قيمة الغلوكوز')
           : _copy(context, 'Diminuer la glycémie', 'Decrease glucose', 'خفض قيمة الغلوكوز');
-      return Semantics(
+      final control = Semantics(
         label: label,
         child: IconButton.outlined(
         key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),
@@ -196,8 +185,14 @@ class GlucoseHalfDialInput extends StatelessWidget {
         style: IconButton.styleFrom(
           minimumSize: const Size(48, 48),
           tapTargetSize: MaterialTapTargetSize.padded,
+          backgroundColor: colors.surface.withValues(alpha: .90),
+          side: BorderSide(color: colors.outlineVariant),
         ),
       ));
+      // Web: the editor is the composite's single tab stop. Pointer and
+      // assistive-technology button activation remain available; Up/Down
+      // in the editor provide the same exact step without a focus transfer.
+      return kIsWeb ? ExcludeFocusTraversal(child: control) : control;
     }
 
     return Column(
@@ -216,10 +211,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                 ),
               ),
             ),
-            Semantics(
-              identifier: 'd22-boundary-before',
-              child: OutlinedButton(
-              focusNode: beforeFocus,
+            OutlinedButton(
               key: const Key('glucose-half-dial-unit-toggle'),
               onPressed: onToggleUnit,
               style: OutlinedButton.styleFrom(
@@ -242,7 +234,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                       style: const TextStyle(fontSize: 12)),
                 ],
               ),
-            )),
+            ),
           ],
         ),
         const SizedBox(height: 14),
@@ -257,13 +249,26 @@ class GlucoseHalfDialInput extends StatelessWidget {
                         color: colors.surface.withValues(alpha: .92),
                         borderRadius: BorderRadius.circular(19),
                         border: Border.all(
-                          color: colors.outlineVariant.withValues(alpha: .55),
+                          color: colors.outlineVariant.withValues(alpha: .75),
                         ),
+                        boxShadow: [BoxShadow(
+                          color: d22GlucoseDialAmbientColor(reading).withValues(alpha: .13),
+                          blurRadius: 15, offset: const Offset(0, 5),
+                        )],
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Semantics(
+                          CallbackShortcuts(
+                            bindings: kIsWeb ? <ShortcutActivator, VoidCallback>{
+                              const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+                                if (upper != null) adjust(upper);
+                              },
+                              const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+                                if (lower != null) adjust(lower);
+                              },
+                            } : const <ShortcutActivator, VoidCallback>{},
+                            child: Semantics(
                             container: true,
                             label: _copy(context, 'Glycémie, saisie numérique',
                               'Glucose, numeric input', 'قياس الغلوكوز، إدخال رقمي'),
@@ -294,7 +299,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                             ),
                             onChanged: onTextChanged,
                             ),
-                          ),
+                          )),
                           const SizedBox(height: 5),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -318,22 +323,6 @@ class GlucoseHalfDialInput extends StatelessWidget {
               // the side-by-side layout would squeeze the numeric field.
               final stacked = constraints.maxWidth < 260 ||
                   MediaQuery.textScalerOf(context).scale(39) > 58;
-              final before = beforeFocus;
-              final after = afterFocus;
-              final allowed = canEdit;
-              final stepAction = onStep;
-              if (before != null && after != null && allowed != null && stepAction != null) {
-                final native = buildD22NativeEditor(
-                  controller: controller, unit: unit, stacked: stacked,
-                  enabled: enabled, canEdit: allowed, before: before, after: after,
-                  lowerEnabled: lower != null, upperEnabled: upper != null,
-                  onChanged: onTextChanged, onStep: stepAction,
-                  fieldLabel: _copy(context, 'Glycémie, saisie numérique', 'Glucose, numeric input', 'قياس الغلوكوز، إدخال رقمي'),
-                  minusLabel: _copy(context, 'Diminuer la glycémie', 'Decrease glucose', 'خفض قيمة الغلوكوز'),
-                  plusLabel: _copy(context, 'Augmenter la glycémie', 'Increase glucose', 'زيادة قيمة الغلوكوز'),
-                );
-                if (native != null) return native;
-              }
               return FocusTraversalGroup(
                 policy: WidgetOrderTraversalPolicy(),
                 child: Directionality(
@@ -360,6 +349,25 @@ class GlucoseHalfDialInput extends StatelessWidget {
         LayoutBuilder(builder: (context, limits) {
           final width = math.min(limits.maxWidth, 354.0);
           final size = Size(width, width * .59);
+          final painter = CustomPaint(
+            key: const Key('glucose-half-dial-arc'),
+            painter: _PremiumGlucoseArcPainter(
+              hitSize: size,
+              fraction: d22DialFractionForMgdl(displayed),
+              hasValue: selected != null,
+              outline: colors.outlineVariant,
+              accent: d22GlucoseDialAmbientColor(valueMgdl),
+              dark: theme.brightness == Brightness.dark,
+            ),
+          );
+          if (kIsWeb) {
+            // Passive, redundant illustration: no extra focus or gesture
+            // recognizer; scrolling and text input retain normal ownership.
+            return Center(child: SizedBox(
+              width: size.width, height: size.height,
+              child: IgnorePointer(child: ExcludeSemantics(child: painter)),
+            ));
+          }
           return Center(
             child: SizedBox(
               key: const Key('glucose-half-dial-gesture'),
@@ -389,17 +397,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
                         decreasedValue: lower == null ? null : '${_display(lower)} $unit',
                         onIncrease: upper == null ? null : () => adjust(upper),
                         onDecrease: lower == null ? null : () => adjust(lower),
-                        child: CustomPaint(
-                          key: const Key('glucose-half-dial-arc'),
-                          painter: _PremiumGlucoseArcPainter(
-                            hitSize: size,
-                            fraction: d22DialFractionForMgdl(displayed),
-                            hasValue: selected != null,
-                            outline: colors.outlineVariant,
-                            accent: d22GlucoseDialAmbientColor(valueMgdl),
-                            dark: theme.brightness == Brightness.dark,
-                          ),
-                        ),
+                        child: painter,
                       ),
                     ),
                   ),
@@ -439,7 +437,11 @@ class GlucoseHalfDialInput extends StatelessWidget {
         ),
         const SizedBox(height: 13),
         Text(
-          _copy(context,
+          kIsWeb ? _copy(context,
+            'Saisis le nombre, utilise −/+ ou les flèches ↑/↓ du clavier.',
+            'Enter the number, use −/+ or the keyboard ↑/↓ arrows.',
+            'أدخل الرقم أو استخدم −/+ أو سهمي لوحة المفاتيح ↑/↓.',
+          ) : _copy(context,
             'Glisse sur l’arc, utilise −/+ ou touche le nombre.',
             'Drag the arc, use −/+ or tap the number.',
             'حرّك المؤشر على القوس أو استخدم −/+ أو المس الرقم.',
@@ -573,45 +575,51 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height - 18);
     final radius = math.min(size.width / 2 - 30, size.height - 35);
     final rect = Rect.fromCircle(center: center, radius: radius);
-    const segments = 210;
-
-    // A subtle shadow + continuous arc. Round only the TWO outside ends;
-    // overlapping rounded caps on every segment would create color bumps.
-    canvas.drawArc(rect, math.pi, math.pi, false, Paint()
-      ..color = Colors.black.withValues(alpha: dark ? .15 : .07)
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 31
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7));
-
-    final band = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 26
-      ..strokeCap = StrokeCap.butt;
-    for (var i = 0; i < segments; i++) {
-      final f = (i + .5) / segments;
-      band.color = d22IllustrativeGlucoseArcColor(
-        d22DialMgdlForFraction(f),
+    // AURA: five exact bands, a thicker continuous arc, and restrained
+    // color-matched halo. No per-pixel or 210-segment painting loop.
+    const thickness = 32.0;
+    for (var i = 0; i < _d22ArcKnots.length - 1; i++) {
+      final begin = _d22ArcKnots[i];
+      final end = _d22ArcKnots[i + 1];
+      final bandColor = d22IllustrativeGlucoseArcColor(
+        (_d22MgKnots[i] + _d22MgKnots[i + 1]) / 2,
       );
-      canvas.drawArc(
-        rect,
-        math.pi + i * math.pi / segments,
-        math.pi / segments + .004,
-        false,
-        band,
-      );
+      canvas.drawArc(rect, math.pi + begin * math.pi,
+        (end - begin) * math.pi, false, Paint()
+          ..color = bandColor.withValues(alpha: dark ? .30 : .24)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = thickness + 8
+          ..strokeCap = StrokeCap.butt
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
     }
-
+    for (var i = 0; i < _d22ArcKnots.length - 1; i++) {
+      final begin = _d22ArcKnots[i];
+      final end = _d22ArcKnots[i + 1];
+      final bandColor = d22IllustrativeGlucoseArcColor(
+        (_d22MgKnots[i] + _d22MgKnots[i + 1]) / 2,
+      );
+      canvas.drawArc(rect, math.pi + begin * math.pi,
+        (end - begin) * math.pi + (i < _d22ArcKnots.length - 2 ? .003 : 0),
+        false, Paint()
+          ..color = bandColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = thickness
+          ..strokeCap = StrokeCap.butt);
+    }
     for (final endValue in [40.0, 320.0]) {
       final theta = math.pi + d22DialFractionForMgdl(endValue) * math.pi;
-      final pos = Offset(
-        center.dx + radius * math.cos(theta),
-        center.dy + radius * math.sin(theta),
-      );
-      canvas.drawCircle(
-        pos, 13, Paint()..color = d22IllustrativeGlucoseArcColor(endValue),
-      );
+      final pos = Offset(center.dx + radius * math.cos(theta),
+        center.dy + radius * math.sin(theta));
+      canvas.drawCircle(pos, thickness / 2,
+        Paint()..color = d22IllustrativeGlucoseArcColor(endValue));
     }
+    // Thin inner light edge, without changing the clinical palette.
+    canvas.drawArc(Rect.fromCircle(center: center, radius: radius - 11),
+      math.pi + .02, math.pi - .04, false, Paint()
+        ..color = Colors.white.withValues(alpha: dark ? .16 : .27)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round);
 
     // Fine radial separators, aligned to real reference boundaries.
     final separator = Paint()
@@ -622,12 +630,12 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
       final angle = math.pi + d22DialFractionForMgdl(mg) * math.pi;
       canvas.drawLine(
         Offset(
-          center.dx + (radius - 11) * math.cos(angle),
-          center.dy + (radius - 11) * math.sin(angle),
+          center.dx + (radius - 14) * math.cos(angle),
+          center.dy + (radius - 14) * math.sin(angle),
         ),
         Offset(
-          center.dx + (radius + 11) * math.cos(angle),
-          center.dy + (radius + 11) * math.sin(angle),
+          center.dx + (radius + 14) * math.cos(angle),
+          center.dy + (radius + 14) * math.sin(angle),
         ),
         separator,
       );
@@ -643,7 +651,7 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
       accent, Colors.black, dark ? 0.23 : 0.30,
     )!;
     canvas.drawCircle(cursor, 23, Paint()
-      ..color = haloColor.withValues(alpha: .17)
+      ..color = haloColor.withValues(alpha: .30)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
     canvas.drawCircle(cursor, 17, Paint()..color = Colors.white);
     canvas.drawCircle(cursor, 13, Paint()..color = haloColor);
