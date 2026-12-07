@@ -1,4 +1,4 @@
-name: D7 product packaging isolated diagnostic
+name: D7 isolated keyboard and graphics diagnostic
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -80,7 +80,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/d7-venv"
           "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium webkit
-      - name: Collect two isolated guest startup and semantics diagnostics
+      - name: Collect keyboard activation and independent graphics evidence
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/d7-guest.py" <<'PY'
@@ -96,8 +96,15 @@ jobs:
           (proof/"network-isolation.json").write_text(json.dumps({"interfaces":interfaces,"routes":routes},indent=2))
           root=p/"d7-guest-package"
           server_events=[]
+          # Static synthetic control, served from a distinct path; does not alter the guest package.
+          control_html=b"""<!doctype html><html><head><meta charset="utf-8"><title>Graphics control</title><style>body{margin:0;background:#fff;color:#111}canvas{display:block;margin:8px}</style></head><body><div id="html" style="width:150px;height:90px;background:rgb(10,120,190)">HTML control</div><canvas id="two" width="180" height="120"></canvas><canvas id="gl" width="180" height="120"></canvas><script>
+          const out={};const c=document.querySelector('#two');const x=c.getContext('2d');if(x){x.fillStyle='rgb(220,40,70)';x.fillRect(0,0,180,120);out.two=Array.from(x.getImageData(90,60,1,1).data);}
+          const g=document.querySelector('#gl').getContext('webgl',{preserveDrawingBuffer:true});out.webgl=!!g;if(g){g.clearColor(0.1,0.7,0.2,1);g.clear(g.COLOR_BUFFER_BIT);g.finish();const pixel=new Uint8Array(4);g.readPixels(90,60,1,1,g.RGBA,g.UNSIGNED_BYTE,pixel);out.gl=Array.from(pixel);out.glError=g.getError();out.renderer=g.getParameter(g.RENDERER);out.version=g.getParameter(g.VERSION);}window.controlResult=out;
+          </script></body></html>"""
           class Handler(http.server.SimpleHTTPRequestHandler):
               def do_GET(self):
+                  if urlsplit(self.path).path=="/__d7_graphics_control":
+                      self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Length",str(len(control_html)));self.end_headers();self.wfile.write(control_html);return
                   if urlsplit(self.path).path.startswith("/api/"):
                       self.send_error(403);return
                   super().do_GET()
@@ -167,8 +174,19 @@ jobs:
                           try:
                               placeholder.wait_for(state="attached",timeout=8000)
                               row["placeholderBefore"]=placeholder.evaluate("(e)=>({html:e.outerHTML.slice(0,1200),rect:e.getBoundingClientRect().toJSON()})")
-                              placeholder.click(timeout=5000)
-                              row["semanticActivation"]="normal user click"
+                              row["keyboardTrace"]=[]
+                              # Observe actual focused element across open shadow roots.
+                              focus_js="""() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?{tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),tabIndex:e.tabIndex}:null}"""
+                              for i in range(12):
+                                  page.keyboard.press("Tab")
+                                  focus=page.evaluate(focus_js)
+                                  row["keyboardTrace"].append({"key":"Tab","focus":focus})
+                                  if focus and focus["tag"]=="flt-semantics-placeholder" and focus["label"]=="Enable accessibility":
+                                      page.keyboard.press("Enter")
+                                      row["keyboardTrace"].append({"key":"Enter","focus":page.evaluate(focus_js)})
+                                      row["semanticActivation"]="real Tab/Enter on observed accessibility button"
+                                      break
+                              else:row["semanticActivation"]="placeholder not reached by Tab"
                           except Exception as e:row["semanticActivation"]="not completed";row["activationError"]=repr(e)
                           page.wait_for_timeout(1500)
                           snap("after")
@@ -177,11 +195,26 @@ jobs:
                           row["expectedTextCount"]=page.get_by_text(expected,exact=True).count()
                           row["expectedAriaCount"]=page.get_by_label(expected,exact=True).count()
                           row["ariaSnapshot"]=page.locator("body").aria_snapshot(timeout=5000)[:18000]
-                          row["functional"]="OBSERVED_SEMANTICS" if row["expectedTextCount"] or row["expectedAriaCount"] or expected in row["ariaSnapshot"] else "NOT_PROVEN"
+                          row["semanticsObserved"]=bool(row["expectedTextCount"] or row["expectedAriaCount"] or expected in row["ariaSnapshot"])
+                          row["renderObserved"]=next(f["colors"] for f in row["frames"] if f["stage"]=="after")>1
+                          row["functional"]="PASS_TARGETED" if row["semanticsObserved"] and row["renderObserved"] and row["semanticActivation"].startswith("real Tab/Enter") and not row["blocked"] and not row["pageErrors"] and not row["requestFailures"] and not any(r["status"]>=400 for r in row["responses"]) else "NOT_PROVEN"
+                          # Separate page, identical browser context and network confinement.
+                          page.goto(origin+"/__d7_graphics_control",wait_until="load",timeout=15000)
+                          page.wait_for_function("typeof window.controlResult === 'object'",timeout=5000)
+                          row["graphicsControl"]=page.evaluate("window.controlResult")
+                          snap("graphics")
+                          f=proof/(engine+"-graphics.png")
+                          with Image.open(f) as im:
+                              rgb=im.convert("RGB")
+                              row["graphicsPixels"]={"html":rgb.getpixel((30,60)),"canvas2d":rgb.getpixel((98,158)),"webgl":rgb.getpixel((98,286))}
+                          row["graphicsControl"]["htmlScreenshotPass"]=row["graphicsPixels"]["html"]==(10,120,190)
+                          row["graphicsControl"]["canvas2dScreenshotPass"]=row["graphicsPixels"]["canvas2d"]==(220,40,70)
+                          row["graphicsControl"]["webglScreenshotPass"]=all(abs(a-b)<=2 for a,b in zip(row["graphicsPixels"]["webgl"],(26,179,51)))
+                          save(row)
                       except Exception as e:
                           row["harnessErrors"].append(repr(e))
                       finally:
-                          row["collectionComplete"]=all(k in [f["stage"] for f in row["frames"]] for k in ("initial","before","after"))
+                          row["collectionComplete"]=all(k in [f["stage"] for f in row["frames"]] for k in ("initial","before","after","graphics")) and "graphicsControl" in row
                           save(row);results.append(row)
                           if ctx:ctx.close()
                           if browser:browser.close()
@@ -189,7 +222,7 @@ jobs:
               server.shutdown()
               (proof/"server-requests.json").write_text(json.dumps(server_events,indent=2))
               (proof/"diagnostic-summary.json").write_text(json.dumps([{"engine":r["engine"],"collectionComplete":r["collectionComplete"],"functional":r["functional"],"blocked":len(r["blocked"]),"requestFailures":len(r["requestFailures"]),"harnessErrors":r["harnessErrors"]} for r in results],indent=2))
-          print("D7_DIAGNOSTIC_ONLY",[(r["engine"],r["collectionComplete"],r["functional"]) for r in results],flush=True)
+          print("D7_KEYBOARD_GRAPHICS_DIAGNOSTIC",[(r["engine"],r["collectionComplete"],r["functional"]) for r in results],flush=True)
           assert len(results)==2 and all(r["collectionComplete"] for r in results),"diagnostic incomplete"
           assert not any(r["blocked"] for r in results),"external or prohibited request attempted"
           PY
