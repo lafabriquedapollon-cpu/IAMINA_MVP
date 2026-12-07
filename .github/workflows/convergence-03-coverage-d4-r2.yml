@@ -4,7 +4,8 @@ on:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Exact base plus one AURA widget donor and passive observer. Preflight only.
+# Exact base plus three AURA form donors and passive observer. Preflight only.
+# Retrigger CI: original logical-order commit had no associated run.
 jobs:
   d22-product-focus:
     strategy:
