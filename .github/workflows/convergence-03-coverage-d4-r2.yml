@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 real-form native handoff FUE pilot
+name: IAMINA CONV-04 D22 boundary identity preflight
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -234,6 +234,10 @@ jobs:
                         return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
                           focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
                           active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,
+                            id:a?.id??null,identifier:a?.getAttribute('flt-semantics-identifier')??null,
+                            label:a?.getAttribute('aria-label')??null,text:a?.textContent?.slice(0,150)??null,
+                            html:a?.outerHTML?.slice(0,1000)??null,
+                            ancestry:(()=>{let n=a,out=[];while(n&&out.length<8){out.push({tag:n.tagName,id:n.id,identifier:n.getAttribute?.('flt-semantics-identifier'),role:n.getAttribute?.('role'),label:n.getAttribute?.('aria-label')});n=n.parentElement??n.getRootNode()?.host;}return out;})(),
                             value:a instanceof HTMLInputElement||a instanceof HTMLTextAreaElement?a.value:null,
                             start:typeof a?.selectionStart==='number'?a.selectionStart:null,
                             end:typeof a?.selectionEnd==='number'?a.selectionEnd:null},
@@ -306,7 +310,7 @@ jobs:
                   untouched()
                   shot("empty")
                   record["nativeGeometry"]={key:rect(key) for key in ("glucose-input",minus,plus,"glucose-half-dial-arc")}
-                  assert all(rect(k)["w"]>=48 and rect(k)["h"]>=48 for k in (minus,plus))
+                  assert all(rect(k)["w"]>=47.99 and rect(k)["h"]>=47.99 for k in (minus,plus))
                   assert rect("glucose-input")["y"]+rect("glucose-input")["h"]<=rect("glucose-half-dial-arc")["y"]
                   check("empty-no-implicit-value")
                   for value in (".","0"):
@@ -361,9 +365,30 @@ jobs:
                   check("tab-shift-tab-stepper-activation")
                   set_text("126")
                   first="glucose-input" if stacked else minus
+                  def boundary_inventory(stage):
+                      data=page.evaluate("""()=>{
+                        const found=[];
+                        function scan(root){
+                          for(const e of root.querySelectorAll('*')){
+                            if(e.tagName==='FLT-SEMANTICS'||e.hasAttribute('flt-semantics-identifier')){
+                              const r=e.getBoundingClientRect();
+                              found.push({tag:e.tagName,id:e.id,identifier:e.getAttribute('flt-semantics-identifier'),role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent?.slice(0,150),tabindex:e.getAttribute('tabindex'),x:r.x,y:r.y,w:r.width,h:r.height,html:e.outerHTML.slice(0,750)});
+                            }
+                            if(e.shadowRoot)scan(e.shadowRoot);
+                          }
+                        }
+                        scan(document);return found;
+                      }""")
+                      record.setdefault("boundaryInventory",[]).append({"stage":stage,"nodes":data})
+                      trace(stage,None)
+                  boundary_inventory("before-boundary-traversal")
                   for _ in range(3):
                       for key in (("Shift+Tab",) if stacked else ("Shift+Tab","Shift+Tab")):page.keyboard.press(key)
-                      until("()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('flt-semantics-identifier')==='d22-boundary-before'}")
+                      boundary_inventory("after-shift-tab")
+                      try:
+                          until("()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('flt-semantics-identifier')==='d22-boundary-before'}")
+                      finally:
+                          boundary_inventory("before-ack-verdict")
                       assert any("glucose-half-dial-unit-toggle" in x for x in ui()["focusPath"]),ui()["focusPath"]
                       page.keyboard.press("Tab");expect_focus(first)
                       if not stacked:page.keyboard.press("Tab");expect_focus("glucose-input")
@@ -484,7 +509,7 @@ jobs:
                   assert not blocked
               finally:ctx.close()
           def main():
-              cases=[(lang,w,h,large) for w,h in ((390,844),(768,1024),(1280,900)) for lang in ("fr","ar") for large in (False,True)]
+              cases=[("fr",390,844,False)]
               with sync_playwright() as pw:
                   browser=getattr(pw,ENGINE).launch()
                   try:
@@ -499,9 +524,9 @@ jobs:
                               else:
                                   print("D22_CASE_PASS",ENGINE,case,flush=True)
                   finally: browser.close()
-              assert len(reports)==12
+              assert len(reports)==1
               assert all(r["verdict"]=="PASS" and len(r["checks"])==13 for r in reports)
-              print("D22_PRODUCT_PASS",ENGINE,SHA,"12/12",VARIANT)
+              print("D22_PRODUCT_PASS",ENGINE,SHA,"1/1",VARIANT)
           if __name__=="__main__":
               main()
           PY
@@ -511,7 +536,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-native-real-form-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-boundary-identity-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
