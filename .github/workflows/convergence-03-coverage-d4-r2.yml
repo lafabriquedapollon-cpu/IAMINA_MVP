@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 AURA live canonical step qualification
+name: IAMINA CONV-04 D22 AURA keyboard navigation diagnostic
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -144,9 +144,9 @@ jobs:
                 for (const kind of ['focusin','focusout','keydown','keyup','beforeinput','input','selectionchange']) {
                   document.addEventListener(kind,e=>{
                     const t=e.composedPath()[0];
-                    if(events.length>=1500) return;
-                    events.push({kind,key:e.key??null,inputType:e.inputType??null,trusted:e.isTrusted,
-                      tag:t?.tagName??null,value:t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement?t.value:null,
+                    if(events.length>=5000) events.shift();
+                    events.push({kind,time:performance.now(),key:e.key??null,inputType:e.inputType??null,trusted:e.isTrusted,
+                      tag:t?.tagName??null,id:t?.id??null,role:t?.getAttribute?.('role')??null,label:t?.getAttribute?.('aria-label')??null,value:t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement?t.value:null,
                       start:typeof t?.selectionStart==='number'?t.selectionStart:null,
                       end:typeof t?.selectionEnd==='number'?t.selectionEnd:null});
                   },true);
@@ -217,7 +217,7 @@ jobs:
                         while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement;
                         return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
                           focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
-                          active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,
+                          active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,id:a?.id??null,label:a?.getAttribute('aria-label')??null,text:a?.textContent?.slice(0,180)??null,identifier:a?.getAttribute('flt-semantics-identifier')??null,ancestors:(()=>{let n=a,r=[];while(n&&r.length<8){r.push({tag:n.tagName,id:n.id,role:n.getAttribute?.('role'),label:n.getAttribute?.('aria-label'),identifier:n.getAttribute?.('flt-semantics-identifier')});n=n.parentElement??n.getRootNode()?.host;}return r;})(),
                             value:a instanceof HTMLInputElement||a instanceof HTMLTextAreaElement?a.value:null,
                             start:typeof a?.selectionStart==='number'?a.selectionStart:null,
                             end:typeof a?.selectionEnd==='number'?a.selectionEnd:null},
@@ -279,90 +279,63 @@ jobs:
                   untouched()
                   shot("low-warning")
                   check("existing-low-warning-boundary")
-                  # Scope: live canonical stepping only. Focus traversal has
-                  # its own later gate; do not count it as passed here.
-                  def burst(keys,expected,label):
-                      for key in keys:page.keyboard.press(key)
-                      wait_text(expected)
-                      assert ui()["glucoseFocus"],ui()["focusPath"]
-                      untouched()
-                      record.setdefault("bursts",[]).append({"label":label,"events":len(keys),"expected":expected,"actual":read()})
-                      trace(label,expected)
+                  # Observation, not a product admission gate. Keep the exact
+                  # qualified precision donor; no focus injection or custom routing.
                   set_text("126")
-                  for i in range(5):
-                      burst(["ArrowUp","ArrowDown"],"126","inverse-"+str(i))
-                      burst(["ArrowUp"]*8+["ArrowDown"]*3,"131","net-plus-five-"+str(i))
-                      burst(["ArrowDown"]*5,"126","reset-"+str(i))
-                  check("rapid-mgdl")
-                  set_text("319")
-                  burst(["ArrowUp"]*3,"320","upper-saturates")
-                  burst(["ArrowDown"]*3,"317","upper-recovery")
-                  set_text("41")
-                  burst(["ArrowDown"]*3,"40","lower-saturates")
-                  burst(["ArrowUp"]*3,"43","lower-recovery")
-                  set_text("39")
-                  burst(["ArrowUp","ArrowDown"],"39","outside-unchanged")
-                  set_text("321")
-                  burst(["ArrowDown","ArrowUp"],"321","outside-unchanged-high")
-                  check("rapid-boundaries")
-                  set_text("126.4")
-                  tap("glucose-half-dial-unit-toggle");wait_text("7.0")
-                  tap("glucose-input")
-                  until("JSON.parse(d4Ui()).glucoseFocus===true")
-                  for i in range(5):
-                      burst(["ArrowUp","ArrowDown"],"7.0","mmol-inverse-"+str(i))
-                      burst(["ArrowUp"]*4+["ArrowDown"]*2,"7.2","mmol-net-plus-two-"+str(i))
-                      burst(["ArrowDown"]*2,"7.0","mmol-reset-"+str(i))
-                  check("rapid-mmol")
-                  # Real repeated pointer activations, no waits between taps.
-                  target=visible(plus)
-                  x,y=target["x"]+target["w"]/2,target["y"]+target["h"]/2
-                  for _ in range(3):
-                      if w<1000:page.touchscreen.tap(x,y)
-                      else:page.mouse.click(x,y)
-                  wait_text("7.3")
-                  target=visible(minus)
-                  x,y=target["x"]+target["w"]/2,target["y"]+target["h"]/2
-                  for _ in range(3):
-                      if w<1000:page.touchscreen.tap(x,y)
-                      else:page.mouse.click(x,y)
-                  wait_text("7.0")
-                  untouched()
-                  check("rapid-pointer")
-                  shot("keyboard-first")
-                  tap("amina-page-exit")
-                  rect("dialog")
-                  tap("continue-editing")
-                  until("!JSON.parse(d4Ui()).dialog")
-                  wait_text("7.0"); untouched()
-                  check("discard-cancel-preserves-draft")
-                  tap("glucose-half-dial-unit-toggle");wait_text("126")
-                  tap("glucose-half-dial-unit-toggle");wait_text("7.0")
-                  tap(plus);wait_text("7.1")
-                  untouched()
-                  tap(save)
-                  until("d4Read().then(s=>JSON.parse(s).a.calls===1)")
-                  assert db()["a"]["rows"]==[]
-                  assert not ui()["glucoseFocus"]
-                  page.keyboard.press("ArrowUp")
-                  assert read()=="7.1"
-                  assert db()["a"]["calls"]==1
-                  check("save-freeze")
-                  page.evaluate("d4Release()")
-                  rect("post-save-receipt")
-                  state=db()
-                  assert state["a"]["calls"]==1 and len(state["a"]["rows"])==1,state
-                  assert math.isclose(state["a"]["rows"][0]["value"],128.2,rel_tol=0,abs_tol=1e-7),state
-                  assert state["b"]["calls"]==0 and state["b"]["rows"]==[],state
-                  record["storedValue"]=state["a"]["rows"][0]["value"]
-                  shot("receipt")
-                  tap("post-save-add-another")
-                  wait_text("")
-                  for key in (plus,minus,save): enabled(key,False)
-                  assert db()["a"]["calls"]==1 and len(db()["a"]["rows"])==1
-                  check("exact-save-and-new-empty-draft")
+                  record["navigation"]=[]
+                  record["aria"]=page.locator("body").aria_snapshot(timeout=15000)
+                  def snap():
+                      trace("nav-sample",None)
+                      state=record["inputTrace"][-1].get("state")
+                      assert state is not None
+                      return state
+                  def identity(state):
+                      if state["focus"]:return "field"
+                      path=state["focusPath"] or []
+                      if any("glucose-half-dial-unit-toggle" in p for p in path):return "unit"
+                      if any("glycemic-context-" in p for p in path):return "context"
+                      if any("glucose-half-dial-plus" in p or "glucose-half-dial-minus" in p for p in path):return "stepper"
+                      return "other"
+                  def reset_field():
+                      tap("glucose-input")
+                      until("JSON.parse(d4Ui()).glucoseFocus===true")
+                      assert read()=="126"
+                  for direction,reverse,expected in (("Shift+Tab","Tab","unit"),("Tab","Shift+Tab","context")):
+                      for i in range(5):
+                          reset_field()
+                          before=snap()
+                          page.keyboard.press(direction)
+                          immediate=snap()
+                          page.wait_for_timeout(80)
+                          early=snap()
+                          page.wait_for_timeout(320)
+                          settled=snap()
+                          page.keyboard.press(reverse)
+                          returned_immediate=snap()
+                          page.wait_for_timeout(400)
+                          returned=snap()
+                          record["navigation"].append({"mode":"normal","direction":direction,"iteration":i,"expected":expected,"before":before,"immediate":immediate,"early":early,"settled":settled,"returnedImmediate":returned_immediate,"returned":returned,"destination":identity(settled),"returnIdentity":identity(returned)})
+                          assert read()=="126"
+                          untouched()
+                      for i in range(8):
+                          reset_field()
+                          before=snap()
+                          page.keyboard.press(direction);page.keyboard.press(reverse)
+                          immediate=snap()
+                          page.wait_for_timeout(400)
+                          settled=snap()
+                          record["navigation"].append({"mode":"rapid","direction":direction,"iteration":i,"before":before,"immediate":immediate,"settled":settled,"returnIdentity":identity(settled)})
+                          assert read()=="126"
+                          untouched()
+                  normal=[n for n in record["navigation"] if n["mode"]=="normal"]
+                  rapid=[n for n in record["navigation"] if n["mode"]=="rapid"]
+                  record["normalExpected"]=sum(n["destination"]==n["expected"] and n["returnIdentity"]=="field" for n in normal)
+                  record["rapidReturned"]=sum(n["returnIdentity"]=="field" for n in rapid)
+                  record["fullEvents"]=page.evaluate("window.__d22InputTrace")
+                  shot("navigation-observation")
+                  check("navigation-observations-collected")
                   assert not blocked and not errors and not downloads and not ui()["errors"]
-                  record["verdict"]="PASS"
+                  record["verdict"]="OBSERVED"
               except Exception as exc:
                   record["error"]=str(exc)
                   trace("failure",None)
@@ -396,7 +369,7 @@ jobs:
                   assert not blocked
               finally:ctx.close()
           def main():
-              cases=[("fr",390,844,True),("ar",390,844,True),("fr",1280,900,False)]
+              cases=[("fr",390,844,False),("ar",390,844,True),("ar",768,1024,False),("fr",1280,900,False)]
               with sync_playwright() as pw:
                   browser=getattr(pw,ENGINE).launch()
                   try:
@@ -409,11 +382,11 @@ jobs:
                               except Exception as exc:
                                   print("D22_CASE_FAIL",ENGINE,case,str(exc),flush=True)
                               else:
-                                  print("D22_CASE_PASS",ENGINE,case,flush=True)
+                                  print("D22_NAV_OBSERVED",ENGINE,case,reports[-1]["normalExpected"],reports[-1]["rapidReturned"],flush=True)
                   finally: browser.close()
-              assert len(reports)==3
-              assert all(r["verdict"]=="PASS" and len(r["checks"])==12 for r in reports)
-              print("D22_PRODUCT_PASS",ENGINE,SHA,"3/3",VARIANT)
+              assert len(reports)==4
+              assert all(r["verdict"]=="OBSERVED" and len(r["navigation"])==26 and len(r["checks"])==6 for r in reports)
+              print("D22_NAV_DIAGNOSTIC_COLLECTED",ENGINE,SHA,"4/4",VARIANT)
           if __name__=="__main__":
               main()
           PY
@@ -423,7 +396,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-aura-live-steps-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-aura-navigation-observations-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
