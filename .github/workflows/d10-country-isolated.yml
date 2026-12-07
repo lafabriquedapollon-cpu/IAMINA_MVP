@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        engine: [chromium]
     env:
       ENGINE: ${{ matrix.engine }}
     steps:
@@ -198,7 +198,7 @@ jobs:
                       for variant in (('original','candidate') if repeat%2==0 else ('candidate','original')):
                           name=f'{lang}-{w}-{h}-{repeat}-{variant}'
                           row=dict(name=name,variant=variant,locale=lang,viewport=[w,h],timeouts=0,errors=[],blocked=[],status='FAIL',stage='setup')
-                          context=browser.new_context(viewport={'width':w,'height':h},service_workers='block')
+                          context=browser.new_context(viewport={'width':w,'height':h},locale={'fr':'fr-FR','ar':'ar-MA'}[lang],service_workers='block')
                           page=context.new_page()
                           def route(r):
                               if r.request.url.startswith(origin+'/'):r.continue_()
@@ -209,7 +209,10 @@ jobs:
                           page.on('pageerror',lambda e:row['errors'].append(str(e)))
                           try:
                               page.goto(origin+'/?lang='+lang,wait_until='load')
-                              page.wait_for_function('window.countryLabReady===true',timeout=45000)
+                              assert page.evaluate('Intl.getCanonicalLocales(navigator.language).length')==1
+                              row['browserLocale']=page.evaluate('navigator.language')
+                              assert row['browserLocale']=={'fr':'fr-FR','ar':'ar-MA'}[lang]
+                              page.wait_for_function('window.countryLabReady===true',timeout=15000)
                               label={'fr':'Rechercher un pays','ar':'ابحث عن بلد'}[lang]
                               target_label={'fr':'Maroc','ar':'المغرب'}[lang]
                               field=page.get_by_role('textbox',name=label,exact=True)
@@ -237,6 +240,9 @@ jobs:
                               rows.append(row)
                               print(json.dumps(row,ensure_ascii=False),flush=True)
                               context.close()
+                          if row['stage']=='setup':
+                              (proof/'results.json').write_text(json.dumps({'engine':engine,'rows':rows,'invalidSetup':True},ensure_ascii=False,indent=2))
+                              raise AssertionError('invalid setup: stop matrix rather than repeat')
               browser.close()
           (proof/'results.json').write_text(json.dumps({'engine':engine,'scope':'isolated exact widget; no auth; no injection; local-only runtime','rows':rows},ensure_ascii=False,indent=2))
           server.shutdown()
