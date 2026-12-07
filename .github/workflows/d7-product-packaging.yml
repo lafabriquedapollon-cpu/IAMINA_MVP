@@ -1,4 +1,4 @@
-name: D7 product packaging isolated baseline
+name: D7 product packaging isolated diagnostic
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -80,71 +80,118 @@ jobs:
           python -m venv "$RUNNER_TEMP/d7-venv"
           "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium webkit
-      - name: Observe guest-only FR AR render in loopback-only network namespace
+      - name: Collect two isolated guest startup and semantics diagnostics
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/d7-guest.py" <<'PY'
-          import os,pathlib,json,threading,hashlib,http.server,functools,subprocess
+          import os,pathlib,json,threading,hashlib,http.server,functools,subprocess,time
           from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright
           from PIL import Image
           p=pathlib.Path(os.environ["RUNNER_TEMP"]); proof=p/"d7-package-proof"
           interfaces=json.loads(subprocess.check_output(["ip","-j","link","show"]))
           assert {i["ifname"] for i in interfaces}=={"lo"},interfaces
+          routes=subprocess.check_output(["ip","route","show"],text=True)
+          assert not routes.strip(),routes
+          (proof/"network-isolation.json").write_text(json.dumps({"interfaces":interfaces,"routes":routes},indent=2))
+          root=p/"d7-guest-package"
+          server_events=[]
           class Handler(http.server.SimpleHTTPRequestHandler):
               def do_GET(self):
                   if urlsplit(self.path).path.startswith("/api/"):
                       self.send_error(403);return
                   super().do_GET()
-          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(p/"d7-guest-package")))
+              def log_request(self,code="-",size="-"):
+                  server_events.append({"path":self.path.split("?")[0],"status":str(code),"size":str(size)})
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
           threading.Thread(target=server.serve_forever,daemon=True).start()
           origin=f"http://127.0.0.1:{server.server_port}"
+          snapshot_js="""() => {
+            const nodes=[]; const roots=[document];
+            for(let i=0;i<roots.length&&i<30;i++){
+              for(const e of roots[i].querySelectorAll('*')){
+                if(e.shadowRoot)roots.push(e.shadowRoot);
+                if(/^(flutter-view|flt-|canvas)/i.test(e.localName) && nodes.length<180){
+                  const r=e.getBoundingClientRect();
+                  nodes.push({tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent?.slice(0,250),rect:[r.x,r.y,r.width,r.height]});
+                }
+              }
+            }
+            return {ready:document.readyState,url:location.origin,language:navigator.language,bodyText:document.body?.innerText?.slice(0,1000),nodes,resources:performance.getEntriesByType('resource').slice(0,150).map(e=>({name:e.name.split('?')[0],duration:e.duration,size:e.transferSize})),wasm:typeof WebAssembly,webgl:typeof WebGLRenderingContext};
+          }"""
           results=[]
+          def save(row):
+              (proof/(row["engine"]+"-diagnostic.json")).write_text(json.dumps(row,ensure_ascii=False,indent=2))
           try:
               with sync_playwright() as pw:
                   for engine in ("chromium","webkit"):
-                      browser=getattr(pw,engine).launch()
+                      t=time.monotonic()
+                      row={"engine":engine,"source":os.environ["SOURCE"],"scope":"guest only; diagnostic collection, not certification","viewport":[390,844],"locale":"fr-FR","blocked":[],"console":[],"pageErrors":[],"requestFailures":[],"responses":[],"snapshots":[],"frames":[],"harnessErrors":[],"semanticActivation":"not attempted","functional":"NOT_PROVEN"}
+                      browser=None;ctx=None;page=None
+                      stamp=lambda:round(time.monotonic()-t,3)
+                      def event(key,record):
+                          row[key].append({"t":stamp(),**record})
+                      def snap(stage):
+                          event("snapshots",{"stage":stage,"dom":page.evaluate(snapshot_js)})
+                          f=proof/(engine+"-"+stage+".png")
+                          page.screenshot(path=str(f),animations="disabled",timeout=15000)
+                          with Image.open(f) as im:
+                              im.load();assert im.size==(390,844),im.size
+                              colors=len(im.getcolors(maxcolors=390*844))
+                          row["frames"].append({"stage":stage,"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[390,844],"colors":colors})
+                          save(row)
                       try:
-                          for w,h in ((390,844),(1280,900)):
-                              for locale,label in (("fr-FR","Aucune donnée personnelle affichée."),("ar-MA","لا تُعرض أي بيانات شخصية.")):
-                                  case=f"{engine}-{locale}-{w}x{h}"
-                                  blocked=[];errors=[];http_errors=[]
-                                  row={"case":case,"source":os.environ["SOURCE"],"scope":"guest only; no auth or clinical UI","viewport":[w,h],"locale":locale,"result":"FAIL","blocked":blocked,"pageErrors":errors,"httpErrors":http_errors}
-                                  ctx=browser.new_context(viewport={"width":w,"height":h},locale=locale,service_workers="block")
-                                  def route(r):
-                                      u=urlsplit(r.request.url)
-                                      allowed=(r.request.url.startswith(origin+"/") and r.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data")
-                                      if allowed:r.continue_()
-                                      else:blocked.append(r.request.url.split("?")[0]);r.abort()
-                                  ctx.route("**/*",route)
-                                  page=ctx.new_page()
-                                  page.on("pageerror",lambda e:errors.append(str(e)))
-                                  page.on("response",lambda r:http_errors.append({"url":r.url.split("?")[0],"status":r.status}) if r.status>=400 else None)
-                                  try:
-                                      page.goto(origin,wait_until="domcontentloaded",timeout=45000)
-                                      placeholder=page.locator("flt-semantics-placeholder")
-                                      if placeholder.count():placeholder.first.click(force=True,timeout=10000)
-                                      page.get_by_text(label,exact=True).wait_for(state="visible",timeout=30000)
-                                      row["semanticsTextPresent"]=True
-                                      page.wait_for_timeout(1500)
-                                      assert not blocked and not errors and not http_errors,(blocked,errors,http_errors)
-                                      row["result"]="PASS"
-                                  except Exception as e:row["error"]=repr(e)
-                                  finally:
-                                      f=proof/(case+".png")
-                                      try:
-                                          page.screenshot(path=str(f),animations="disabled",timeout=15000)
-                                          with Image.open(f) as img:
-                                              img.load();assert img.size==(w,h),img.size
-                                          row["frame"]={"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[w,h]}
-                                      except Exception as e:row["result"]="FAIL";row["captureError"]=repr(e)
-                                      results.append(row)
-                                      (proof/"guest-report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
-                                      ctx.close()
-                      finally:browser.close()
-          finally:server.shutdown()
-          print("D7_GUEST_OBSERVED",sum(r["result"]=="PASS" for r in results),"/8",flush=True)
-          assert len(results)==8 and all(r["result"]=="PASS" for r in results),results
+                          browser=getattr(pw,engine).launch()
+                          row["browserVersion"]=browser.version
+                          ctx=browser.new_context(viewport={"width":390,"height":844},locale="fr-FR",service_workers="block")
+                          def route(r):
+                              u=urlsplit(r.request.url)
+                              allowed=(r.request.url.startswith(origin+"/") and r.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data")
+                              if allowed:r.continue_()
+                              else:event("blocked",{"url":r.request.url.split("?")[0],"method":r.request.method});r.abort()
+                          ctx.route("**/*",route)
+                          page=ctx.new_page()
+                          page.on("console",lambda m:event("console",{"type":m.type,"text":m.text[:1500]}))
+                          page.on("pageerror",lambda e:event("pageErrors",{"error":str(e)}))
+                          page.on("requestfailed",lambda r:event("requestFailures",{"url":r.url.split("?")[0],"failure":r.failure}))
+                          page.on("response",lambda r:event("responses",{"url":r.url.split("?")[0],"status":r.status,"mime":r.headers.get("content-type","")}))
+                          page.goto(origin,wait_until="domcontentloaded",timeout=45000)
+                          snap("initial")
+                          try:
+                              page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
+                              row["viewAttached"]=True
+                          except Exception as e:row["viewAttached"]=False;row["viewWaitError"]=repr(e)
+                          page.wait_for_timeout(2000)
+                          snap("before")
+                          placeholder=page.locator("flt-semantics-placeholder").first
+                          try:
+                              placeholder.wait_for(state="attached",timeout=8000)
+                              row["placeholderBefore"]=placeholder.evaluate("(e)=>({html:e.outerHTML.slice(0,1200),rect:e.getBoundingClientRect().toJSON()})")
+                              placeholder.click(timeout=5000)
+                              row["semanticActivation"]="normal user click"
+                          except Exception as e:row["semanticActivation"]="not completed";row["activationError"]=repr(e)
+                          page.wait_for_timeout(1500)
+                          snap("after")
+                          # No forced activation or changes to product DOM/JS.
+                          expected="Aucune donnée personnelle affichée."
+                          row["expectedTextCount"]=page.get_by_text(expected,exact=True).count()
+                          row["expectedAriaCount"]=page.get_by_label(expected,exact=True).count()
+                          row["ariaSnapshot"]=page.locator("body").aria_snapshot(timeout=5000)[:18000]
+                          row["functional"]="OBSERVED_SEMANTICS" if row["expectedTextCount"] or row["expectedAriaCount"] or expected in row["ariaSnapshot"] else "NOT_PROVEN"
+                      except Exception as e:
+                          row["harnessErrors"].append(repr(e))
+                      finally:
+                          row["collectionComplete"]=all(k in [f["stage"] for f in row["frames"]] for k in ("initial","before","after"))
+                          save(row);results.append(row)
+                          if ctx:ctx.close()
+                          if browser:browser.close()
+          finally:
+              server.shutdown()
+              (proof/"server-requests.json").write_text(json.dumps(server_events,indent=2))
+              (proof/"diagnostic-summary.json").write_text(json.dumps([{"engine":r["engine"],"collectionComplete":r["collectionComplete"],"functional":r["functional"],"blocked":len(r["blocked"]),"requestFailures":len(r["requestFailures"]),"harnessErrors":r["harnessErrors"]} for r in results],indent=2))
+          print("D7_DIAGNOSTIC_ONLY",[(r["engine"],r["collectionComplete"],r["functional"]) for r in results],flush=True)
+          assert len(results)==2 and all(r["collectionComplete"] for r in results),"diagnostic incomplete"
+          assert not any(r["blocked"] for r in results),"external or prohibited request attempted"
           PY
           sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" SOURCE="$4" "$3/d7-venv/bin/python" "$3/d7-guest.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$SOURCE"
       - name: Preserve diagnostic evidence
