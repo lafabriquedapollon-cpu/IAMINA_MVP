@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 native HTML island accessibility benchmark
+name: IAMINA CONV-04 D22 native focus ownership pilot
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -6,13 +6,13 @@ permissions:
   contents: read
 # Same pinned SDK and synthetic shell; Flutter vs native DOM controls. Semantics ON in both.
 jobs:
-  d22-native-island:
+  d22-focus-owner:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arm: stock
           - arm: native-html
+          - arm: native-routed
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -81,6 +81,7 @@ jobs:
           import 'dart:js_interop';
           import 'package:flutter/material.dart';
           import 'package:flutter/semantics.dart';
+          import 'package:flutter/services.dart';
           import 'package:web/web.dart' as web;
           
           @JS('miniMount')
@@ -90,6 +91,8 @@ jobs:
           final errors = <String>[];
           SemanticsHandle? handle;
           const native = bool.fromEnvironment('D22_NATIVE');
+          const routed = bool.fromEnvironment('D22_ROUTED');
+          final routingTrace = <Map<String,Object?>>[];
           web.HTMLInputElement? nativeInput;
           web.HTMLButtonElement? nativeMinus;
           web.HTMLButtonElement? nativePlus;
@@ -104,8 +107,78 @@ jobs:
           class _StockState extends State<Stock> {
             final controller = TextEditingController();
             int? value;
+            final before = FocusNode(debugLabel:'d22-before');
+            final after = FocusNode(debugLabel:'d22-after');
+            String? pressedSpace;
+            late final OnKeyEventCallback early = routeKey;
             @override
-            void dispose() { controller.dispose(); nativeInput=null; nativeMinus=null; nativePlus=null; nativeBridge=''; super.dispose(); }
+            void initState() {
+              super.initState();
+              if(routed) FocusManager.instance.addEarlyKeyEventHandler(early);
+            }
+            @override
+            void dispose() {
+              if(routed) FocusManager.instance.removeEarlyKeyEventHandler(early);
+              before.dispose(); after.dispose(); controller.dispose();
+              nativeInput=null; nativeMinus=null; nativePlus=null; nativeBridge='';
+              super.dispose();
+            }
+            String activeId() {
+              web.Element? active=web.document.activeElement;
+              while(active?.shadowRoot?.activeElement!=null) {
+                active=active!.shadowRoot!.activeElement;
+              }
+              return active?.id??'';
+            }
+            void receipt(String from,String to,String key) {
+              routingTrace.add({'from':from,'to':to,'key':key});
+              if(routingTrace.length>100) routingTrace.removeAt(0);
+            }
+            KeyEventResult routeKey(KeyEvent event) {
+              final field=nativeInput, minus=nativeMinus, plus=nativePlus;
+              if(field==null || minus==null || plus==null || !field.isConnected) return KeyEventResult.ignored;
+              final id=activeId();
+              final inside=id=='d22-native-field'||id=='d22-native-minus'||id=='d22-native-plus';
+              final keyboard=HardwareKeyboard.instance;
+              if(keyboard.isControlPressed||keyboard.isAltPressed||keyboard.isMetaPressed) return KeyEventResult.ignored;
+              final key=event.logicalKey;
+              if(key==LogicalKeyboardKey.tab && (event is KeyDownEvent || event is KeyRepeatEvent)) {
+                final reverse=keyboard.isShiftPressed;
+                final order=<web.HTMLElement>[if(!minus.disabled)minus,field,if(!plus.disabled)plus];
+                final index=order.indexWhere((e)=>e.id==id);
+                if(inside && index>=0) {
+                  final next=index+(reverse?-1:1);
+                  if(next>=0 && next<order.length) {
+                    order[next].focus();receipt(id,order[next].id,'Tab');
+                  } else {
+                    final boundary=reverse?before:after;
+                    boundary.requestFocus();
+                    receipt(id,reverse?'before':'after','Tab');
+                  }
+                  return KeyEventResult.handled;
+                }
+                if(!inside && ((!reverse && before.hasPrimaryFocus)||(reverse && after.hasPrimaryFocus))) {
+                  final target=reverse?order.last:order.first;
+                  target.focus();receipt(reverse?'after':'before',target.id,'Tab');
+                  return KeyEventResult.handled;
+                }
+              }
+              // Do not let Flutter's stale focus activate a neighbouring button.
+              // Space fires once on key-up, Enter once on key-down.
+              final button=id=='d22-native-minus'?minus:id=='d22-native-plus'?plus:null;
+              if(button!=null && !button.disabled && (key==LogicalKeyboardKey.space||key==LogicalKeyboardKey.enter)) {
+                if(key==LogicalKeyboardKey.space) {
+                  if(event is KeyDownEvent) pressedSpace=id;
+                  if(event is KeyUpEvent) {
+                    if(pressedSpace==id) {button.click();receipt(id,id,'Space');}
+                    pressedSpace=null;
+                  }
+                } else if(event is KeyDownEvent) {button.click();receipt(id,id,'Enter');}
+                return KeyEventResult.handled;
+              }
+              if(key==LogicalKeyboardKey.space && event is KeyUpEvent) pressedSpace=null;
+              return KeyEventResult.ignored;
+            }
             void adjust(int delta) {
               final next = (value ?? 126) + delta;
               final text = next.toString();
@@ -176,7 +249,7 @@ jobs:
               child: SizedBox(width: 340, child: Directionality(
                 textDirection: widget.rtl ? TextDirection.rtl : TextDirection.ltr,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  OutlinedButton(key: const Key('before'), onPressed: () {}, child: const Text('Before')),
+                  OutlinedButton(key: const Key('before'), focusNode:before, onPressed: () {}, child: const Text('Before')),
                   if(native) htmlIsland(context) else FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(), child: Directionality(
                     textDirection: TextDirection.ltr,
                     child: Row(children: [
@@ -189,7 +262,7 @@ jobs:
                       step(true),
                     ]),
                   )),
-                  OutlinedButton(key: const Key('after'), onPressed: () {}, child: const Text('After')),
+                  OutlinedButton(key: const Key('after'), focusNode:after, onPressed: () {}, child: const Text('After')),
                 ]),
               )),
             ));
@@ -233,6 +306,8 @@ jobs:
               domBox('field',nativeInput);domBox('minus',nativeMinus);domBox('plus',nativePlus);
             }
             out['native']=native;
+            out['routed']=routed;
+            out['routingTrace']=List.of(routingTrace);
             out['focusPath']=path;
             return out;
           }
@@ -259,9 +334,10 @@ jobs:
           cd "$lab"
           flutter pub get
           cp pubspec.lock "$proof/stock-pubspec.lock"
-          flag=false
-          if [[ "$D22_ARM" = native-html ]]; then flag=true; fi
-          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=D22_NATIVE="$flag" --output="$RUNNER_TEMP/d4-ac-after"
+          flag=true
+          route=false
+          if [[ "$D22_ARM" = native-routed ]]; then route=true; fi
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=D22_NATIVE="$flag" --dart-define=D22_ROUTED="$route" --output="$RUNNER_TEMP/d4-ac-after"
           sha256sum "$RUNNER_TEMP/d4-ac-after/main.dart.js" > "$proof/build.sha256"
           printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"probe\":\"$probe_hash\",\"sdk\":\"$D22_SDK\",\"sdkSha\":\"$D22_SDK_SHA\",\"arm\":\"$D22_ARM\",\"semantics\":true,\"qualification\":\"standalone diagnostic only\"}" > "$proof/variant-provenance.json"
           cd "$GITHUB_WORKSPACE"
@@ -305,8 +381,9 @@ jobs:
                   finally:server.shutdown();thread.join()
           
           ARM=os.environ["D22_ARM"]
-          NATIVE=ARM=="native-html"
-          assert ARM in ("native-html","stock") and os.environ["D22_CADENCE"]=="semantics-on"
+          NATIVE=True
+          ROUTED=ARM=="native-routed"
+          assert ARM in ("native-html","native-routed") and os.environ["D22_CADENCE"]=="semantics-on"
           ON=True
           SDK=os.environ["D22_SDK"]
           SHA=os.environ["EXPECTED_SHA"]
@@ -398,7 +475,7 @@ jobs:
                   r["navigator"]=page.evaluate("({language:navigator.language,languages:Array.from(navigator.languages),locale:Intl.DateTimeFormat().resolvedOptions().locale})")
                   wait("typeof miniMount==='function'")
                   step("mount");page.evaluate("([on,rtl,large])=>miniMount(on,rtl,large)",[ON,rtl,large]);wait("!!JSON.parse(miniUi()).field")
-                  assert ui()["native"]==NATIVE
+                  assert ui()["native"]==NATIVE and ui()["routed"]==ROUTED
                   step("initial-semantics");wait("(on)=>JSON.parse(miniUi()).semanticsEnabled===on",ON)
                   if ON:page.locator("flt-semantics").first.wait_for(state="attached",timeout=10000)
                   mode(*snapshot("initial"))
@@ -424,12 +501,15 @@ jobs:
                   type_value("135")
                   if NATIVE:
                       for keypress,target in (("Shift+Tab","minus"),("Shift+Tab","before"),("Tab","minus"),("Tab","field"),("Tab","plus"),("Tab","after"),("Shift+Tab","plus"),("Shift+Tab","field")):
-                          step("boundary-"+target);page.keyboard.press(keypress);focus(target)
+                          step("boundary-"+target);page.keyboard.press(keypress)
+                          if target in ("before","after"):wait("(k)=>JSON.parse(miniUi()).focusPath.includes(k)",target)
+                          focus(target)
                       r["boundaries"]="PASS"
                       type_value("40");assert not ui()["minus"]["enabled"] and ui()["plus"]["enabled"]
                       type_value("320");assert ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
                       type_value("321");assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
                       type_value("135");r["bounds"]="PASS"
+                  if ROUTED:assert ui()["routingTrace"],"No routed events"
                   step("complete");assert not blocked and not errors and not downloads and not ui()["errors"]
                   mode(*snapshot("complete"));shot("after");r["verdict"]="PASS"
               except Exception as exc:
@@ -446,15 +526,13 @@ jobs:
               print("STOCK_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
           
           def main():
-              cases=[(rtl,w,h,False,i) for i in range(1,6) for rtl in (False,True) for w,h in ((768,1024),(1280,900))]
-              cases += [(rtl,390,844,False,i) for i in (1,2) for rtl in (False,True)]
-              cases += [(rtl,w,h,True,1) for rtl in (False,True) for w,h in ((390,844),(768,1024),(1280,900))]
+              cases=[(False,390,844,False,1),(True,390,844,True,1),(False,1280,900,False,1),(True,768,1024,True,1)]
               with sync_playwright() as pw:
                   browser=pw.chromium.launch()
                   try:
                       with serve(Path(os.environ["D4_AFTER_WEB"])) as origin:
                           # Fail fast on startup/setup, not on the focus defect under investigation.
-                          preflight=[cases[0],cases[2]]
+                          preflight=[cases[0],cases[1]]
                           for case in preflight:
                               exercise(browser,origin,*case)
                               first=reports[-1]
@@ -463,10 +541,10 @@ jobs:
                           for case in cases:
                               if case not in preflight:exercise(browser,origin,*case)
                   finally:browser.close()
-              assert len(reports)==30
+              assert len(reports)==4
               passed=sum(r["verdict"]=="PASS" and r["cycles"]==10 for r in reports)
-              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/30",sum(r["cycles"] for r in reports),"/300 cycles",flush=True)
-              assert passed==30,"Architecture diagnostic failure; no release gate"
+              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/4",sum(r["cycles"] for r in reports),"/40 cycles",flush=True)
+              assert passed==4,"Focus ownership pilot failure; no release gate"
           if __name__=="__main__":main()
           PY
           python3 -m py_compile "$RUNNER_TEMP/d22-stock.py"
@@ -475,7 +553,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-native-island-${{ matrix.arm }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-focus-owner-${{ matrix.arm }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
