@@ -9,11 +9,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      SOURCE: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+      SOURCE: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          ref: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -22,16 +22,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          test "$(git hash-object frontend/vercel_build.sh)" = c28ed33f49c6b2affd819a43b4b5a6c03d85758f
+          test "$(git hash-object frontend/vercel_build.sh)" = e39bfa12acb5aff5873ede013fb727aee304b59c
           test "$(git hash-object frontend/web/flutter_bootstrap.js)" = 7a3e7054028c4786d94a1e5be5f0a8a87b5fd1e5
           mkdir -p "$RUNNER_TEMP/d7-package-proof"
           printf '%s\n' "$SOURCE" > "$RUNNER_TEMP/d7-package-proof/source.txt"
           cd frontend
           env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" bash vercel_build.sh 2>&1 | tee "$RUNNER_TEMP/d7-package-proof/build.log"
+          /tmp/flutter-3.41.7/bin/flutter gen-l10n
           cd ..
           git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
-          /tmp/flutter-3.41.0/bin/flutter --version --machine > "$RUNNER_TEMP/d7-package-proof/sdk.json"
-          git -C /tmp/flutter-3.41.0 rev-parse HEAD > "$RUNNER_TEMP/d7-package-proof/sdk-head.txt"
+          /tmp/flutter-3.41.7/bin/flutter --version --machine > "$RUNNER_TEMP/d7-package-proof/sdk.json"
+          git -C /tmp/flutter-3.41.7 rev-parse HEAD > "$RUNNER_TEMP/d7-package-proof/sdk-head.txt"
           mv frontend/build/web "$RUNNER_TEMP/d7-product-package"
       - name: Inspect exact package without executing legacy entrypoint
         run: |
@@ -41,7 +42,7 @@ jobs:
           p=pathlib.Path(os.environ["RUNNER_TEMP"])
           root=p/"d7-product-package"; proof=p/"d7-package-proof"
           sdk=json.loads((proof/"sdk.json").read_text())
-          assert sdk["frameworkVersion"]=="3.41.0",sdk
+          assert sdk["frameworkVersion"]=="3.41.7" and sdk["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7",sdk
           sw=(root/"iamina_service_worker.js").read_text()
           raw=(root/"flutter_bootstrap.js").read_text()
           paths=re.findall(r"'(\./[^']*)'",sw.split("const PRECACHE = [",1)[1].split("];",1)[0])
@@ -60,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           cd frontend
-          env -i HOME="$HOME" PATH="/tmp/flutter-3.41.0/bin:$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true --dart-define=IAMINA_D2_GUEST_CANDIDATE=true
+          env -i HOME="$HOME" PATH="/tmp/flutter-3.41.7/bin:$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true --dart-define=IAMINA_D2_GUEST_CANDIDATE=true
           cd ..
           git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
           mv frontend/build/web "$RUNNER_TEMP/d7-guest-package"
