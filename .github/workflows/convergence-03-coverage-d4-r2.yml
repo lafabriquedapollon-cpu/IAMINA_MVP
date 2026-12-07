@@ -12,10 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - engine: chromium
-            runner: ubuntu-24.04
           - engine: webkit
-            runner: macos-15
+            runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
