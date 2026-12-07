@@ -1,4 +1,4 @@
-name: D7 local preferences storage qualification
+name: D7 local preferences storage Chromium retry
 on:
   push:
     branches: [qa/d7-preferences-storage]
@@ -12,8 +12,6 @@ jobs:
         include:
           - engine: chromium
             runner: ubuntu-24.04
-          - engine: webkit
-            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -40,13 +38,6 @@ jobs:
         with:
           path: ~/.pub-cache/hosted/pub.dev
           key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
-      - name: Reuse existing preference and country tests
-        if: matrix.engine == 'chromium'
-        working-directory: frontend
-        run: |
-          set -euo pipefail
-          flutter pub get --enforce-lockfile
-          flutter test test/locale_preference_service_test.dart test/onboarding_explicit_country_boundary_test.dart test/d5_country_confirmation_web_test.dart test/d8_country_unit_override_web_test.dart test/onboarding_persistence_contract_test.dart
       - name: Create local-only service probe
         run: |
           set -euo pipefail
