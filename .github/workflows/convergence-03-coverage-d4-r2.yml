@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 native focus ownership pilot
+name: IAMINA CONV-04 D22 boundary handoff final pilot
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -11,8 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: native-html
           - arm: native-routed
+          - arm: native-handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -78,6 +78,7 @@ jobs:
           HTML
           cat > "$lab/lib/main.dart" <<'DART'
           import 'dart:convert';
+          import 'dart:async';
           import 'dart:js_interop';
           import 'package:flutter/material.dart';
           import 'package:flutter/semantics.dart';
@@ -92,6 +93,9 @@ jobs:
           SemanticsHandle? handle;
           const native = bool.fromEnvironment('D22_NATIVE');
           const routed = bool.fromEnvironment('D22_ROUTED');
+          const handoff = bool.fromEnvironment('D22_HANDOFF');
+          String? handoffPending;
+          final handoffTrace = <Map<String,Object?>>[];
           final routingTrace = <Map<String,Object?>>[];
           web.HTMLInputElement? nativeInput;
           web.HTMLButtonElement? nativeMinus;
@@ -111,14 +115,91 @@ jobs:
             final after = FocusNode(debugLabel:'d22-after');
             String? pressedSpace;
             late final OnKeyEventCallback early = routeKey;
+            FocusNode? pending;
+            bool? queuedReverse;
+            Timer? abortTimer;
+            bool ackScheduled=false;
+            late final JSFunction focusListener=((web.Event e){scheduleAck();}).toJS;
+            late final JSFunction cancelListener=((web.Event e){cancelHandoff(e.type);}).toJS;
+            void handoffReceipt(String event,String detail) {
+              handoffTrace.add({'event':event,'detail':detail});
+              if(handoffTrace.length>160) handoffTrace.removeAt(0);
+            }
+            String boundaryName(FocusNode node)=>identical(node,before)?'Before':'After';
+            web.Element? deepActive() {
+              web.Element? active=web.document.activeElement;
+              while(active?.shadowRoot?.activeElement!=null) active=active!.shadowRoot!.activeElement;
+              return active;
+            }
+            bool isAck(FocusNode node) {
+              final active=deepActive();
+              return node.hasPrimaryFocus && active!=null &&
+                active.getAttribute('role')=='button' &&
+                (active.getAttribute('aria-label')==boundaryName(node) ||
+                 active.textContent?.trim()==boundaryName(node));
+            }
+            void cancelHandoff(String reason) {
+              if(pending!=null) handoffReceipt('cancel',reason);
+              pending=null;queuedReverse=null;handoffPending=null;
+              abortTimer?.cancel();abortTimer=null;
+            }
+            void scheduleAck() {
+              if(!handoff || pending==null || ackScheduled)return;
+              ackScheduled=true;
+              scheduleMicrotask((){
+                ackScheduled=false;
+                final node=pending;
+                if(!mounted || node==null || !isAck(node))return;
+                final reverse=queuedReverse;
+                final name=boundaryName(node);
+                handoffReceipt('ack',name);
+                cancelHandoff('complete');
+                if(reverse==null)return;
+                if(!web.document.hasFocus() || !isAck(node))return;
+                if((identical(node,before)&&!reverse)||(identical(node,after)&&reverse)) {
+                  final target=reverse
+                    ? ((nativePlus?.disabled??true)?nativeInput:nativePlus)
+                    : ((nativeMinus?.disabled??true)?nativeInput:nativeMinus);
+                  if(target!=null && target.isConnected) {
+                    target.focus();receipt(name.toLowerCase(),target.id,'Tab');
+                    handoffReceipt('replay',target.id);
+                  }
+                } else {
+                  if(reverse) {node.previousFocus();} else {node.nextFocus();}
+                  handoffReceipt('outward',name);
+                }
+              });
+            }
+            void startHandoff(FocusNode node) {
+              cancelHandoff('replace');
+              pending=node;handoffPending=boundaryName(node);
+              handoffReceipt('request',handoffPending!);
+              // Timeout only cancels an unacknowledged transfer; never schedules focus.
+              abortTimer=Timer(const Duration(seconds:1),()=>cancelHandoff('timeout'));
+              node.requestFocus();
+              scheduleAck();
+            }
             @override
             void initState() {
               super.initState();
               if(routed) FocusManager.instance.addEarlyKeyEventHandler(early);
+              if(handoff) {
+                FocusManager.instance.addListener(scheduleAck);
+                web.window.addEventListener('focusin',focusListener,true.toJS);
+                web.window.addEventListener('pointerdown',cancelListener,true.toJS);
+                web.window.addEventListener('blur',cancelListener,false.toJS);
+              }
             }
             @override
             void dispose() {
               if(routed) FocusManager.instance.removeEarlyKeyEventHandler(early);
+              if(handoff) {
+                FocusManager.instance.removeListener(scheduleAck);
+                web.window.removeEventListener('focusin',focusListener,true.toJS);
+                web.window.removeEventListener('pointerdown',cancelListener,true.toJS);
+                web.window.removeEventListener('blur',cancelListener,false.toJS);
+                cancelHandoff('dispose');
+              }
               before.dispose(); after.dispose(); controller.dispose();
               nativeInput=null; nativeMinus=null; nativePlus=null; nativeBridge='';
               super.dispose();
@@ -144,6 +225,20 @@ jobs:
               final key=event.logicalKey;
               if(key==LogicalKeyboardKey.tab && (event is KeyDownEvent || event is KeyRepeatEvent)) {
                 final reverse=keyboard.isShiftPressed;
+                if(handoff && pending!=null) {
+                  // A single outstanding user intent is allowed. Repeats do not
+                  // create a queue; a second distinct intent cancels safely.
+                  if(!inside && !isAck(pending!)) {
+                    cancelHandoff('focus-left');return KeyEventResult.ignored;
+                  }
+                  if(queuedReverse!=null && event is! KeyRepeatEvent) {
+                    cancelHandoff('second-intent');return KeyEventResult.ignored;
+                  }
+                  queuedReverse??=reverse;
+                  handoffReceipt('queued',reverse?'reverse':'forward');
+                  scheduleAck();
+                  return KeyEventResult.handled;
+                }
                 final order=<web.HTMLElement>[if(!minus.disabled)minus,field,if(!plus.disabled)plus];
                 final index=order.indexWhere((e)=>e.id==id);
                 if(inside && index>=0) {
@@ -152,7 +247,7 @@ jobs:
                     order[next].focus();receipt(id,order[next].id,'Tab');
                   } else {
                     final boundary=reverse?before:after;
-                    boundary.requestFocus();
+                    if(handoff) {startHandoff(boundary);} else {boundary.requestFocus();}
                     receipt(id,reverse?'before':'after','Tab');
                   }
                   return KeyEventResult.handled;
@@ -307,6 +402,9 @@ jobs:
             }
             out['native']=native;
             out['routed']=routed;
+            out['handoff']=handoff;
+            out['handoffPending']=handoffPending;
+            out['handoffTrace']=List.of(handoffTrace);
             out['routingTrace']=List.of(routingTrace);
             out['focusPath']=path;
             return out;
@@ -336,8 +434,10 @@ jobs:
           cp pubspec.lock "$proof/stock-pubspec.lock"
           flag=true
           route=false
-          if [[ "$D22_ARM" = native-routed ]]; then route=true; fi
-          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=D22_NATIVE="$flag" --dart-define=D22_ROUTED="$route" --output="$RUNNER_TEMP/d4-ac-after"
+          if [[ "$D22_ARM" = native-routed || "$D22_ARM" = native-handoff ]]; then route=true; fi
+          transfer=false
+          if [[ "$D22_ARM" = native-handoff ]]; then transfer=true; fi
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=D22_NATIVE="$flag" --dart-define=D22_ROUTED="$route" --dart-define=D22_HANDOFF="$transfer" --output="$RUNNER_TEMP/d4-ac-after"
           sha256sum "$RUNNER_TEMP/d4-ac-after/main.dart.js" > "$proof/build.sha256"
           printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"probe\":\"$probe_hash\",\"sdk\":\"$D22_SDK\",\"sdkSha\":\"$D22_SDK_SHA\",\"arm\":\"$D22_ARM\",\"semantics\":true,\"qualification\":\"standalone diagnostic only\"}" > "$proof/variant-provenance.json"
           cd "$GITHUB_WORKSPACE"
@@ -382,8 +482,9 @@ jobs:
           
           ARM=os.environ["D22_ARM"]
           NATIVE=True
-          ROUTED=ARM=="native-routed"
-          assert ARM in ("native-html","native-routed") and os.environ["D22_CADENCE"]=="semantics-on"
+          ROUTED=True
+          HANDOFF=ARM=="native-handoff"
+          assert ARM in ("native-routed","native-handoff") and os.environ["D22_CADENCE"]=="semantics-on"
           ON=True
           SDK=os.environ["D22_SDK"]
           SHA=os.environ["EXPECTED_SHA"]
@@ -441,6 +542,8 @@ jobs:
                       assert state["field"]["text"]==state["field"]["domText"],"bridge divergence"
                       return
                   assert key in state["focusPath"],("flutter-focus",key,state["focusPath"])
+                  if key in ("before","after"):
+                      assert dom["id"]==boundary_ids[key],("boundary DOM mismatch",key,dom["id"])
                   # Native input focus and framework focus are distinct. Record both;
                   # require native INPUT only after field is expected to accept typing.
                   if key=="field":
@@ -475,7 +578,7 @@ jobs:
                   r["navigator"]=page.evaluate("({language:navigator.language,languages:Array.from(navigator.languages),locale:Intl.DateTimeFormat().resolvedOptions().locale})")
                   wait("typeof miniMount==='function'")
                   step("mount");page.evaluate("([on,rtl,large])=>miniMount(on,rtl,large)",[ON,rtl,large]);wait("!!JSON.parse(miniUi()).field")
-                  assert ui()["native"]==NATIVE and ui()["routed"]==ROUTED
+                  assert ui()["native"]==NATIVE and ui()["routed"]==ROUTED and ui()["handoff"]==HANDOFF
                   step("initial-semantics");wait("(on)=>JSON.parse(miniUi()).semanticsEnabled===on",ON)
                   if ON:page.locator("flt-semantics").first.wait_for(state="attached",timeout=10000)
                   mode(*snapshot("initial"))
@@ -485,6 +588,9 @@ jobs:
                       for role,label in zip(("textbox","button","button"),labels):
                           assert page.get_by_role(role,name=label,exact=True).count()==1,(role,label)
                       assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
+                  boundary_ids={k:page.get_by_role("button",name=k.title(),exact=True).get_attribute("id") for k in ("before","after")}
+                  assert all(boundary_ids.values()) and boundary_ids["before"]!=boundary_ids["after"],boundary_ids
+                  r["boundaryIds"]=boundary_ids
                   type_value("126");shot("before")
                   for i in range(10):
                       r["attemptedCycle"]=i+1
@@ -502,14 +608,31 @@ jobs:
                   if NATIVE:
                       for keypress,target in (("Shift+Tab","minus"),("Shift+Tab","before"),("Tab","minus"),("Tab","field"),("Tab","plus"),("Tab","after"),("Shift+Tab","plus"),("Shift+Tab","field")):
                           step("boundary-"+target);page.keyboard.press(keypress)
-                          if target in ("before","after"):wait("(k)=>JSON.parse(miniUi()).focusPath.includes(k)",target)
+                          if target in ("before","after"):
+                              wait("""([k,id])=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return JSON.parse(miniUi()).focusPath.includes(k)&&a?.id===id}""",[target,boundary_ids[target]])
+                          else:
+                              wait("""(id)=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.id===id}""","d22-native-"+target)
                           focus(target)
                       r["boundaries"]="PASS"
+                      # Rapid round trips deliberately omit a boundary wait. Only
+                      # the final expected native focus is observed, not injected.
+                      for repetition in range(12):
+                          for edge,seq,target in (("before",("Shift+Tab","Shift+Tab","Tab"),"minus"),("after",("Tab","Tab","Shift+Tab"),"plus")):
+                              step("rapid-"+edge);focus("field")
+                              for keypress in seq:page.keyboard.press(keypress)
+                              wait("""(id)=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.id===id}""","d22-native-"+target)
+                              focus(target)
+                              if HANDOFF:assert ui()["handoffPending"] is None,ui()["handoffTrace"]
+                              page.keyboard.press("Tab" if edge=="before" else "Shift+Tab");focus("field")
+                      r["rapidBoundaries"]="PASS"
                       type_value("40");assert not ui()["minus"]["enabled"] and ui()["plus"]["enabled"]
                       type_value("320");assert ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
                       type_value("321");assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
                       type_value("135");r["bounds"]="PASS"
                   if ROUTED:assert ui()["routingTrace"],"No routed events"
+                  if HANDOFF:
+                      assert ui()["handoffPending"] is None
+                      assert not any(x["event"]=="cancel" and x["detail"]!="complete" for x in ui()["handoffTrace"]),ui()["handoffTrace"]
                   step("complete");assert not blocked and not errors and not downloads and not ui()["errors"]
                   mode(*snapshot("complete"));shot("after");r["verdict"]="PASS"
               except Exception as exc:
@@ -526,7 +649,7 @@ jobs:
               print("STOCK_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
           
           def main():
-              cases=[(False,390,844,False,1),(True,390,844,True,1),(False,1280,900,False,1),(True,768,1024,True,1)]
+              cases=[(False,390,844,False,i) for i in range(1,4)]+[(True,390,844,True,1),(False,1280,900,False,1),(True,768,1024,True,1)]
               with sync_playwright() as pw:
                   browser=pw.chromium.launch()
                   try:
@@ -541,10 +664,10 @@ jobs:
                           for case in cases:
                               if case not in preflight:exercise(browser,origin,*case)
                   finally:browser.close()
-              assert len(reports)==4
+              assert len(reports)==6
               passed=sum(r["verdict"]=="PASS" and r["cycles"]==10 for r in reports)
-              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/4",sum(r["cycles"] for r in reports),"/40 cycles",flush=True)
-              assert passed==4,"Focus ownership pilot failure; no release gate"
+              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/6",sum(r["cycles"] for r in reports),"/60 cycles",flush=True)
+              assert passed==6,"Boundary handoff pilot failure; no release gate"
           if __name__=="__main__":main()
           PY
           python3 -m py_compile "$RUNNER_TEMP/d22-stock.py"
@@ -553,7 +676,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-focus-owner-${{ matrix.arm }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-boundary-handoff-${{ matrix.arm }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
