@@ -1,28 +1,27 @@
-name: IAMINA CONV-04 D22 stock Flutter SDK comparison
+name: IAMINA CONV-04 D22 native HTML island accessibility benchmark
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Standalone stock Flutter diagnostic. Semantics ON in both arms.
+# Same pinned SDK and synthetic shell; Flutter vs native DOM controls. Semantics ON in both.
 jobs:
-  d22-stock-sdk:
+  d22-native-island:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - sdk: '3.41.7'
-            sha: cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          - sdk: '3.50.2'
-            sha: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
+          - arm: stock
+          - arm: native-html
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
       EXPECTED_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
       D4_ENGINE: chromium
       D22_CADENCE: semantics-on
-      D22_SDK: ${{ matrix.sdk }}
-      D22_SDK_SHA: ${{ matrix.sha }}
+      D22_SDK: "3.41.7"
+      D22_SDK_SHA: cc0734ac716fbb8b90f3f9db8020958b1553afa7
+      D22_ARM: ${{ matrix.arm }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -41,12 +40,14 @@ jobs:
           git clone --depth 1 --branch "$D22_SDK" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$D22_SDK_SHA"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Build identical standalone stock probe
+      - name: Build standalone A/B probe
         run: |
           set -euo pipefail
           lab="$RUNNER_TEMP/d22-stock"
           proof="$RUNNER_TEMP/d4-ac-browser-proof"
-          mkdir -p "$lab/lib" "$lab/web"
+          mkdir -p "$lab/lib" "$lab/web" "$lab/fonts"
+          cp "$GITHUB_WORKSPACE/frontend/assets/fonts/Roboto.ttf" "$lab/fonts/Roboto.ttf"
+          sha256sum "$lab/fonts/Roboto.ttf" > "$proof/font.sha256"
           cat > "$lab/pubspec.yaml" <<'YAML'
           name: d22_stock
           publish_to: none
@@ -55,8 +56,13 @@ jobs:
           dependencies:
             flutter:
               sdk: flutter
+            web: 1.1.1
           flutter:
             uses-material-design: true
+            fonts:
+              - family: Roboto
+                fonts:
+                  - asset: fonts/Roboto.ttf
           YAML
           cat > "$lab/web/index.html" <<'HTML'
           <!DOCTYPE html>
@@ -75,6 +81,7 @@ jobs:
           import 'dart:js_interop';
           import 'package:flutter/material.dart';
           import 'package:flutter/semantics.dart';
+          import 'package:web/web.dart' as web;
           
           @JS('miniMount')
           external set mount(JSFunction f);
@@ -82,6 +89,11 @@ jobs:
           external set read(JSFunction f);
           final errors = <String>[];
           SemanticsHandle? handle;
+          const native = bool.fromEnvironment('D22_NATIVE');
+          web.HTMLInputElement? nativeInput;
+          web.HTMLButtonElement? nativeMinus;
+          web.HTMLButtonElement? nativePlus;
+          String nativeBridge = '';
           
           class Stock extends StatefulWidget {
             const Stock({super.key, required this.rtl});
@@ -93,7 +105,7 @@ jobs:
             final controller = TextEditingController();
             int? value;
             @override
-            void dispose() { controller.dispose(); super.dispose(); }
+            void dispose() { controller.dispose(); nativeInput=null; nativeMinus=null; nativePlus=null; nativeBridge=''; super.dispose(); }
             void adjust(int delta) {
               final next = (value ?? 126) + delta;
               final text = next.toString();
@@ -109,13 +121,63 @@ jobs:
                 icon: Icon(positive ? Icons.add : Icons.remove),
               ),
             );
+            Widget htmlIsland(BuildContext context) {
+              final scale = MediaQuery.textScalerOf(context).scale(20)/20;
+              return SizedBox(height: scale>1.5 ? 100 : 64,
+                child: HtmlElementView.fromTagName(
+                  key: const Key('native-island'), tagName: 'div',
+                  onElementCreated: (element) {
+                    final root = element as web.HTMLElement;
+                    root.id='d22-native-root';
+                    root.setAttribute('dir','ltr');
+                    root.setAttribute('lang',widget.rtl?'ar':'fr');
+                    root.setAttribute('role','group');
+                    root.setAttribute('aria-label',widget.rtl?'إدخال رقمي':'Saisie numérique');
+                    root.style.cssText='display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:100%;padding:4px;background:white;color:#181818;font-family:Arial,sans-serif;';
+                    final input=web.document.createElement('input') as web.HTMLInputElement;
+                    input.id='d22-native-field';
+                    input.type='text';
+                    input.inputMode='numeric';
+                    input.autocomplete='off';
+                    input.setAttribute('aria-label',widget.rtl?'قياس الغلوكوز':'Glycémie');
+                    input.style.cssText='flex:1;min-width:0;height:48px;box-sizing:border-box;border:1px solid #777;border-radius:8px;text-align:center;font-size:${20*scale}px;color:#181818;background:white;';
+                    web.HTMLButtonElement makeButton(String id,String label,String glyph) {
+                      final b=web.document.createElement('button') as web.HTMLButtonElement;
+                      b.id=id;b.type='button';b.textContent=glyph;
+                      b.setAttribute('aria-label',label);
+                      b.style.cssText='flex:0 0 48px;width:48px;height:48px;border:1px solid #777;border-radius:8px;background:white;color:#181818;font-size:${20*scale}px;';
+                      return b;
+                    }
+                    final minus=makeButton('d22-native-minus',widget.rtl?'خفض قيمة الغلوكوز':'Diminuer la glycémie','-');
+                    final plus=makeButton('d22-native-plus',widget.rtl?'زيادة قيمة الغلوكوز':'Augmenter la glycémie','+');
+                    nativeInput=input;nativeMinus=minus;nativePlus=plus;
+                    void sync() {
+                      nativeBridge=input.value;
+                      final n=int.tryParse(input.value);
+                      minus.disabled=n==null || n<=40 || n>320;
+                      plus.disabled=n==null || n<40 || n>=320;
+                    }
+                    void change(int delta) {
+                      final n=int.tryParse(input.value);
+                      if(n==null || n<40 || n>320 || n+delta<40 || n+delta>320)return;
+                      input.value=(n+delta).toString();
+                      sync();
+                    }
+                    input.addEventListener('input',((web.Event e){sync();}).toJS);
+                    minus.addEventListener('click',((web.Event e){change(-1);}).toJS);
+                    plus.addEventListener('click',((web.Event e){change(1);}).toJS);
+                    root.appendChild(minus);root.appendChild(input);root.appendChild(plus);sync();
+                  },
+                ),
+              );
+            }
             @override
             Widget build(BuildContext context) => Scaffold(body: Center(
               child: SizedBox(width: 340, child: Directionality(
                 textDirection: widget.rtl ? TextDirection.rtl : TextDirection.ltr,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   OutlinedButton(key: const Key('before'), onPressed: () {}, child: const Text('Before')),
-                  FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(), child: Directionality(
+                  if(native) htmlIsland(context) else FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(), child: Directionality(
                     textDirection: TextDirection.ltr,
                     child: Row(children: [
                       step(false),
@@ -158,6 +220,19 @@ jobs:
               void capture(Widget w) { if(w.key is ValueKey<String>)path.add((w.key as ValueKey<String>).value); }
               capture(focus.widget);focus.visitAncestorElements((e){capture(e.widget);return true;});
             }
+            if(native) {
+              void domBox(String name, web.HTMLElement? e) {
+                if(e==null || !e.isConnected)return;
+                final b=e.getBoundingClientRect();
+                out[name]={'x':b.x,'y':b.y,'w':b.width,'h':b.height,
+                  if(name=='field') 'text':nativeBridge,
+                  if(name=='field') 'domText':nativeInput?.value,
+                  if(name=='minus') 'enabled':!(nativeMinus?.disabled??true),
+                  if(name=='plus') 'enabled':!(nativePlus?.disabled??true)};
+              }
+              domBox('field',nativeInput);domBox('minus',nativeMinus);domBox('plus',nativePlus);
+            }
+            out['native']=native;
             out['focusPath']=path;
             return out;
           }
@@ -165,15 +240,18 @@ jobs:
             WidgetsFlutterBinding.ensureInitialized();
             FlutterError.onError=(d){errors.add(d.exceptionAsString());FlutterError.presentError(d);};
             read=(()=>jsonEncode(ui()).toJS).toJS;
-            mount=((JSBoolean enabled, JSBoolean rtl){
+            mount=((JSBoolean enabled, JSBoolean rtl, JSBoolean large){
               if(enabled.toDart)handle??=SemanticsBinding.instance.ensureSemantics();
-              runApp(MaterialApp(debugShowCheckedModeBanner:false,home:Stock(rtl:rtl.toDart)));
+              runApp(MaterialApp(debugShowCheckedModeBanner:false,theme:ThemeData(fontFamily:'Roboto'),
+                builder:(context,child)=>MediaQuery(data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(large.toDart?2:1)),child:child!),
+                home:Stock(rtl:rtl.toDart)));
               return true.toJS;
             }).toJS;
           }
           DART
 
-          test "$(git hash-object "$lab/lib/main.dart")" = 4129ff8db7e4384e1dddcc162d18baa3bf452fc9
+          probe_hash=$(git hash-object "$lab/lib/main.dart")
+          printf "%s\n" "$probe_hash" > "$proof/probe.gitsha"
           cp "$lab/lib/main.dart" "$proof/stock.dart"
           cp "$lab/pubspec.yaml" "$proof/stock-pubspec.yaml"
           cp "$lab/web/index.html" "$proof/stock-index.html"
@@ -181,9 +259,11 @@ jobs:
           cd "$lab"
           flutter pub get
           cp pubspec.lock "$proof/stock-pubspec.lock"
-          flutter build web --release --no-pub --no-web-resources-cdn --output="$RUNNER_TEMP/d4-ac-after"
+          flag=false
+          if [[ "$D22_ARM" = native-html ]]; then flag=true; fi
+          flutter build web --release --no-pub --no-web-resources-cdn --dart-define=D22_NATIVE="$flag" --output="$RUNNER_TEMP/d4-ac-after"
           sha256sum "$RUNNER_TEMP/d4-ac-after/main.dart.js" > "$proof/build.sha256"
-          printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"probe\":\"4129ff8db7e4384e1dddcc162d18baa3bf452fc9\",\"sdk\":\"$D22_SDK\",\"sdkSha\":\"$D22_SDK_SHA\",\"semantics\":true,\"qualification\":\"standalone diagnostic only\"}" > "$proof/variant-provenance.json"
+          printf '%s\n' "{\"source\":\"$EXPECTED_SHA\",\"probe\":\"$probe_hash\",\"sdk\":\"$D22_SDK\",\"sdkSha\":\"$D22_SDK_SHA\",\"arm\":\"$D22_ARM\",\"semantics\":true,\"qualification\":\"standalone diagnostic only\"}" > "$proof/variant-provenance.json"
           cd "$GITHUB_WORKSPACE"
           test -z "$(git status --porcelain)"
       - name: Install pinned browser harness
@@ -196,7 +276,7 @@ jobs:
           else
             "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install webkit
           fi
-      - name: Stock Flutter focus stress
+      - name: Native island and stock focus stress
         env:
           D4_AFTER_WEB: ${{ runner.temp }}/d4-ac-after
         run: |
@@ -224,16 +304,17 @@ jobs:
                   try:yield f"http://127.0.0.1:{server.server_port}"
                   finally:server.shutdown();thread.join()
           
-          ARM=os.environ["D22_CADENCE"]
-          ON=ARM=="semantics-on"
-          assert ARM=="semantics-on"
+          ARM=os.environ["D22_ARM"]
+          NATIVE=ARM=="native-html"
+          assert ARM in ("native-html","stock") and os.environ["D22_CADENCE"]=="semantics-on"
+          ON=True
           SDK=os.environ["D22_SDK"]
           SHA=os.environ["EXPECTED_SHA"]
           PROOF=Path(os.environ["RUNNER_TEMP"])/"d4-ac-browser-proof"/ARM
           PROOF.mkdir(parents=True,exist_ok=True)
           reports=[]
           print("STOCK_SDK",SDK,os.environ["D22_SDK_SHA"],flush=True)
-          def exercise(browser,origin,rtl,w,h,iteration):
+          def exercise(browser,origin,rtl,w,h,large,iteration):
               ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale="ar" if rtl else "fr",service_workers="block")
               blocked=[];errors=[];downloads=[]
               def guard(route):
@@ -253,7 +334,7 @@ jobs:
                   if(events.length>400)events.shift();
                 },true);
               })()""")
-              r={"case":f"{ARM}-{'rtl' if rtl else 'ltr'}-{w}x{h}-r{iteration}","source":SHA,"verdict":"FAIL","cycles":0,"trace":[],"frames":[]}
+              r={"case":f"{ARM}-{'rtl' if rtl else 'ltr'}-{w}x{h}-{200 if large else 100}-r{iteration}","source":SHA,"verdict":"FAIL","cycles":0,"trace":[],"frames":[]}
               r["sdk"]=SDK
               r["sdkSha"]=os.environ["D22_SDK_SHA"]
               reports.append(r)
@@ -278,6 +359,10 @@ jobs:
               def text(v):wait("(v)=>JSON.parse(miniUi()).field?.text===v",v)
               def focus(key):
                   state,dom=snapshot("expect-"+key);mode(state,dom)
+                  if NATIVE and key in ("field","minus","plus"):
+                      assert dom["id"]=="d22-native-"+key,("native-focus",key,dom)
+                      assert state["field"]["text"]==state["field"]["domText"],"bridge divergence"
+                      return
                   assert key in state["focusPath"],("flutter-focus",key,state["focusPath"])
                   # Native input focus and framework focus are distinct. Record both;
                   # require native INPUT only after field is expected to accept typing.
@@ -297,7 +382,8 @@ jobs:
                   r["frames"].append({"file":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"size":[w,h]})
               def type_value(value):
                   step("click-field");click("field")
-                  step("wait-framework-focus");wait("JSON.parse(miniUi()).focusPath.includes('field')")
+                  step("wait-framework-focus")
+                  if not NATIVE:wait("JSON.parse(miniUi()).focusPath.includes('field')")
                   step("native-input-readiness")
                   wait("""() => {let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.tagName==="INPUT";}""")
                   focus("field")
@@ -311,21 +397,39 @@ jobs:
                   step("load");page.goto(origin,wait_until="load")
                   r["navigator"]=page.evaluate("({language:navigator.language,languages:Array.from(navigator.languages),locale:Intl.DateTimeFormat().resolvedOptions().locale})")
                   wait("typeof miniMount==='function'")
-                  step("mount");page.evaluate("([on,rtl])=>miniMount(on,rtl)",[ON,rtl]);wait("!!JSON.parse(miniUi()).field")
+                  step("mount");page.evaluate("([on,rtl,large])=>miniMount(on,rtl,large)",[ON,rtl,large]);wait("!!JSON.parse(miniUi()).field")
+                  assert ui()["native"]==NATIVE
                   step("initial-semantics");wait("(on)=>JSON.parse(miniUi()).semanticsEnabled===on",ON)
                   if ON:page.locator("flt-semantics").first.wait_for(state="attached",timeout=10000)
                   mode(*snapshot("initial"))
+                  if NATIVE:
+                      step("native-accessibility")
+                      labels=("قياس الغلوكوز","خفض قيمة الغلوكوز","زيادة قيمة الغلوكوز") if rtl else ("Glycémie","Diminuer la glycémie","Augmenter la glycémie")
+                      for role,label in zip(("textbox","button","button"),labels):
+                          assert page.get_by_role(role,name=label,exact=True).count()==1,(role,label)
+                      assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
                   type_value("126");shot("before")
                   for i in range(10):
                       r["attemptedCycle"]=i+1
                       step("cycle-field");focus("field");text("126")
                       step("forward-tab");page.keyboard.press("Tab");page.wait_for_timeout(180);activate("plus","127")
-                      step("reverse-to-field");page.keyboard.press("Shift+Tab");wait("JSON.parse(miniUi()).focusPath.includes('field')")
+                      step("reverse-to-field");page.keyboard.press("Shift+Tab")
+                      if not NATIVE:wait("JSON.parse(miniUi()).focusPath.includes('field')")
                       focus("field")
                       step("reverse-to-minus");page.keyboard.press("Shift+Tab");page.wait_for_timeout(180);activate("minus","126")
-                      step("forward-to-field");page.keyboard.press("Tab");wait("JSON.parse(miniUi()).focusPath.includes('field')")
+                      step("forward-to-field");page.keyboard.press("Tab")
+                      if not NATIVE:wait("JSON.parse(miniUi()).focusPath.includes('field')")
+                      else:focus("field")
                       r["cycles"]+=1
                   type_value("135")
+                  if NATIVE:
+                      for keypress,target in (("Shift+Tab","minus"),("Shift+Tab","before"),("Tab","minus"),("Tab","field"),("Tab","plus"),("Tab","after"),("Shift+Tab","plus"),("Shift+Tab","field")):
+                          step("boundary-"+target);page.keyboard.press(keypress);focus(target)
+                      r["boundaries"]="PASS"
+                      type_value("40");assert not ui()["minus"]["enabled"] and ui()["plus"]["enabled"]
+                      type_value("320");assert ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
+                      type_value("321");assert not ui()["minus"]["enabled"] and not ui()["plus"]["enabled"]
+                      type_value("135");r["bounds"]="PASS"
                   step("complete");assert not blocked and not errors and not downloads and not ui()["errors"]
                   mode(*snapshot("complete"));shot("after");r["verdict"]="PASS"
               except Exception as exc:
@@ -342,8 +446,9 @@ jobs:
               print("STOCK_CASE",r["case"],r["verdict"],r["cycles"],flush=True)
           
           def main():
-              cases=[(rtl,w,h,i) for i in range(1,6) for rtl in (False,True) for w,h in ((768,1024),(1280,900))]
-              cases += [(rtl,390,844,i) for i in (1,2) for rtl in (False,True)]
+              cases=[(rtl,w,h,False,i) for i in range(1,6) for rtl in (False,True) for w,h in ((768,1024),(1280,900))]
+              cases += [(rtl,390,844,False,i) for i in (1,2) for rtl in (False,True)]
+              cases += [(rtl,w,h,True,1) for rtl in (False,True) for w,h in ((390,844),(768,1024),(1280,900))]
               with sync_playwright() as pw:
                   browser=pw.chromium.launch()
                   try:
@@ -358,10 +463,10 @@ jobs:
                           for case in cases:
                               if case not in preflight:exercise(browser,origin,*case)
                   finally:browser.close()
-              assert len(reports)==24
+              assert len(reports)==30
               passed=sum(r["verdict"]=="PASS" and r["cycles"]==10 for r in reports)
-              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/24",sum(r["cycles"] for r in reports),"/240 cycles",flush=True)
-              assert passed==24,"Stock diagnostic failure; no release gate"
+              print("STOCK_RESULT",SDK,ARM,SHA,f"{passed}/30",sum(r["cycles"] for r in reports),"/300 cycles",flush=True)
+              assert passed==30,"Architecture diagnostic failure; no release gate"
           if __name__=="__main__":main()
           PY
           python3 -m py_compile "$RUNNER_TEMP/d22-stock.py"
@@ -370,7 +475,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-stock-sdk-${{ matrix.sdk }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-native-island-${{ matrix.arm }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
