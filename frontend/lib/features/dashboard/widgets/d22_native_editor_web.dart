@@ -64,7 +64,21 @@ class _EditorState extends State<_Editor> {
     final active=deepActive();
     if(!node.hasPrimaryFocus||inside(active)||!web.document.hasFocus()) return false;
     if(!SemanticsBinding.instance.semanticsEnabled)return true;
-    return active?.getAttribute('flt-semantics-identifier')==boundaryId(node);
+    // The engine may put the identifier on the semantic parent rather than
+    // on the focusable child. Only the nearest identifier is authoritative.
+    // Do not acknowledge arbitrary DOM or a native control in this island.
+    if (active == null || active.tagName != 'FLT-SEMANTICS') return false;
+    web.Element? current = active;
+    for (var depth = 0; current != null && depth < 8; depth++) {
+      if (current.hasAttribute('data-d22-island')) return false;
+      final identifier = current.getAttribute('flt-semantics-identifier');
+      if (identifier != null && identifier.isNotEmpty) {
+        return current.tagName == 'FLT-SEMANTICS' &&
+            identifier == boundaryId(node);
+      }
+      current = current.parentElement;
+    }
+    return false;
   }
   List<web.HTMLElement> get order {
     final f=field,m=minus,p=plus;

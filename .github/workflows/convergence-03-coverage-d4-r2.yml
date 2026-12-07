@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 boundary identity preflight
+name: IAMINA CONV-04 D22 semantic ancestor ACK preflight
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -84,8 +84,8 @@ jobs:
           printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_stub.dart 01bc93ee651524e0fdb69e5c3dc2f25674a932a3' >> "$proof/donor-blobs.txt"
           test ! -e 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
           git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/d22_native_editor_web.dart" > 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = bff063d066b67fa21e2e1efcd5a570425a0c2f67
-          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_web.dart bff063d066b67fa21e2e1efcd5a570425a0c2f67' >> "$proof/donor-blobs.txt"
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = baef11cb10f4327b7369075c386514602aa69490
+          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_web.dart baef11cb10f4327b7369075c386514602aa69490' >> "$proof/donor-blobs.txt"
           git diff --binary HEAD > "$proof/candidate.diff"
           cp lib/features/dashboard/widgets/d22_native_editor_web.dart "$proof/d22_native_editor_web.dart"
           cp lib/features/dashboard/widgets/d22_native_editor_stub.dart "$proof/d22_native_editor_stub.dart"
@@ -95,7 +95,7 @@ jobs:
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 078217798fb9c0395b8cf7da18b67d84dfd70719
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6
           test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_stub.dart')" = 01bc93ee651524e0fdb69e5c3dc2f25674a932a3
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = bff063d066b67fa21e2e1efcd5a570425a0c2f67
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = baef11cb10f4327b7369075c386514602aa69490
           test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
           git diff --exit-code -- pubspec.lock
           printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"qualification\":\"synthetic real-form candidate only\"}" > "$proof/variant-provenance.json"
@@ -381,17 +381,55 @@ jobs:
                       }""")
                       record.setdefault("boundaryInventory",[]).append({"stage":stage,"nodes":data})
                       trace(stage,None)
+                  def expect_boundary(edge,key):
+                      # Independent DOM oracle: locate the uniquely identified
+                      # semantic owner, then check containment of actual focus.
+                      until("""(edge)=>{
+                        const id='d22-boundary-'+edge, owners=[];
+                        function scan(root){
+                          for(const el of root.querySelectorAll('*')){
+                            if(el.getAttribute('flt-semantics-identifier')===id)owners.push(el);
+                            if(el.shadowRoot)scan(el.shadowRoot);
+                          }
+                        }
+                        scan(document);
+                        let active=document.activeElement;
+                        while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
+                        return owners.length===1 && owners[0].tagName==='FLT-SEMANTICS' &&
+                          active?.tagName==='FLT-SEMANTICS' && owners[0].contains(active);
+                      }""",edge)
+                      assert any(key in x for x in ui()["focusPath"]),(edge,key,ui()["focusPath"])
+                      boundary_inventory("ack-"+edge)
                   boundary_inventory("before-boundary-traversal")
                   for _ in range(3):
                       for key in (("Shift+Tab",) if stacked else ("Shift+Tab","Shift+Tab")):page.keyboard.press(key)
                       boundary_inventory("after-shift-tab")
                       try:
-                          until("()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('flt-semantics-identifier')==='d22-boundary-before'}")
+                          expect_boundary("before","glucose-half-dial-unit-toggle")
                       finally:
                           boundary_inventory("before-ack-verdict")
                       assert any("glucose-half-dial-unit-toggle" in x for x in ui()["focusPath"]),ui()["focusPath"]
                       page.keyboard.press("Tab");expect_focus(first)
                       if not stacked:page.keyboard.press("Tab");expect_focus("glucose-input")
+                  # Rapid reversal before: no observation or wait between keys.
+                  for _ in range(3):
+                      if not stacked:page.keyboard.press("Shift+Tab")
+                      page.keyboard.press("Shift+Tab");page.keyboard.press("Tab")
+                      until("(key)=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a?.getAttribute('data-d22-key')===key}",first)
+                      expect_focus(first)
+                      if not stacked:page.keyboard.press("Tab");expect_focus("glucose-input")
+                  # Observe the after boundary independently before stressing it.
+                  if stacked:page.keyboard.press("Tab")
+                  page.keyboard.press("Tab");expect_focus(plus)
+                  page.keyboard.press("Tab")
+                  try:
+                      expect_boundary("after","glycemic-context-fasting")
+                  finally:
+                      boundary_inventory("after-ack-verdict")
+                  page.keyboard.press("Shift+Tab");expect_focus(plus)
+                  page.keyboard.press("Shift+Tab")
+                  if stacked:page.keyboard.press("Shift+Tab")
+                  expect_focus("glucose-input")
                   for _ in range(3):
                       if stacked:page.keyboard.press("Tab")
                       page.keyboard.press("Tab");expect_focus(plus)
@@ -536,7 +574,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-boundary-identity-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-ancestor-ack-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
