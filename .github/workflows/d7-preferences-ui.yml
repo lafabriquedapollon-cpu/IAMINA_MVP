@@ -1,4 +1,4 @@
-name: D7 isolated preference UI preflight
+name: D7 preference UI intermediate viewports and 200 percent
 on:
   push:
     branches: [qa/d7-preferences-ui]
@@ -620,9 +620,9 @@ jobs:
                       with sync_playwright() as pw:
                           browser=getattr(pw,ENGINE).launch()
                           try:
-                              for w,h in [(390,844),(1280,900)]:
+                              for w,h,large in [(390,844,True),(430,932,False),(430,932,True),(768,1024,False),(768,1024,True),(1280,900,True)]:
                                   for locale in ("fr","ar"):
-                                      r=exercise(browser,origin,locale,w,h,False)
+                                      r=exercise(browser,origin,locale,w,h,large)
                                       results.append(r)
                                       print(r["caseId"],r["result"],r.get("error",""),flush=True)
                           finally:
@@ -631,7 +631,7 @@ jobs:
                       server.shutdown()
                       thread.join()
               (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-              assert len(results)==4 and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
+              assert len(results)==12 and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
               seen=set()
               for r in results:
                   assert len(r["frames"])==4
@@ -640,8 +640,8 @@ jobs:
                       assert p.name not in seen
                       seen.add(p.name)
                       assert hashlib.sha256(p.read_bytes()).hexdigest()==frame["sha256"]
-              assert len(seen)==16
-              print(f"D7_PREFERENCES_UI_PASS source={SOURCE} engine={ENGINE} cases=4/4 frames=16/16")
+              assert len(seen)==48
+              print(f"D7_PREFERENCES_UI_EXTENDED_PASS source={SOURCE} engine={ENGINE} cases=12/12 frames=48/48")
           if __name__=="__main__":
               main()
           PY
@@ -680,7 +680,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-preferences-ui-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d7-preferences-ui-extended-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d7-route-proof/
           if-no-files-found: error
           retention-days: 14
