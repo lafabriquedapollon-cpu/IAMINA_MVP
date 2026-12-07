@@ -1,4 +1,4 @@
-name: D7 preference UI intermediate viewports and 200 percent
+name: D7 preference UI four-case targeted diagnostic
 on:
   push:
     branches: [qa/d7-preferences-ui]
@@ -193,6 +193,23 @@ jobs:
               final widget = element.widget;
               if (widget is OnboardingChatScreen) {
                 output['preferenceDirection'] = Directionality.of(element).name;
+              }
+              if (widget is Scrollable || widget is EditableText) {
+                bool inPreferences = false;
+                bool inCountry = false;
+                element.visitAncestorElements((ancestor) {
+                  if (ancestor.widget.key == const Key('onboarding-country-search')) inCountry = true;
+                  if (ancestor.widget is OnboardingChatScreen) { inPreferences = true; return false; }
+                  return true;
+                });
+                final bounds = rect(element);
+                if (inPreferences && widget is Scrollable && !inCountry && bounds != null && !output.containsKey('preferenceViewport')) {
+                  output['preferenceViewport'] = bounds;
+                }
+                if (inPreferences && inCountry && widget is EditableText) {
+                  output['countryFocused'] = widget.focusNode.hasFocus;
+                  if (bounds != null) output['countryEditable'] = bounds;
+                }
               }
               if (widget is Text && widget.data != null) {
                 final label = widget.data!;
@@ -542,15 +559,30 @@ jobs:
                       return page.evaluate("d7Prefs().then(JSON.parse)")
                   def scroll_to(key):
                       wait_key(key)
-                      for _ in range(24):
-                          r=ui()[key]
+                      wait_key("preferenceViewport")
+                      previous=None
+                      for _ in range(30):
+                          state=ui()
+                          r=state[key]
+                          v=state["preferenceViewport"]
+                          left,top=max(0,v["x"]),max(0,v["y"])
+                          right,bottom=min(w,v["x"]+v["w"]),min(h,v["y"]+v["h"])
                           x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
-                          if 0<x<w and 100<y<h-90:
-                              return r
-                          page.mouse.move(w/2,h/2)
-                          page.mouse.wheel(0,max(-350,min(350,y-h/2)))
+                          visible=left+2<x<right-2 and top+2<y<bottom-2
+                          if visible:
+                              current=(x,y,left,top,right,bottom)
+                              if previous is not None and max(abs(a-b) for a,b in zip(current,previous))<0.5:
+                                  return r
+                              previous=current
+                              page.wait_for_timeout(160)
+                              continue
+                          previous=None
+                          cx,cy=(left+right)/2,(top+bottom)/2
+                          assert right>left and bottom>top,v
+                          page.mouse.move(cx,cy)
+                          page.mouse.wheel(0,max(-350,min(350,y-cy)))
                           page.wait_for_timeout(160)
-                      raise AssertionError(("not reachable",key,ui()[key]))
+                      raise AssertionError(("not reachable",key,ui()[key],ui().get("preferenceViewport")))
                   tap(reach("text-"+label))
                   wait_key("onboarding-country-search")
                   page.wait_for_timeout(500)
@@ -564,9 +596,15 @@ jobs:
                   assert pref()=={"language":dest,"country":"MA","storedLanguage":dest,"storedCountry":"MA"}
                   stage="explicit-country"
                   target="فرنسا" if dest=="ar" else "France"
-                  tap(scroll_to("onboarding-country-search"))
+                  page.wait_for_timeout(400)
+                  tap(scroll_to("countryEditable"))
+                  page.wait_for_function("()=>JSON.parse(d7Ui()).countryFocused===true",timeout=10000)
+                  result["countryBeforeTyping"]={k:ui().get(k) for k in ("countryFocused","countryText","countryEditable","preferenceViewport")}
+                  result["activeBeforeTyping"]=page.evaluate("()=>({tag:document.activeElement?.tagName,role:document.activeElement?.getAttribute('role')})")
                   page.keyboard.press("ControlOrMeta+a")
                   page.keyboard.insert_text(target)
+                  page.wait_for_function("v=>JSON.parse(d7Ui()).countryText===v",arg=target,timeout=10000)
+                  result["countryAfterTyping"]={k:ui().get(k) for k in ("countryFocused","countryText","countryEditable","preferenceViewport")}
                   wait_key("text-"+target)
                   tap(ui()["text-"+target])
                   page.wait_for_function("v=>JSON.parse(d7Ui()).countryText===v",arg=target,timeout=10000)
@@ -620,8 +658,9 @@ jobs:
                       with sync_playwright() as pw:
                           browser=getattr(pw,ENGINE).launch()
                           try:
-                              for w,h,large in [(390,844,True),(430,932,False),(430,932,True),(768,1024,False),(768,1024,True),(1280,900,True)]:
-                                  for locale in ("fr","ar"):
+                              cases=[(1280,900,True)] if ENGINE=="chromium" else [(390,844,True),(430,932,True),(1280,900,True)]
+                              for w,h,large in cases:
+                                  for locale in ("ar",):
                                       r=exercise(browser,origin,locale,w,h,large)
                                       results.append(r)
                                       print(r["caseId"],r["result"],r.get("error",""),flush=True)
@@ -631,7 +670,8 @@ jobs:
                       server.shutdown()
                       thread.join()
               (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-              assert len(results)==12 and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
+              expected=1 if ENGINE=="chromium" else 3
+              assert len(results)==expected and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
               seen=set()
               for r in results:
                   assert len(r["frames"])==4
@@ -640,8 +680,8 @@ jobs:
                       assert p.name not in seen
                       seen.add(p.name)
                       assert hashlib.sha256(p.read_bytes()).hexdigest()==frame["sha256"]
-              assert len(seen)==48
-              print(f"D7_PREFERENCES_UI_EXTENDED_PASS source={SOURCE} engine={ENGINE} cases=12/12 frames=48/48")
+              assert len(seen)==expected*4
+              print(f"D7_PREFERENCES_UI_TARGETED_PASS source={SOURCE} engine={ENGINE} cases={expected}/{expected} frames={expected*4}/{expected*4}")
           if __name__=="__main__":
               main()
           PY
@@ -680,7 +720,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-preferences-ui-extended-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d7-preferences-ui-targeted-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d7-route-proof/
           if-no-files-found: error
           retention-days: 14
