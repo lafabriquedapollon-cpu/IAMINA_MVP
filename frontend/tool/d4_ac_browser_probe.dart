@@ -162,6 +162,7 @@ Map<String, Object?> uiState() {
     focusContext.visitAncestorElements((e) { capture(e.widget); return focusPath.length < 40; });
   }
   output['focusPath'] = focusPath;
+  output['focusOwner'] = FocusManager.instance.primaryFocus?.debugLabel;
   return output;
 }
 

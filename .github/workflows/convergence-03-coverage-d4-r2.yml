@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 semantic ancestor ACK preflight
+name: IAMINA CONV-04 D22 bidirectional focus ownership preflight
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -63,8 +63,8 @@ jobs:
           git diff --binary HEAD > "$proof/generated-before.diff"
           test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 9d2efee9da7a3199e9404b889429cbaf13e50eb6
           git show "$GITHUB_SHA:frontend/tool/d4_ac_browser_probe.dart" > 'tool/d4_ac_browser_probe.dart'
-          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
-          printf '%s\n' 'tool/d4_ac_browser_probe.dart 1847256e6ef53fb0ca2d56d95006a8fadac711a2' >> "$proof/donor-blobs.txt"
+          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = bd14e0257b339af68c53af0e21b99a90edb5cc79
+          printf '%s\n' 'tool/d4_ac_browser_probe.dart bd14e0257b339af68c53af0e21b99a90edb5cc79' >> "$proof/donor-blobs.txt"
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-before"
           test "$(git hash-object 'lib/features/dashboard/widgets/glucose_half_dial_input.dart')" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart" > 'lib/features/dashboard/widgets/glucose_half_dial_input.dart'
@@ -84,8 +84,8 @@ jobs:
           printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_stub.dart 01bc93ee651524e0fdb69e5c3dc2f25674a932a3' >> "$proof/donor-blobs.txt"
           test ! -e 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
           git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/d22_native_editor_web.dart" > 'lib/features/dashboard/widgets/d22_native_editor_web.dart'
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = baef11cb10f4327b7369075c386514602aa69490
-          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_web.dart baef11cb10f4327b7369075c386514602aa69490' >> "$proof/donor-blobs.txt"
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = f3d32b37af4c966721b51fd5efd7b3c9fd078fbe
+          printf '%s\n' 'lib/features/dashboard/widgets/d22_native_editor_web.dart f3d32b37af4c966721b51fd5efd7b3c9fd078fbe' >> "$proof/donor-blobs.txt"
           git diff --binary HEAD > "$proof/candidate.diff"
           cp lib/features/dashboard/widgets/d22_native_editor_web.dart "$proof/d22_native_editor_web.dart"
           cp lib/features/dashboard/widgets/d22_native_editor_stub.dart "$proof/d22_native_editor_stub.dart"
@@ -95,8 +95,8 @@ jobs:
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 078217798fb9c0395b8cf7da18b67d84dfd70719
           test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 5238edda5cd0f26cd59cff211d725d0a9cb0f0e6
           test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_stub.dart')" = 01bc93ee651524e0fdb69e5c3dc2f25674a932a3
-          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = baef11cb10f4327b7369075c386514602aa69490
-          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
+          test "$(git hash-object 'lib/features/dashboard/widgets/d22_native_editor_web.dart')" = f3d32b37af4c966721b51fd5efd7b3c9fd078fbe
+          test "$(git hash-object 'tool/d4_ac_browser_probe.dart')" = bd14e0257b339af68c53af0e21b99a90edb5cc79
           git diff --exit-code -- pubspec.lock
           printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"qualification\":\"synthetic real-form candidate only\"}" > "$proof/variant-provenance.json"
       - name: Install pinned browser harness
@@ -232,7 +232,7 @@ jobs:
                         let a=document.activeElement;
                         while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement;
                         return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
-                          focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
+                          focus:u?.glucoseFocus??null,focusOwner:u?.focusOwner??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
                           active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,
                             id:a?.id??null,identifier:a?.getAttribute('flt-semantics-identifier')??null,
                             label:a?.getAttribute('aria-label')??null,text:a?.textContent?.slice(0,150)??null,
@@ -251,6 +251,9 @@ jobs:
               def expect_focus(key):
                   trace("keyboard-focus",key)
                   assert active()["key"]==key,(key,active(),ui()["focusPath"])
+                  until("JSON.parse(d4Ui()).focusOwner==='d22-native-owner'")
+                  assert active()["key"]==key,(key,active(),ui()["focusOwner"])
+                  trace("native-owner-confirmed",key)
               def install_observer():
                   page.evaluate("""() => {
                     const original=window.d4Ui;
@@ -282,6 +285,7 @@ jobs:
                   trace("before-tap",value)
                   tap("glucose-input")
                   until("JSON.parse(d4Ui()).glucoseFocus===true")
+                  until("JSON.parse(d4Ui()).focusOwner==='d22-native-owner'")
                   trace("after-focus",value)
                   page.keyboard.press("ControlOrMeta+a")
                   trace("after-select-all",value)
@@ -399,6 +403,7 @@ jobs:
                           active?.tagName==='FLT-SEMANTICS' && owners[0].contains(active);
                       }""",edge)
                       assert any(key in x for x in ui()["focusPath"]),(edge,key,ui()["focusPath"])
+                      assert ui()["focusOwner"]=="d22-"+edge,(edge,ui()["focusOwner"])
                       boundary_inventory("ack-"+edge)
                   boundary_inventory("before-boundary-traversal")
                   for _ in range(3):
@@ -574,7 +579,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-ancestor-ack-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-owner-transfer-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14

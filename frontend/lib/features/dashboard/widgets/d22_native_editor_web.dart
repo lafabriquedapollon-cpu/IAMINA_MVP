@@ -41,13 +41,20 @@ class _EditorState extends State<_Editor> {
   ModalRoute<dynamic>? route;
   bool? lastStacked;
   web.HTMLButtonElement? pressedSpace;
+  final _nativeOwner = FocusNode(debugLabel: 'd22-native-owner', skipTraversal: true);
   FocusNode? pending;
   bool? queuedReverse;
   Timer? abortTimer;
   bool ackScheduled=false;
   final formatter=FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]'));
   late final OnKeyEventCallback early=routeKey;
-  late final JSFunction focusListener=((web.Event e){scheduleAck();}).toJS;
+  late final JSFunction focusListener=((web.Event e){
+    if(allowed && pending==null && inside(deepActive()) &&
+        _nativeOwner.canRequestFocus && !_nativeOwner.hasPrimaryFocus) {
+      _nativeOwner.requestFocus();
+    }
+    scheduleAck();
+  }).toJS;
   late final JSFunction cancelListener=((web.Event e){pressedSpace=null;cancelHandoff();}).toJS;
   late final JSFunction inputListener=((web.Event e){inputChanged();}).toJS;
   late final JSFunction minusListener=((web.Event e){step(-1);}).toJS;
@@ -87,6 +94,11 @@ class _EditorState extends State<_Editor> {
       ? <web.HTMLElement>[f,if(!m.disabled)m,if(!p.disabled)p]
       : <web.HTMLElement>[if(!m.disabled)m,f,if(!p.disabled)p];
   }
+  void enterNative(web.HTMLElement target) {
+    if(!allowed || !_nativeOwner.canRequestFocus || !target.isConnected)return;
+    _nativeOwner.requestFocus();
+    target.focus();
+  }
   void cancelHandoff() {
     pending=null;queuedReverse=null;abortTimer?.cancel();abortTimer=null;
   }
@@ -104,7 +116,7 @@ class _EditorState extends State<_Editor> {
       final controls=order;
       if(controls.isEmpty)return;
       if((identical(node,widget.before)&&!reverse)||(identical(node,widget.after)&&reverse)) {
-        (reverse?controls.last:controls.first).focus();
+        enterNative(reverse?controls.last:controls.first);
       } else {
         if(reverse){node.previousFocus();}else{node.nextFocus();}
       }
@@ -138,12 +150,12 @@ class _EditorState extends State<_Editor> {
       final index=controls.indexWhere((e)=>e==active);
       if(own&&index>=0) {
         final next=index+(reverse?-1:1);
-        if(next>=0&&next<controls.length){controls[next].focus();}
+        if(next>=0&&next<controls.length){enterNative(controls[next]);}
         else{startHandoff(reverse?widget.before:widget.after);}
         return KeyEventResult.handled;
       }
       if(!own&&((!reverse&&isAck(widget.before))||(reverse&&isAck(widget.after)))) {
-        (reverse?controls.last:controls.first).focus();return KeyEventResult.handled;
+        enterNative(reverse?controls.last:controls.first);return KeyEventResult.handled;
       }
     }
     final button=active==minus?minus:active==plus?plus:null;
@@ -188,6 +200,7 @@ class _EditorState extends State<_Editor> {
     plus?.removeEventListener('click',plusListener);
     root?.setAttribute('inert','');
     root=null;field=null;minus=null;plus=null;
+    _nativeOwner.dispose();
     super.dispose();
   }
   void inputChanged(){
@@ -279,7 +292,9 @@ class _EditorState extends State<_Editor> {
     final scale=MediaQuery.textScalerOf(context);
     // Same visible unit, editor and 48px targets; no Flutter duplicate input.
     final height=scale.scale(39)*1.1+scale.scale(12)+31+(widget.stacked?56:0);
-    return SizedBox(height:height,
-      child:HtmlElementView.fromTagName(tagName:'div',onElementCreated:create));
+    return Focus(focusNode:_nativeOwner,includeSemantics:false,
+      skipTraversal:true,canRequestFocus:widget.enabled,
+      child:SizedBox(height:height,
+        child:HtmlElementView.fromTagName(tagName:'div',onElementCreated:create)));
   }
 }
