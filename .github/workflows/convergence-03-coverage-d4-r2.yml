@@ -1,11 +1,11 @@
-name: IAMINA CONV-04 D22 AURA explicit section order preflight
+name: IAMINA D22 CanvasKit render isolation
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
 # Exact base plus three AURA form donors and passive observer. Preflight only.
-# Explicit Web section ranks; native and canonical stepping unchanged.
+# Diagnostic only: identical product sources, separate synthetic renderer fixture.
 jobs:
   d22-product-focus:
     strategy:
@@ -92,351 +92,29 @@ jobs:
           else
             "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install --with-deps webkit
           fi
-      - name: D22 residual browser journeys on same candidate build
-        env:
-          D4_AFTER_WEB: ${{ runner.temp }}/d4-ac-after
-          D22_BEFORE_WEB: ${{ runner.temp }}/d4-ac-before
+      - name: Build independent minimal CanvasKit fixture
+        working-directory: frontend
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          cat > "$RUNNER_TEMP/d22-residual.py" <<'PY'
-          """D22 missing journeys: full AddLogScreen, synthetic in-memory databases."""
-          import hashlib
-          import json
-          import math
-          import os
-          from pathlib import Path
-          from PIL import Image
-          from playwright.sync_api import sync_playwright
-          from d4_ac_browser_probe import serve
-          
-          ENGINE = os.environ["D4_ENGINE"]
-          SHA = os.environ["EXPECTED_SHA"]
-          VARIANT = os.environ["D22_VARIANT"]
-          assert VARIANT == "aura"
-          PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / VARIANT
-          PROOF.mkdir(parents=True, exist_ok=True)
-          reports = []
-          
-          def exercise(browser, origin, variant, lang, w, h, large):
-              ctx = browser.new_context(viewport={"width":w,"height":h},
-                                        device_scale_factor=1, has_touch=w<1000,
-                                        locale=lang, service_workers="block")
-              blocked, errors, downloads = [], [], []
-              def guard(route):
-                  u = route.request.url
-                  if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):
-                      route.continue_()
-                  else:
-                      blocked.append(u.split("?",1)[0])
-                      route.abort()
-              ctx.route("**/*", guard)
-              page = ctx.new_page()
-              page.on("pageerror", lambda exc: errors.append(str(exc)))
-              lifecycle, console_errors = [], []
-              page.on("crash", lambda _: lifecycle.append({"event":"crash"}))
-              page.on("framenavigated", lambda frame: lifecycle.append({"event":"navigate","url":frame.url}) if frame==page.main_frame else None)
-              page.on("console", lambda msg: console_errors.append(msg.text[:1200]) if msg.type=="error" else None)
-              page.add_init_script("""(() => {
-                const events = [];
-                window.__d22InputTrace = events;
-                for (const kind of ['focusin','focusout','keydown','keyup','beforeinput','input','selectionchange']) {
-                  document.addEventListener(kind,e=>{
-                    const t=e.composedPath()[0];
-                    if(events.length>=5000) events.shift();
-                    events.push({kind,time:performance.now(),key:e.key??null,inputType:e.inputType??null,trusted:e.isTrusted,
-                      tag:t?.tagName??null,id:t?.id??null,role:t?.getAttribute?.('role')??null,label:t?.getAttribute?.('aria-label')??null,value:t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement?t.value:null,
-                      start:typeof t?.selectionStart==='number'?t.selectionStart:null,
-                      end:typeof t?.selectionEnd==='number'?t.selectionEnd:null});
-                  },true);
-                }
-              })()""")
-              page.on("download", lambda _: downloads.append("download"))
-              record = {"case":f"{ENGINE}-{variant}-{lang}-{w}x{h}-{int(large)+1}",
-                        "source": SHA, "buildVariant": VARIANT,
-                        "variant":variant,"locale":lang,"viewport":[w,h],
-                        "frames":[],"verdict":"FAIL"}
-              reports.append(record)
-              def ui(): return page.evaluate("JSON.parse(d4Ui())")
-              def rect(key):
-                  page.wait_for_function("(k)=>!!JSON.parse(d4Ui())[k]", arg=key, timeout=15000)
-                  return ui()[key]
-              def visible(key):
-                  # Header, sticky footer and modal actions are outside the
-                  # body ScrollView. Never scroll the body to find them.
-                  fixed = key in ("amina-page-exit","save-log-button","continue-editing","post-save-add-another")
-                  if fixed:
-                      r=rect(key)
-                      x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
-                      record.setdefault("fixedControlGeometry",[]).append({"key":key,"rect":r,"body":ui().get("scrollViewport")})
-                      assert r["w"]>0 and r["h"]>0 and 0<=x<w and 0<=y<h, ("fixed control outside screen",key,r)
-                      return r
-                  for _ in range(12):
-                      r = rect(key)
-                      view = ui().get("scrollViewport", {"x":0,"y":0,"w":w,"h":h})
-                      top=max(0,view["y"]); bottom=min(h,view["y"]+view["h"])
-                      cy=r["y"]+r["h"]/2
-                      if top+3<=cy<=bottom-3: return r
-                      page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
-                      page.mouse.wheel(0,max(-300,min(300,cy-(top+bottom)/2)))
-                      page.wait_for_timeout(200)
-                  raise AssertionError(("control not visible",key))
-              def tap(key):
-                  r=visible(key)
-                  x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
-                  if w<1000: page.touchscreen.tap(x,y)
-                  else: page.mouse.click(x,y)
-                  page.wait_for_timeout(120)
-              def read(): return rect("glucose-input")["text"]
-              def wait_text(value):
-                  page.wait_for_function("(v)=>JSON.parse(d4Ui())['glucose-input']?.text===v",arg=value,timeout=10000)
-              def shot(stage):
-                  f=PROOF/(record["case"]+"-"+stage+".png")
-                  page.screenshot(path=str(f),animations="disabled")
-                  with Image.open(f) as im: assert im.size==(w,h)
-                  record["frames"].append({"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[w,h]})
-              plus, minus = "glucose-half-dial-plus", "glucose-half-dial-minus"
-              save = "save-log-button"
-              warning = {"fr":"Valeur basse détectée — vérifie la mesure ; le message de sécurité apparaîtra à l’enregistrement.",
-                         "ar":"تم رصد قيمة منخفضة — تحقّق من القياس؛ وستظهر رسالة الأمان عند الحفظ."}[lang]
-              def until(expr,arg=None):
-                  page.wait_for_function(expr,arg=arg,timeout=15000)
-              def enabled(key,value):
-                  until("([k,v])=>JSON.parse(d4Ui())[k]?.enabled===v",[key,value])
-              def db(): return page.evaluate("d4Read().then(JSON.parse)")
-              def untouched():
-                  state=db()
-                  assert state["a"]["calls"]==state["b"]["calls"]==0 and not state["a"]["rows"] and not state["b"]["rows"],state
-              def trace(stage,target):
-                  item={"stage":stage,"target":target,"url":page.url}
-                  try:
-                      item["state"]=page.evaluate("""() => {
-                        const u=typeof d4Ui==='function'?JSON.parse(d4Ui()):null;
-                        let a=document.activeElement;
-                        while(a?.shadowRoot?.activeElement) a=a.shadowRoot.activeElement;
-                        return {hasProbe:typeof d4Ui==='function',field:u?.['glucose-input']??null,
-                          focus:u?.glucoseFocus??null,focusPath:u?.focusPath??null,selection:u?.glucoseSelection??null,errors:u?.errors??null,
-                          active:{tag:a?.tagName??null,role:a?.getAttribute('role')??null,id:a?.id??null,label:a?.getAttribute('aria-label')??null,text:a?.textContent?.slice(0,180)??null,identifier:a?.getAttribute('flt-semantics-identifier')??null,ancestors:(()=>{let n=a,r=[];while(n&&r.length<8){r.push({tag:n.tagName,id:n.id,role:n.getAttribute?.('role'),label:n.getAttribute?.('aria-label'),identifier:n.getAttribute?.('flt-semantics-identifier')});n=n.parentElement??n.getRootNode()?.host;}return r;})(),
-                            value:a instanceof HTMLInputElement||a instanceof HTMLTextAreaElement?a.value:null,
-                            start:typeof a?.selectionStart==='number'?a.selectionStart:null,
-                            end:typeof a?.selectionEnd==='number'?a.selectionEnd:null},
-                          events:(window.__d22InputTrace??[]).slice(-24)};
-                      }""")
-                  except Exception as exc:
-                      item["observationError"]=str(exc)
-                  record.setdefault("inputTrace",[]).append(item)
-              def expect_focus(key):
-                  path=ui()["focusPath"]
-                  trace("keyboard-focus",key)
-                  assert any(key in entry for entry in path), (key,path)
-              def set_text(value):
-                  trace("before-tap",value)
-                  tap("glucose-input")
-                  until("JSON.parse(d4Ui()).glucoseFocus===true")
-                  trace("after-focus",value)
-                  page.keyboard.press("ControlOrMeta+a")
-                  trace("after-select-all",value)
-                  page.keyboard.press("Backspace")
-                  trace("after-backspace",value)
-                  wait_text("")
-                  for digit in value:
-                      page.keyboard.press(digit)
-                      page.wait_for_timeout(160)
-                  wait_text(value)
-                  trace("typed",value)
-              def has_warning(value):
-                  until("([t,v])=>JSON.parse(d4Ui()).paragraphs.some(p=>p.text===t)===v",[warning,value])
-              def check(name):
-                  record.setdefault("checks",[]).append(name)
-              try:
-                  page.goto(origin,wait_until="load")
-                  until("typeof d4Mount==='function'")
-                  page.evaluate("([ar,large])=>d4Mount(ar,false,large,true)",[lang=="ar",large])
-                  wait_text("")
-                  for key in (plus,minus,save): enabled(key,False)
-                  untouched()
-                  shot("empty")
-                  check("empty-no-implicit-value")
-                  for value in (".","0"):
-                      set_text(value)
-                      for key in (plus,minus,save): enabled(key,False)
-                      untouched()
-                  check("invalid-zero-disabled")
-                  for value in ("39","321"):
-                      set_text(value)
-                      enabled(plus,False); enabled(minus,False)
-                      enabled(save,True)
-                      assert read()==value
-                      untouched()
-                  check("outside-graphic-range-not-clamped")
-                  set_text("40"); enabled(minus,False); enabled(plus,True)
-                  set_text("320"); enabled(plus,False); enabled(minus,True)
-                  check("exact-dial-bounds")
-                  set_text("69"); has_warning(True)
-                  tap(plus); wait_text("70"); has_warning(False)
-                  tap(minus); wait_text("69"); has_warning(True)
-                  untouched()
-                  shot("low-warning")
-                  check("existing-low-warning-boundary")
-                  # Preflight: enforce stable section order and actual reversibility.
-                  set_text("126")
-                  record["navigation"]=[]
-                  def topology(label):
-                      tree=page.evaluate("JSON.parse(d4FocusTree())")
-                      assert tree["available"] and not tree["truncated"],tree.get("totalNodes")
-                      assert tree["primary"] in [n["id"] for n in tree["attachmentOrder"]],tree["primary"]
-                      assert len(set(n["id"] for n in tree["attachmentOrder"]))==tree["totalNodes"]
-                      record.setdefault("topology",{})[label]=tree
-                  topology("initial-field")
-                  record["aria"]=page.locator("body").aria_snapshot(timeout=15000)
-                  def snap():
-                      trace("nav-sample",None)
-                      state=record["inputTrace"][-1].get("state")
-                      assert state is not None
-                      return state
-                  def identity(state):
-                      if state["focus"]:return "field"
-                      path=state["focusPath"] or []
-                      if any("glucose-half-dial-unit-toggle" in p for p in path):return "unit"
-                      if any("glycemic-context-" in p for p in path):return "context"
-                      if any("glucose-half-dial-plus" in p or "glucose-half-dial-minus" in p for p in path):return "stepper"
-                      return "other"
-                  def reset_field():
-                      tap("glucose-input")
-                      until("JSON.parse(d4Ui()).glucoseFocus===true")
-                      assert read()=="126"
-                  for direction,reverse,expected in (("Shift+Tab","Tab","unit"),("Tab","Shift+Tab","context")):
-                      for i in range(5):
-                          reset_field()
-                          before=snap()
-                          page.keyboard.press(direction)
-                          immediate=snap()
-                          page.wait_for_timeout(80)
-                          early=snap()
-                          page.wait_for_timeout(320)
-                          settled=snap()
-                          if i==0: topology(direction+"-destination")
-                          page.keyboard.press(reverse)
-                          returned_immediate=snap()
-                          page.wait_for_timeout(400)
-                          returned=snap()
-                          record["navigation"].append({"mode":"normal","direction":direction,"iteration":i,"expected":expected,"before":before,"immediate":immediate,"early":early,"settled":settled,"returnedImmediate":returned_immediate,"returned":returned,"destination":identity(settled),"returnIdentity":identity(returned)})
-                          assert read()=="126"
-                          untouched()
-                      for i in range(8):
-                          reset_field()
-                          before=snap()
-                          page.keyboard.press(direction);page.keyboard.press(reverse)
-                          immediate=snap()
-                          page.wait_for_timeout(400)
-                          settled=snap()
-                          record["navigation"].append({"mode":"rapid","direction":direction,"iteration":i,"before":before,"immediate":immediate,"settled":settled,"returnIdentity":identity(settled)})
-                          assert read()=="126"
-                          untouched()
-                  normal=[n for n in record["navigation"] if n["mode"]=="normal"]
-                  rapid=[n for n in record["navigation"] if n["mode"]=="rapid"]
-                  record["normalExpected"]=sum(n["destination"]==n["expected"] and n["returnIdentity"]=="field" for n in normal)
-                  record["rapidReturned"]=sum(n["returnIdentity"]=="field" for n in rapid)
-                  # Walk the actual browser keyboard sequence in both directions.
-                  # The pauses are observation points, not a product workaround.
-                  record["walks"]={}
-                  for direction in ("Tab","Shift+Tab"):
-                      reset_field()
-                      trail=[]
-                      for i in range(12):
-                          page.keyboard.press(direction)
-                          page.wait_for_timeout(180)
-                          state=snap()
-                          tree=page.evaluate("JSON.parse(d4FocusTree())")
-                          assert tree["available"]
-                          primary=next((n for n in tree["attachmentOrder"] if n["id"]==tree["primary"]),None)
-                          trail.append({"step":i+1,"identity":identity(state),"focusPath":state["focusPath"],"active":state["active"],"primary":tree["primary"],"node":primary})
-                          assert read()=="126"
-                          untouched()
-                      record["walks"][direction]=trail
-                  reset_field()
-                  topology("final-field")
-                  def key_of(step):
-                      node=step["node"]
-                      if node is None:return None
-                      for p in node["path"]:
-                          key=p.get("key") or ""
-                          if key.startswith("[<\'") and key.endswith("\'>]"):return key[3:-3]
-                      return None
-                  forward=[key_of(x) for x in record["walks"]["Tab"]]
-                  reverse=[key_of(x) for x in record["walks"]["Shift+Tab"]]
-                  # The date control is identified by its keyed details ancestor.
-                  # RTL chip order is its real reading order, not forced LTR.
-                  expected_groups=["glycemic-context-"]*4+["add-meal-button","journal-details-card"]+["context-"]*4+["save-log-button","amina-page-exit"]
-                  record["walkKeys"]={"forward":forward,"reverse":reverse}
-                  record["walkExpected"]=all(k is not None and k.startswith(e) for k,e in zip(forward,expected_groups)) and len(set(forward))==12 and reverse[:2]==["glucose-half-dial-unit-toggle","amina-page-exit"] and reverse[2:]==list(reversed(forward[:-1]))[:10]
-                  # No implicit validation from a collected diagnostic.
-                  record["fullEvents"]=page.evaluate("window.__d22InputTrace")
-                  shot("navigation-observation")
-                  check("navigation-observations-collected")
-                  assert not blocked and not errors and not downloads and not ui()["errors"]
-                  record["verdict"]="PASS" if record["normalExpected"]==10 and record["rapidReturned"]==16 and record["walkExpected"] else "FAIL"
-              except Exception as exc:
-                  record["error"]=str(exc)
-                  trace("failure",None)
-                  try: shot("failure")
-                  except Exception: pass
-                  raise
-              finally:
-                  record.update(blocked=blocked,pageErrors=errors,downloads=downloads,lifecycle=lifecycle,consoleErrors=console_errors)
-                  (PROOF/"matrix.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2))
-                  ctx.close()
-          
-          def baseline(browser,origin,lang,w,h,large):
-              ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale=lang,service_workers="block")
-              blocked=[]
-              def guard(route):
-                  u=route.request.url
-                  if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):route.continue_()
-                  else:blocked.append(u.split("?",1)[0]);route.abort()
-              ctx.route("**/*",guard)
-              page=ctx.new_page()
-              try:
-                  page.goto(origin,wait_until="load")
-                  page.wait_for_function("typeof d4Mount==='function'")
-                  page.evaluate("([ar,large])=>d4Mount(ar,false,large,true)",[lang=="ar",large])
-                  page.wait_for_function("JSON.parse(d4Ui())['glucose-input']?.text===''")
-                  name=f"{ENGINE}-before-{lang}-{w}x{h}-{int(large)+1}-empty.png"
-                  f=PROOF/name
-                  page.screenshot(path=str(f),animations="disabled")
-                  with Image.open(f) as im:assert im.size==(w,h)
-                  (PROOF/(name+".json")).write_text(json.dumps({"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"size":[w,h],"source":SHA,"blocked":blocked}))
-                  assert not blocked
-              finally:ctx.close()
-          def main():
-              cases=[("fr",390,844,False),("ar",390,844,True),("ar",768,1024,False),("fr",1280,900,False)]
-              with sync_playwright() as pw:
-                  browser=getattr(pw,ENGINE).launch()
-                  try:
-                      with serve(Path(os.environ["D22_BEFORE_WEB"])) as origin:
-                          for case in cases:baseline(browser,origin,*case)
-                      with serve(Path(os.environ["D4_AFTER_WEB"])) as origin:
-                          for case in cases:
-                              try:
-                                  exercise(browser,origin,"after",*case)
-                              except Exception as exc:
-                                  print("D22_CASE_FAIL",ENGINE,case,str(exc),flush=True)
-                              else:
-                                  print("D22_NAV_OBSERVED",ENGINE,case,reports[-1]["normalExpected"],reports[-1]["rapidReturned"],flush=True)
-                  finally: browser.close()
-              assert len(reports)==4
-              assert all(r["verdict"]=="PASS" and len(r["navigation"])==26 and len(r["checks"])==6 and len(r["topology"])==4 and all(len(t)==12 for t in r["walks"].values()) for r in reports)
-              print("D22_SECTION_ORDER_PASS",ENGINE,SHA,"4/4",VARIANT)
-          if __name__=="__main__":
-              main()
-          PY
-          python3 -m py_compile "$RUNNER_TEMP/d22-residual.py"
-          D22_VARIANT=aura D4_AFTER_WEB="$RUNNER_TEMP/d4-ac-after" PYTHONPATH="$PWD/frontend/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-residual.py"
+          git show "$GITHUB_SHA:frontend/tool/d22_canvaskit_minimal.dart" > tool/d22_canvaskit_minimal.dart
+          test "$(git hash-object tool/d22_canvaskit_minimal.dart)" = 17b6b6aefabb81b033ab35ad154cf843c6a762a5
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d22_canvaskit_minimal.dart --output="$RUNNER_TEMP/d22-minimal"
+          git show "$GITHUB_SHA:frontend/tool/d22_canvaskit_isolation.py" > "$RUNNER_TEMP/d22-canvaskit-isolation.py"
+          test "$(git hash-object "$RUNNER_TEMP/d22-canvaskit-isolation.py")" = a6b3d1ea4c31211b6a13cdb1edc03a1a52c3e54f
+          python3 -m py_compile "$RUNNER_TEMP/d22-canvaskit-isolation.py"
+          for variant in d22-minimal d4-ac-before d4-ac-after; do
+            find "$RUNNER_TEMP/$variant/canvaskit" -type f -exec sha256sum {} + > "$RUNNER_TEMP/d4-ac-browser-proof/$variant-canvaskit.sha256"
+          done
+      - name: Fresh versus shared WebKit process, actual render readiness
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          PYTHONPATH="$PWD/tool" "$RUNNER_TEMP/d4-ac-venv/bin/python" "$RUNNER_TEMP/d22-canvaskit-isolation.py"
       - name: Preserve browser evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-aura-section-order-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-canvaskit-isolation-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14

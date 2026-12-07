@@ -1,0 +1,190 @@
+"""D22 render isolation, never a product admission oracle.
+Same pinned SDK and browser. Fresh vs reused process; readiness measured by pixels.
+"""
+import hashlib
+import io
+import json
+import os
+import time
+from pathlib import Path
+from contextlib import ExitStack
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+from d4_ac_browser_probe import serve
+
+PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / "render-isolation"
+PROOF.mkdir(parents=True, exist_ok=True)
+CASES = [("fr", 390, 844, False), ("ar", 390, 844, True),
+         ("ar", 768, 1024, False), ("fr", 1280, 900, False)]
+VARIANTS = ("minimal-solid", "minimal-effects", "before", "after")
+REPORTS = []
+
+def persist():
+    (PROOF / "matrix.json").write_text(json.dumps(REPORTS, ensure_ascii=False, indent=2))
+
+def pixels(data, size, minimal):
+    with Image.open(io.BytesIO(data)) as im:
+        rgb = im.convert("RGB")
+        assert rgb.size == size, (rgb.size, size)
+        hist = rgb.getcolors(maxcolors=size[0]*size[1])
+        assert hist is not None
+        count = size[0]*size[1]
+        white = sum(n for n,c in hist if min(c)>=250)
+        dark = sum(n for n,c in hist if max(c)<190)
+        buckets = len({tuple(v//32 for v in c) for n,c in hist})
+        teal = sum(n for n,c in hist if all(abs(a-b)<=3 for a,b in zip(c,(25,117,110))))
+        amber = sum(n for n,c in hist if all(abs(a-b)<=3 for a,b in zip(c,(240,180,62))))
+        meaningful = (dark/count>=.005 and buckets>=8)
+        if minimal:
+            meaningful = meaningful and teal>=100 and amber>=100
+        return dict(nonwhite=1-white/count, dark=dark/count, buckets=buckets,
+                    teal=teal, amber=amber, meaningful=meaningful,
+                    extrema=rgb.getextrema())
+
+def case(browser, origin, variant, spec, mode):
+    lang,w,h,large = spec
+    minimal = variant.startswith("minimal-")
+    name = f"{mode}-{variant}-{lang}-{w}x{h}-{2 if large else 1}"
+    r = dict(case=name, variant=variant, processMode=mode, viewport=[w,h],
+             locale=lang, textScale=2 if large else 1, frames=[],
+             blocked=[], pageErrors=[], consoleErrors=[], warnings=[],
+             crashes=[], webglEvents=[], downloads=[], verdict="FAIL")
+    REPORTS.append(r)
+    ctx = None
+    try:
+        ctx = browser.new_context(viewport={"width":w,"height":h},
+            device_scale_factor=1, has_touch=w<1000, locale=lang,
+            service_workers="block")
+        def guard(route):
+            u = route.request.url
+            if (u.startswith(origin+"/") and route.request.method=="GET") or u.startswith(("blob:","data:")):
+                route.continue_()
+            else:
+                r["blocked"].append(u.split("?",1)[0]); route.abort()
+        ctx.route("**/*", guard)
+        page = ctx.new_page()
+        page.set_default_timeout(15000)
+        page.on("pageerror", lambda e: r["pageErrors"].append(str(e)))
+        page.on("console", lambda m: r["consoleErrors"].append(m.text) if m.type=="error" else
+                r["warnings"].append(m.text) if m.type=="warning" else None)
+        page.on("crash", lambda _: r["crashes"].append("crash"))
+        page.on("download", lambda _: r["downloads"].append("download"))
+        page.add_init_script("""() => {
+          window.__d22GlEvents=[];
+          for (const type of ['webglcontextlost','webglcontextrestored','webglcontextcreationerror']) {
+            window.addEventListener(type,e=>window.__d22GlEvents.push({
+              type, at:performance.now(), message:e.statusMessage??null
+            }),true);
+          }
+        }""")
+        page.goto(origin, wait_until="load")
+        r["ua"] = page.evaluate("navigator.userAgent")
+        t0 = time.monotonic()
+        def shot(stage):
+            data = page.screenshot(animations="disabled", timeout=10000)
+            stats = pixels(data, (w,h), minimal)
+            filename = name+"-"+stage+".png"
+            (PROOF/filename).write_bytes(data)
+            record = dict(stage=stage,file=filename,sha256=hashlib.sha256(data).hexdigest(),
+                          elapsedMs=round((time.monotonic()-t0)*1000),size=[w,h],**stats)
+            r["frames"].append(record)
+            return record["meaningful"]
+        if minimal:
+            page.wait_for_function("typeof d22Mount==='function'")
+            page.evaluate("([ar,large,effects])=>d22Mount(ar,large,effects)",
+                          [lang=="ar",large,variant=="minimal-effects"])
+            page.wait_for_function("d22Ready()===true")
+        else:
+            page.wait_for_function("typeof d4Mount==='function'")
+            page.evaluate("([ar,large])=>d4Mount(ar,false,large,true)",[lang=="ar",large])
+            page.wait_for_function("JSON.parse(d4Ui())['glucose-input']?.text===''")
+        shot("initial")
+        # Observation, not a replacement for the final product readiness gate.
+        # Require two consecutive meaningful screenshots within a finite budget.
+        consecutive = 0
+        deadline = time.monotonic()+12
+        for i in range(16):
+            ok = shot(f"readiness-{i:02d}")
+            consecutive = consecutive+1 if ok else 0
+            if consecutive>=2 or time.monotonic()>=deadline: break
+            page.wait_for_timeout(500)
+        r["ready"] = consecutive>=2
+        if r["ready"] and not minimal:
+            # One real input action to exercise low-warning rendering.
+            for _ in range(12):
+                u=page.evaluate("JSON.parse(d4Ui())")
+                field=u["glucose-input"]
+                view=u.get("scrollViewport",{"x":0,"y":0,"w":w,"h":h})
+                top=max(0,view["y"]); bottom=min(h,view["y"]+view["h"])
+                x=field["x"]+field["w"]/2; y=field["y"]+field["h"]/2
+                if 0<=x<w and top+3<=y<=bottom-3: break
+                page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
+                page.mouse.wheel(0,max(-300,min(300,y-(top+bottom)/2)))
+                page.wait_for_timeout(200)
+            else: raise AssertionError("field not visible")
+            if w<1000: page.touchscreen.tap(x,y)
+            else: page.mouse.click(x,y)
+            page.wait_for_function("JSON.parse(d4Ui()).glucoseFocus===true")
+            page.keyboard.press("6")
+            page.keyboard.press("9")
+            page.wait_for_function("JSON.parse(d4Ui())['glucose-input']?.text==='69'")
+            r["input"]="69"
+            db=page.evaluate("d4Read().then(JSON.parse)")
+            assert db["a"]["calls"]==db["b"]["calls"]==0 and not db["a"]["rows"] and not db["b"]["rows"],db
+        page.wait_for_timeout(2000)
+        r["settled"]=shot("settled")
+        r["webglEvents"]=page.evaluate("window.__d22GlEvents")
+        if not minimal: r["flutterErrors"]=page.evaluate("JSON.parse(d4Ui()).errors")
+        badgl=any(e["type"]!="webglcontextrestored" for e in r["webglEvents"])
+        if r["ready"] and r["settled"] and not badgl and not any(r.get(k) for k in
+            ("blocked","pageErrors","consoleErrors","crashes","downloads","flutterErrors")):
+            r["verdict"]="PASS"
+    except Exception as exc:
+        r["exception"]=repr(exc)
+    finally:
+        if ctx is not None:
+            try: ctx.close()
+            except Exception as exc: r["closeError"]=repr(exc); r["verdict"]="FAIL"
+        persist()
+        print("D22_RENDER_CASE", name, r["verdict"], "ready",r.get("ready"),
+              "settled",r.get("settled"),"errors",len(r["pageErrors"]),len(r["consoleErrors"]),
+              "exception",r.get("exception"),flush=True)
+
+def main():
+    root=Path(os.environ["RUNNER_TEMP"])
+    with sync_playwright() as pw, ExitStack() as stack:
+        engine=pw.webkit
+        origins={k:stack.enter_context(serve(root/v)) for k,v in
+                 (("minimal","d22-minimal"),("before","d4-ac-before"),("after","d4-ac-after"))}
+        # Separate GPU probe; does not create extra contexts in the app cases.
+        with engine.launch() as browser:
+            page=browser.new_page()
+            gpu=page.evaluate("""() => {
+              const c=document.createElement('canvas'); const gl=c.getContext('webgl2');
+              if(!gl)return {webgl2:false};
+              const ext=gl.getExtension('WEBGL_debug_renderer_info');
+              return {webgl2:true,version:gl.getParameter(gl.VERSION),
+                shading:gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+                vendor:ext?gl.getParameter(ext.UNMASKED_VENDOR_WEBGL):null,
+                renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null};
+            }""")
+            (PROOF/"gpu.json").write_text(json.dumps({"browser":browser.version,"gpu":gpu}))
+        for mode in ("fresh","shared"):
+            with ExitStack() as processes:
+                shared=processes.enter_context(engine.launch()) if mode=="shared" else None
+                for variant in VARIANTS:
+                    origin=origins["minimal" if variant.startswith("minimal-") else variant]
+                    for spec in CASES:
+                        if shared: case(shared,origin,variant,spec,mode)
+                        else:
+                            with engine.launch() as browser: case(browser,origin,variant,spec,mode)
+    persist()
+    assert len(REPORTS)==32, len(REPORTS)
+    passed=sum(r["verdict"]=="PASS" for r in REPORTS)
+    print("D22_RENDER_DIAGNOSTIC",passed,"/32",flush=True)
+    # No admission: diagnostic stays RED if even one rendering case fails.
+    assert passed==32, (passed,32)
+
+if __name__=="__main__":
+    main()
