@@ -13,7 +13,7 @@ jobs:
       matrix:
         include:
           - engine: webkit
-            runner: macos-15-intel
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -90,7 +90,7 @@ jobs:
           if [[ "$D4_ENGINE" = chromium ]]; then
             "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install --with-deps chromium
           else
-            "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install webkit
+            "$RUNNER_TEMP/d4-ac-venv/bin/python" -m playwright install --with-deps webkit
           fi
       - name: D22 residual browser journeys on same candidate build
         env:
