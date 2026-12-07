@@ -94,6 +94,19 @@ double d22DialMgdlForFraction(double fraction) {
 }
 
 /// Actual reading input — keeps the existing journal save pipeline intact.
+/// Shared eligibility/step rule; canonical value is supplied at event time.
+double? d22AdjustedGlucose(double? reading, String unit, int direction) {
+  if (direction != -1 && direction != 1) return null;
+  if (unit != 'mg/dL' && unit != 'mmol/L') return null;
+  if (reading == null || !reading.isFinite ||
+      reading < GlucoseHalfDialInput.minScale ||
+      reading > GlucoseHalfDialInput.maxScale) return null;
+  final next = reading + direction * (unit == 'mmol/L' ? 1.8 : 1.0);
+  if (next < GlucoseHalfDialInput.minScale ||
+      next > GlucoseHalfDialInput.maxScale) return null;
+  return next;
+}
+
 /// AURA: a single numeric editor above an illustrative arc, with step buttons.
 /// Web uses a passive arc and one keyboard stop for numeric editing; native
 /// retains its existing direct-touch interaction.
@@ -106,6 +119,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
     required this.onTextChanged,
     required this.onValueSelected,
     required this.onToggleUnit,
+    this.onStep,
   });
 
   final TextEditingController controller;
@@ -114,6 +128,8 @@ class GlucoseHalfDialInput extends StatelessWidget {
   final ValueChanged<String> onTextChanged;
   final ValueChanged<double> onValueSelected;
   final VoidCallback? onToggleUnit;
+  // Direction only: the form owns the live canonical reading.
+  final ValueChanged<int>? onStep;
 
   static const double minScale = 40;
   static const double maxScale = 320;
@@ -157,19 +173,17 @@ class GlucoseHalfDialInput extends StatelessWidget {
     final selected = reading != null && reading.isFinite
         ? reading.clamp(minScale, maxScale).toDouble() : null;
     final displayed = selected ?? 140.0;
-    final step = unit == 'mmol/L' ? 1.8 : 1.0;
-
-    double? adjusted(int direction) {
-      // No implicit default, and no silent clamp of a directly typed reading.
-      if (reading == null || !reading.isFinite ||
-          reading < minScale || reading > maxScale) return null;
-      final next = reading + direction * step;
-      if (next < minScale || next > maxScale) return null;
-      return next;
+    final lower = d22AdjustedGlucose(reading, unit, -1);
+    final upper = d22AdjustedGlucose(reading, unit, 1);
+    void stepBy(int direction) {
+      final live = onStep;
+      if (live != null) {
+        live(direction);
+      } else {
+        final next = d22AdjustedGlucose(reading, unit, direction);
+        if (next != null) onValueSelected(next);
+      }
     }
-    final lower = adjusted(-1);
-    final upper = adjusted(1);
-    void adjust(double value) => onValueSelected(value);
 
     Widget button(bool increase) {
       final next = increase ? upper : lower;
@@ -180,7 +194,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
         label: label,
         child: IconButton.outlined(
         key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),
-        onPressed: next == null ? null : () => adjust(next),
+        onPressed: next == null ? null : () => stepBy(increase ? 1 : -1),
         icon: Icon(increase ? Icons.add_rounded : Icons.remove_rounded),
         style: IconButton.styleFrom(
           minimumSize: const Size(48, 48),
@@ -262,10 +276,10 @@ class GlucoseHalfDialInput extends StatelessWidget {
                           CallbackShortcuts(
                             bindings: kIsWeb ? <ShortcutActivator, VoidCallback>{
                               const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-                                if (upper != null) adjust(upper);
+                                stepBy(1);
                               },
                               const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-                                if (lower != null) adjust(lower);
+                                stepBy(-1);
                               },
                             } : const <ShortcutActivator, VoidCallback>{},
                             child: Semantics(
@@ -395,8 +409,8 @@ class GlucoseHalfDialInput extends StatelessWidget {
                             : _display(valueMgdl!) + ' ' + unit,
                         increasedValue: upper == null ? null : '${_display(upper)} $unit',
                         decreasedValue: lower == null ? null : '${_display(lower)} $unit',
-                        onIncrease: upper == null ? null : () => adjust(upper),
-                        onDecrease: lower == null ? null : () => adjust(lower),
+                        onIncrease: upper == null ? null : () => stepBy(1),
+                        onDecrease: lower == null ? null : () => stepBy(-1),
                         child: painter,
                       ),
                     ),

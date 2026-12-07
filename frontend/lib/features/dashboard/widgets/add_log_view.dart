@@ -214,11 +214,8 @@ class AddLogGlucoseCard extends StatelessWidget {
   final double? mgdl;
   final ValueChanged<String> onChanged;
   final ValueChanged<double>? onValueSelected;
-  final VoidCallback? onToggleUnit;
-  final FocusNode? beforeFocus, afterFocus;
-  final bool Function()? canEdit;
-  final bool enabled;
   final ValueChanged<int>? onStep;
+  final VoidCallback? onToggleUnit;
 
   const AddLogGlucoseCard({
     super.key,
@@ -227,8 +224,8 @@ class AddLogGlucoseCard extends StatelessWidget {
     required this.mgdl,
     required this.onChanged,
     this.onValueSelected,
+    this.onStep,
     this.onToggleUnit,
-    this.beforeFocus, this.afterFocus, this.canEdit, this.enabled = true, this.onStep,
   });
 
   @override
@@ -349,8 +346,7 @@ class AddLogGlucoseCard extends StatelessWidget {
                           onChanged(text);
                         },
                     onToggleUnit: onToggleUnit,
-                    beforeFocus: beforeFocus, afterFocus: afterFocus,
-                    canEdit: canEdit, enabled: enabled, onStep: onStep,
+                    onStep: onStep,
                   ),
                   if (ambientZone != null) ...<Widget>[
                     const SizedBox(height: 10),
@@ -414,13 +410,10 @@ class AddLogMeasurementContext extends StatelessWidget {
   final String? selected;
   final ValueChanged<String?> onChanged;
 
-  final FocusNode? firstFocus;
-
   const AddLogMeasurementContext({
     super.key,
     required this.selected,
     required this.onChanged,
-    this.firstFocus,
   });
 
   static const List<String> _contexts = <String>[
@@ -444,16 +437,13 @@ class AddLogMeasurementContext extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: _contexts.map((value) {
-            final chip = ChoiceChip(
-              focusNode: value == 'fasting' ? firstFocus : null,
+            return ChoiceChip(
               key: Key('glycemic-context-$value'),
               label: Text(addLogContextLabel(l10n, value)),
               selected: selected == value,
               onSelected: (isSelected) =>
                   onChanged(isSelected ? value : null),
             );
-            return value == 'fasting' && firstFocus != null
-                ? Semantics(identifier: 'd22-boundary-after', child: chip) : chip;
           }).toList(),
         ),
       ],

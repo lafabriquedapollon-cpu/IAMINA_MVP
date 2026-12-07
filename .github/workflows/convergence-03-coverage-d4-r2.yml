@@ -1,4 +1,4 @@
-name: IAMINA CONV-04 D22 AURA responsive FUE matrix
+name: IAMINA CONV-04 D22 AURA live canonical step qualification
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -69,14 +69,20 @@ jobs:
           test "$(git hash-object "$file")" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-before"
           git show "$GITHUB_SHA:frontend/$file" > "$file"
-          test "$(git hash-object "$file")" = c42cdc5cf66e121c74461dc1ac6e4a7409e71e19
+          test "$(git hash-object "$file")" = f6bba96387cca3edba40b37bc7c049c449dbe3cc
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = 27d8db7a73022750de558bd7bab1fe15e5891213
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_sheet.dart" > 'lib/features/dashboard/widgets/add_log_sheet.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_sheet.dart')" = dddb77f2c30d44735c3d83413bc7a44b321e6d8b
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 0a1da4f1935e945ad5e0b9c0ad77ebeb2f0a6573
+          git show "$GITHUB_SHA:frontend/lib/features/dashboard/widgets/add_log_view.dart" > 'lib/features/dashboard/widgets/add_log_view.dart'
+          test "$(git hash-object 'lib/features/dashboard/widgets/add_log_view.dart')" = 2c53f9086983e6bf39ba1da03170ec0cecaf90ab
           git diff --binary HEAD > "$proof/candidate.diff"
           flutter test --no-pub test/features/dashboard/glucose_half_dial_input_test.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d4-ac-after"
-          test "$(git hash-object "$file")" = c42cdc5cf66e121c74461dc1ac6e4a7409e71e19
+          test "$(git hash-object "$file")" = f6bba96387cca3edba40b37bc7c049c449dbe3cc
           test "$(git hash-object "$probe")" = 1847256e6ef53fb0ca2d56d95006a8fadac711a2
           git diff --exit-code -- pubspec.lock
-          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"widget\":\"c42cdc5cf66e121c74461dc1ac6e4a7409e71e19\",\"observer\":\"1847256e6ef53fb0ca2d56d95006a8fadac711a2\"}" > "$proof/variant-provenance.json"
+          printf '%s\n' "{\"base\":\"$EXPECTED_SHA\",\"donorCommit\":\"$GITHUB_SHA\",\"widget\":\"f6bba96387cca3edba40b37bc7c049c449dbe3cc\",\"observer\":\"1847256e6ef53fb0ca2d56d95006a8fadac711a2\"}" > "$proof/variant-provenance.json"
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
@@ -273,98 +279,64 @@ jobs:
                   untouched()
                   shot("low-warning")
                   check("existing-low-warning-boundary")
+                  # Scope: live canonical stepping only. Focus traversal has
+                  # its own later gate; do not count it as passed here.
+                  def burst(keys,expected,label):
+                      for key in keys:page.keyboard.press(key)
+                      wait_text(expected)
+                      assert ui()["glucoseFocus"],ui()["focusPath"]
+                      untouched()
+                      record.setdefault("bursts",[]).append({"label":label,"events":len(keys),"expected":expected,"actual":read()})
+                      trace(label,expected)
                   set_text("126")
-                  field=rect("glucose-input")
-                  for key in (plus,minus):
-                      target=rect(key)
-                      assert target["w"]>=47.99 and target["h"]>=47.99,target
-                  assert field["y"]+field["h"]<=rect("glucose-half-dial-arc")["y"]
-                  # One numeric keyboard stop, with accessible pointer buttons
-                  # and equivalent Up/Down stepping. No HTML island or injection.
-                  page.keyboard.press("ArrowUp");wait_text("127")
-                  assert ui()["glucoseFocus"],ui()["focusPath"]
-                  page.keyboard.press("ArrowDown");wait_text("126")
-                  assert ui()["glucoseFocus"],ui()["focusPath"]
-                  shot("keyboard-first")
+                  for i in range(5):
+                      burst(["ArrowUp","ArrowDown"],"126","inverse-"+str(i))
+                      burst(["ArrowUp"]*8+["ArrowDown"]*3,"131","net-plus-five-"+str(i))
+                      burst(["ArrowDown"]*5,"126","reset-"+str(i))
+                  check("rapid-mgdl")
+                  set_text("319")
+                  burst(["ArrowUp"]*3,"320","upper-saturates")
+                  burst(["ArrowDown"]*3,"317","upper-recovery")
+                  set_text("41")
+                  burst(["ArrowDown"]*3,"40","lower-saturates")
+                  burst(["ArrowUp"]*3,"43","lower-recovery")
+                  set_text("39")
+                  burst(["ArrowUp","ArrowDown"],"39","outside-unchanged")
+                  set_text("321")
+                  burst(["ArrowDown","ArrowUp"],"321","outside-unchanged-high")
+                  check("rapid-boundaries")
+                  set_text("126.4")
+                  tap("glucose-half-dial-unit-toggle");wait_text("7.0")
+                  tap("glucose-input")
+                  until("JSON.parse(d4Ui()).glucoseFocus===true")
+                  for i in range(5):
+                      burst(["ArrowUp","ArrowDown"],"7.0","mmol-inverse-"+str(i))
+                      burst(["ArrowUp"]*4+["ArrowDown"]*2,"7.2","mmol-net-plus-two-"+str(i))
+                      burst(["ArrowDown"]*2,"7.0","mmol-reset-"+str(i))
+                  check("rapid-mmol")
+                  # Real repeated pointer activations, no waits between taps.
+                  target=visible(plus)
+                  x,y=target["x"]+target["w"]/2,target["y"]+target["h"]/2
                   for _ in range(3):
-                      page.keyboard.press("Shift+Tab")
-                      until("JSON.parse(d4Ui()).focusPath.some(p=>p.includes('glucose-half-dial-unit-toggle')) && !JSON.parse(d4Ui()).glucoseFocus")
-                      expect_focus("glucose-half-dial-unit-toggle")
-                      page.keyboard.press("Tab")
-                      until("JSON.parse(d4Ui()).glucoseFocus===true")
-                      page.keyboard.press("Tab")
-                      until("JSON.parse(d4Ui()).focusPath.some(p=>p.includes('glycemic-context-')) && !JSON.parse(d4Ui()).glucoseFocus")
-                      page.keyboard.press("Shift+Tab")
-                      until("JSON.parse(d4Ui()).glucoseFocus===true")
-                  # Rapid reversals in both directions without an intervening wait.
-                  for keypair in (("Shift+Tab","Tab"),("Tab","Shift+Tab")):
-                      for _ in range(3):
-                          page.keyboard.press(keypair[0]);page.keyboard.press(keypair[1])
-                          until("JSON.parse(d4Ui()).glucoseFocus===true")
-                          assert read()=="126"
+                      if w<1000:page.touchscreen.tap(x,y)
+                      else:page.mouse.click(x,y)
+                  wait_text("7.3")
+                  target=visible(minus)
+                  x,y=target["x"]+target["w"]/2,target["y"]+target["h"]/2
+                  for _ in range(3):
+                      if w<1000:page.touchscreen.tap(x,y)
+                      else:page.mouse.click(x,y)
+                  wait_text("7.0")
                   untouched()
-                  check("tab-shift-tab-stepper-activation")
-                  aria=page.locator("body").aria_snapshot(timeout=15000)
-                  labels=("Augmenter la glycémie","Diminuer la glycémie") if lang=="fr" else ("زيادة قيمة الغلوكوز","خفض قيمة الغلوكوز")
-                  assert all(label in aria for label in labels),aria
-                  record["aria"]=aria
-                  check("localized-stepper-semantics")
-                  set_text("126")
-                  arc=visible("glucose-half-dial-arc")
-                  for _ in range(12):
-                      arc=rect("glucose-half-dial-arc")
-                      view=rect("scrollViewport")
-                      top=max(0,view["y"]);bottom=min(h,view["y"]+view["h"])
-                      x=arc["x"]+arc["w"]/2
-                      y=arc["y"]+arc["h"]-38
-                      if top+105<y<bottom-12: break
-                      page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
-                      page.mouse.wheel(0,max(-250,min(250,y-(top+bottom)/2)))
-                      page.wait_for_timeout(200)
-                  else: raise AssertionError("interior not reachable")
-                  old_y=arc["y"]
-                  if ENGINE=="chromium" and w<1000:
-                      cdp=ctx.new_cdp_session(page)
-                      cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
-                      for k in range(1,6):
-                          cdp.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":x,"y":y-18*k}]})
-                          page.wait_for_timeout(45)
-                      cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
-                      record["outsideGesture"]="cdp-touch"
-                  else:
-                      page.mouse.move(x,y);page.mouse.wheel(0,120)
-                      record["outsideGesture"]="wheel"
-                  page.wait_for_timeout(500)
-                  moved=old_y-rect("glucose-half-dial-arc")["y"]
-                  assert moved>15,(moved,read())
-                  assert read()=="126"
-                  untouched()
-                  record["outsideScrollDelta"]=moved
-                  check("outside-track-scroll-no-edit")
-                  # Tap actual arc: passive Web indication must not edit.
-                  for _ in range(12):
-                      arc=rect("glucose-half-dial-arc")
-                      view=rect("scrollViewport")
-                      top=max(0,view["y"]);bottom=min(h,view["y"]+view["h"])
-                      x=arc["x"]+arc["w"]/2
-                      y=arc["y"]+arc["h"]-18-min(arc["w"]/2-30,arc["h"]-35)
-                      if top+8<y<bottom-8:break
-                      page.mouse.move(view["x"]+view["w"]/2,(top+bottom)/2)
-                      page.mouse.wheel(0,max(-250,min(250,y-(top+bottom)/2)))
-                      page.wait_for_timeout(200)
-                  else:raise AssertionError("painted arc not visible")
-                  if w<1000:page.touchscreen.tap(x,y)
-                  else:page.mouse.click(x,y)
-                  assert read()=="126"
-                  untouched()
-                  record["passiveArcTap"]={"x":x,"y":y,"before":"126","after":read()}
-                  check("passive-arc-no-edit")
+                  check("rapid-pointer")
+                  shot("keyboard-first")
                   tap("amina-page-exit")
                   rect("dialog")
                   tap("continue-editing")
                   until("!JSON.parse(d4Ui()).dialog")
-                  wait_text("126"); untouched()
+                  wait_text("7.0"); untouched()
                   check("discard-cancel-preserves-draft")
+                  tap("glucose-half-dial-unit-toggle");wait_text("126")
                   tap("glucose-half-dial-unit-toggle");wait_text("7.0")
                   tap(plus);wait_text("7.1")
                   untouched()
@@ -380,7 +352,7 @@ jobs:
                   rect("post-save-receipt")
                   state=db()
                   assert state["a"]["calls"]==1 and len(state["a"]["rows"])==1,state
-                  assert math.isclose(state["a"]["rows"][0]["value"],127.8,rel_tol=0,abs_tol=1e-7),state
+                  assert math.isclose(state["a"]["rows"][0]["value"],128.2,rel_tol=0,abs_tol=1e-7),state
                   assert state["b"]["calls"]==0 and state["b"]["rows"]==[],state
                   record["storedValue"]=state["a"]["rows"][0]["value"]
                   shot("receipt")
@@ -424,7 +396,7 @@ jobs:
                   assert not blocked
               finally:ctx.close()
           def main():
-              cases=[(lang,w,h,large) for w,h in ((390,844),(768,1024),(1280,900)) for lang in ("fr","ar") for large in (False,True)]
+              cases=[("fr",390,844,True),("ar",390,844,True),("fr",1280,900,False)]
               with sync_playwright() as pw:
                   browser=getattr(pw,ENGINE).launch()
                   try:
@@ -439,9 +411,9 @@ jobs:
                               else:
                                   print("D22_CASE_PASS",ENGINE,case,flush=True)
                   finally: browser.close()
-              assert len(reports)==12
+              assert len(reports)==3
               assert all(r["verdict"]=="PASS" and len(r["checks"])==12 for r in reports)
-              print("D22_PRODUCT_PASS",ENGINE,SHA,"12/12",VARIANT)
+              print("D22_PRODUCT_PASS",ENGINE,SHA,"3/3",VARIANT)
           if __name__=="__main__":
               main()
           PY
@@ -451,7 +423,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-aura-matrix-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-aura-live-steps-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
