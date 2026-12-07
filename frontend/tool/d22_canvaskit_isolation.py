@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import time
 from pathlib import Path
 from contextlib import ExitStack
@@ -70,15 +71,16 @@ def case(browser, origin, variant, spec, mode):
                 r["warnings"].append(m.text) if m.type=="warning" else None)
         page.on("crash", lambda _: r["crashes"].append("crash"))
         page.on("download", lambda _: r["downloads"].append("download"))
-        page.add_init_script("""() => {
+        page.add_init_script("""(() => {
           window.__d22GlEvents=[];
           for (const type of ['webglcontextlost','webglcontextrestored','webglcontextcreationerror']) {
             window.addEventListener(type,e=>window.__d22GlEvents.push({
               type, at:performance.now(), message:e.statusMessage??null
             }),true);
           }
-        }""")
+        })();""")
         page.goto(origin, wait_until="load")
+        assert page.evaluate("Array.isArray(window.__d22GlEvents)") is True, "WebGL observer not initialized"
         r["ua"] = page.evaluate("navigator.userAgent")
         t0 = time.monotonic()
         def shot(stage):
@@ -135,6 +137,7 @@ def case(browser, origin, variant, spec, mode):
         page.wait_for_timeout(2000)
         r["settled"]=shot("settled")
         r["webglEvents"]=page.evaluate("window.__d22GlEvents")
+        assert isinstance(r["webglEvents"], list), "WebGL observer lost"
         if not minimal: r["flutterErrors"]=page.evaluate("JSON.parse(d4Ui()).errors")
         badgl=any(e["type"]!="webglcontextrestored" for e in r["webglEvents"])
         if r["ready"] and r["settled"] and not badgl and not any(r.get(k) for k in
@@ -142,6 +145,8 @@ def case(browser, origin, variant, spec, mode):
             r["verdict"]="PASS"
     except Exception as exc:
         r["exception"]=repr(exc)
+        import traceback
+        r["traceback"]=traceback.format_exc()
     finally:
         if ctx is not None:
             try: ctx.close()
@@ -169,7 +174,7 @@ def main():
                 vendor:ext?gl.getParameter(ext.UNMASKED_VENDOR_WEBGL):null,
                 renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null};
             }""")
-            (PROOF/"gpu.json").write_text(json.dumps({"browser":browser.version,"gpu":gpu}))
+            (PROOF/"gpu.json").write_text(json.dumps({"browser":browser.version,"gpu":gpu,"platform":platform.platform(),"machine":platform.machine(),"runnerOS":os.getenv("RUNNER_OS"),"runnerArch":os.getenv("RUNNER_ARCH")}))
         for mode in ("fresh","shared"):
             with ExitStack() as processes:
                 shared=processes.enter_context(engine.launch()) if mode=="shared" else None

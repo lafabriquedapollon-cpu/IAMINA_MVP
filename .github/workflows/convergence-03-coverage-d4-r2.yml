@@ -100,7 +100,7 @@ jobs:
           test "$(git hash-object tool/d22_canvaskit_minimal.dart)" = 17b6b6aefabb81b033ab35ad154cf843c6a762a5
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d22_canvaskit_minimal.dart --output="$RUNNER_TEMP/d22-minimal"
           git show "$GITHUB_SHA:frontend/tool/d22_canvaskit_isolation.py" > "$RUNNER_TEMP/d22-canvaskit-isolation.py"
-          test "$(git hash-object "$RUNNER_TEMP/d22-canvaskit-isolation.py")" = a6b3d1ea4c31211b6a13cdb1edc03a1a52c3e54f
+          test "$(git hash-object "$RUNNER_TEMP/d22-canvaskit-isolation.py")" = 1e3580e846e7bfad63f4108608d3b63da04fa679
           python3 -m py_compile "$RUNNER_TEMP/d22-canvaskit-isolation.py"
           for variant in d22-minimal d4-ac-before d4-ac-after; do
             find "$RUNNER_TEMP/$variant/canvaskit" -type f -exec sha256sum {} + > "$RUNNER_TEMP/d4-ac-browser-proof/$variant-canvaskit.sha256"
