@@ -1,13 +1,13 @@
-name: IAMINA CONV-04 D22 minimal widget selection hypothesis
+name: IAMINA CONV-04 D22 explicit local keyboard traversal
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
-# Diagnostic only: minimal actual widget, exact product control vs selectAllOnFocus=false.
+# Diagnostic only: minimal actual widget, exact product control vs explicit local focus traversal.
 # No heavy DOM hooks, no artificial settling, no release gate.
 jobs:
-  d22-minimal-selection:
+  d22-local-traversal:
     strategy:
       fail-fast: false
       matrix:
@@ -17,7 +17,7 @@ jobs:
             cadence: control
           - engine: chromium
             runner: ubuntu-24.04
-            cadence: no-auto-select
+            cadence: local-traversal
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -209,19 +209,22 @@ jobs:
             }).toJS;
           }
           DART
-          if [[ "$D22_CADENCE" == no-auto-select ]]; then
+          if [[ "$D22_CADENCE" == local-traversal ]]; then
             python3 - <<'PY'
+          import json
           from pathlib import Path
           p=Path("lib/features/dashboard/widgets/glucose_half_dial_input.dart")
           s=p.read_text()
-          a="                            controller: controller,\n                            textAlign: TextAlign.center,"
-          b="                            controller: controller,\n                            selectAllOnFocus: false,\n                            textAlign: TextAlign.center,"
-          assert s.count(a)==1
-          p.write_text(s.replace(a,b))
+          patches=json.loads("[[\"    Widget button(bool increase) {\",\"    Widget button(bool increase, FocusNode focusNode) {\"],[\"        key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),\",\"        key: Key(increase ? 'glucose-half-dial-plus' : 'glucose-half-dial-minus'),\\n        focusNode: focusNode,\"],[\"            child: LayoutBuilder(builder: (context, constraints) {\\n              final editor = Container(\",\"            child: LayoutBuilder(builder: (context, constraints) {\\n              return _D22LocalFocusOwner(builder: (context, fieldFocus, minusFocus, plusFocus) {\\n              final editor = Container(\"],[\"                            controller: controller,\\n                            textAlign: TextAlign.center,\",\"                            controller: controller,\\n                            focusNode: fieldFocus,\\n                            textAlign: TextAlign.center,\"],[\"              return FocusTraversalGroup(\\n                policy: WidgetOrderTraversalPolicy(),\\n                child: Directionality(\",\"              return FocusTraversalGroup(\\n                policy: WidgetOrderTraversalPolicy(),\\n                child: Focus(\\n                  canRequestFocus: false,\\n                  skipTraversal: true,\\n                  onKeyEvent: (node, event) {\\n                    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {\\n                      return KeyEventResult.ignored;\\n                    }\\n                    if (event.logicalKey != LogicalKeyboardKey.tab || !fieldFocus.hasPrimaryFocus) {\\n                      return KeyEventResult.ignored;\\n                    }\\n                    final keyboard = HardwareKeyboard.instance;\\n                    if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) {\\n                      return KeyEventResult.ignored;\\n                    }\\n                    final reverse = keyboard.isShiftPressed;\\n                    // Only handle adjacent enabled controls. Boundary and disabled\\n                    // transitions retain the default traversal policy.\\n                    final target = reverse\\n                        ? (!stacked && lower != null ? minusFocus : null)\\n                        : (stacked ? (lower != null ? minusFocus : upper != null ? plusFocus : null) : (upper != null ? plusFocus : null));\\n                    if (target == null || !target.canRequestFocus) return KeyEventResult.ignored;\\n                    target.requestFocus();\\n                    return KeyEventResult.handled;\\n                  },\\n                  child: Directionality(\"],[\"children: [button(false), button(true)]),\",\"children: [button(false, minusFocus), button(true, plusFocus)]),\"],[\"                        button(false),\\n                        const SizedBox(width: 8),\",\"                        button(false, minusFocus),\\n                        const SizedBox(width: 8),\"],[\"                        button(true),\\n                      ]),\\n              ));\\n            }),\",\"                        button(true, plusFocus),\\n                      ]),\\n              )));\\n              });\\n            }),\"],[\"class _DialPointerSurface extends StatefulWidget {\",\"// The group owns stable nodes across value-dependent rebuilds.\\nclass _D22LocalFocusOwner extends StatefulWidget {\\n  const _D22LocalFocusOwner({required this.builder});\\n  final Widget Function(BuildContext, FocusNode, FocusNode, FocusNode) builder;\\n  @override\\n  State<_D22LocalFocusOwner> createState() => _D22LocalFocusOwnerState();\\n}\\n\\nclass _D22LocalFocusOwnerState extends State<_D22LocalFocusOwner> {\\n  final field = FocusNode(debugLabel: 'd22-field');\\n  final minus = FocusNode(debugLabel: 'd22-minus');\\n  final plus = FocusNode(debugLabel: 'd22-plus');\\n\\n  @override\\n  Widget build(BuildContext context) => widget.builder(context, field, minus, plus);\\n\\n  @override\\n  void dispose() {\\n    field.dispose();\\n    minus.dispose();\\n    plus.dispose();\\n    super.dispose();\\n  }\\n}\\n\\nclass _DialPointerSurface extends StatefulWidget {\"]]")
+          for a,b in patches:
+              assert s.count(a)==1, a[:120]
+              s=s.replace(a,b)
+          p.write_text(s)
           PY
           fi
           probe_hash=$(git hash-object "$probe")
           widget_hash=$(git hash-object "$file")
+          test "$probe_hash" = e6ff7e16422898236b40d477f4ffc89f12a020d4
           if [[ "$D22_CADENCE" == control ]]; then
             test "$widget_hash" = 2e4338fe19a4555ba34a6cc149d4440f1f3d203b
           else
@@ -264,7 +267,7 @@ jobs:
           
           ARM=os.environ["D22_CADENCE"]
           SHA=os.environ["EXPECTED_SHA"]
-          assert ARM in ("control","no-auto-select")
+          assert ARM in ("control","local-traversal")
           PROOF=Path(os.environ["RUNNER_TEMP"])/"d4-ac-browser-proof"/ARM
           PROOF.mkdir(parents=True,exist_ok=True)
           reports=[]
@@ -392,7 +395,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-minimal-selection-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-local-traversal-${{ matrix.cadence }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
