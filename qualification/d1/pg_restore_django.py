@@ -3,6 +3,7 @@
 No clinical data, HTTP server, external database, production credentials or admission.
 The earlier independent two-table restore proof remains unchanged.
 """
+import difflib
 import hashlib
 import ipaddress
 import json
@@ -174,10 +175,19 @@ def run():
         pg("pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "-d", DEST, archive)
         restored_schema = normalize_schema(pg("pg_dump", "--schema-only", "--no-owner", "--no-privileges", "-d", DEST))
         dest_tables, dest_sequences = snapshot(DEST)
-        check("schema_exact", source_schema == restored_schema)
+        # Report independent integrity results even when the textual DDL oracle fails.
         check("all_table_inventory_and_rows_exact", source_tables == dest_tables)
         check("all_sequence_state_exact", source_sequences == dest_sequences)
         check("source_unchanged", snapshot(SOURCE) == (source_tables, source_sequences))
+        if source_schema != restored_schema:
+            print("DDL_SOURCE_SHA256", digest(source_schema), flush=True)
+            print("DDL_RESTORED_SHA256", digest(restored_schema), flush=True)
+            delta = list(difflib.unified_diff(source_schema.splitlines(), restored_schema.splitlines(),
+                                          fromfile="synthetic_source", tofile="synthetic_restore", n=3))
+            print("DDL_DIFF_LINES", len(delta), flush=True)
+            for line in delta[:180]:
+                print("DDL_DIFF", line[:500], flush=True)
+        check("schema_exact", source_schema == restored_schema)
         manage(DEST, "check")
         manage(DEST, "migrate", "--check")
         manage(DEST, "makemigrations", "--check", "--dry-run")
