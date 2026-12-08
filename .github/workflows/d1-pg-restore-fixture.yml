@@ -1,4 +1,4 @@
-name: IAMINA D1 synthetic PostgreSQL restore
+name: IAMINA D1 synthetic Django schema restore
 on:
   push:
     branches: [qualification/d1-pg-restore-fixture]
@@ -8,16 +8,30 @@ concurrency:
   group: d1-pg-restore-fixture-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  restore:
+  restore-django:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: fixture-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - name: Checkout qualification SHA
+      - name: Checkout isolated qualification SHA
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
-      - name: Attest isolated delta and fixture
+          fetch-depth: 4
+      - name: Attest unchanged product and existing fixture
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -25,20 +39,28 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF_NAME" = qualification/d1-pg-restore-fixture
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = d2ec610f05db0b953e956c648cd0a9ec9305d870
-          test "$(git rev-parse HEAD^^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
-          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_fixture.py) <(git diff --name-only HEAD^^ HEAD | LC_ALL=C sort)
+          git merge-base --is-ancestor 02fb9c98cb35824ccca5e1c7d92fe5b03d1374f4 HEAD
+          git merge-base --is-ancestor 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD
+          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_django.py qualification/d1/pg_restore_fixture.py) <(git diff --name-only 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD | LC_ALL=C sort)
           printf '%s  %s\n' 3244d5c20afa4287ca80cfebf2083c301aaa9804a468f4a29dd66be5a6531876 qualification/d1/pg_restore_fixture.py | sha256sum --check
-          printf 'SOURCE_SHA=%s\n' "$EXPECTED_SHA"
-      - name: Execute isolated PostgreSQL 16 restore
+          test ! -e .env && test ! -e backend/.env
+          printf 'SOURCE_SHA=%s\nPRODUCT_BASE=0eab985a18a591fc0f683ee2a3ef8646df57a7eb\n' "$EXPECTED_SHA"
+          sha256sum qualification/d1/pg_restore_django.py
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing backend requirements
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+          python -m pip freeze
+      - name: Migrate, dump and restore Django schema
         shell: bash
+        env:
+          IAMINA_FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          test "$(id -u)" -ne 0
-          pg_bin=/usr/lib/postgresql/16/bin
-          for bin in postgres initdb pg_ctl psql pg_dump pg_restore createdb; do
-            test -x "$pg_bin/$bin" || { echo "BLOCKED_ENV: missing PostgreSQL 16 binary: $bin"; exit 1; }
-          done
-          python3 -I qualification/d1/pg_restore_fixture.py --self-test
-          python3 -I qualification/d1/pg_restore_fixture.py --bin-dir "$pg_bin" | tee "$RUNNER_TEMP/d1-restore.log"
-          grep -qx POSTGRES_FIXTURE_RESTORE_PASS "$RUNNER_TEMP/d1-restore.log"
+          test "$(docker inspect --format '{{.Config.Image}}' "$FIXTURE_CONTAINER")" = postgres:16-alpine
+          python qualification/d1/pg_restore_django.py | tee "$RUNNER_TEMP/d1-django-restore.log"
+          grep -qx DJANGO_SCHEMA_RESTORE_PASS "$RUNNER_TEMP/d1-django-restore.log"
