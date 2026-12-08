@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest isolated delta and fixture
         shell: bash
         env:
@@ -25,9 +25,10 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF_NAME" = qualification/d1-pg-restore-fixture
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
-          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_fixture.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          printf '%s  %s\n' 776b75fc9db9637d6f92a418bb723788dd5a35bf533fff8250f05850f3659db8 qualification/d1/pg_restore_fixture.py | sha256sum --check
+          test "$(git rev-parse HEAD^)" = d2ec610f05db0b953e956c648cd0a9ec9305d870
+          test "$(git rev-parse HEAD^^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_fixture.py) <(git diff --name-only HEAD^^ HEAD | LC_ALL=C sort)
+          printf '%s  %s\n' 3244d5c20afa4287ca80cfebf2083c301aaa9804a468f4a29dd66be5a6531876 qualification/d1/pg_restore_fixture.py | sha256sum --check
           printf 'SOURCE_SHA=%s\n' "$EXPECTED_SHA"
       - name: Execute isolated PostgreSQL 16 restore
         shell: bash

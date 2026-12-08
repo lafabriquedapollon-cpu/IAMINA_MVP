@@ -80,7 +80,16 @@ def run(bin_dir):
                 pg('initdb', '-D', data, '-U', 'fixture_admin', '--auth=scram-sha-256', '--pwfile', pw, '--encoding=UTF8', '--locale=C', timeout=120)
             finally:
                 pw.unlink(missing_ok=True)
-            pg('pg_ctl','-D',data,'-l',log,'-o',f'-h 127.0.0.1 -p {port}', '-w', 'start', timeout=90)
+            # A non-postgres runner cannot use the default system socket directory.
+            options = f'-h 127.0.0.1 -p {port}'
+            if os.name != 'nt':
+                options += f' -k {root}'
+            try:
+                pg('pg_ctl','-D',data,'-l',log,'-o',options, '-w', 'start', timeout=90)
+            except subprocess.CalledProcessError:
+                if log.is_file():
+                    print('PG_START_FAILURE_LOG:', log.read_text(errors='replace')[-3000:])
+                raise
             # Verify the server is exactly the temporary cluster before any write.
             check('loopback', sql('postgres', 'SELECT host(inet_server_addr())') == '127.0.0.1')
             check('cluster_identity', Path(sql('postgres', 'SHOW data_directory')).resolve() == data.resolve())
