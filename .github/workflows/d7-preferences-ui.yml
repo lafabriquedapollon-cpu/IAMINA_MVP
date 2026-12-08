@@ -231,7 +231,7 @@ jobs:
                   Element? target;
                   element.visitAncestorElements((ancestor) {
                     final aw = ancestor.widget;
-                    if ((label == 'Langue et pays' || label == 'اللغة والبلد') && aw is InkWell) { target = ancestor; return false; }
+                    if ((label == 'Langue et pays' || label == 'اللغة والبلد') && widget.key != const ValueKey('d7-section-subtitle') && aw is InkWell) { target = ancestor; return false; }
                     if ((label == 'Français' || label == 'English' || label == 'العربية') && aw is ChoiceChip) { target = ancestor; return false; }
                     if ((label == 'France' || label == 'فرنسا') && aw is MenuItemButton) { target = ancestor; return false; }
                     if ((label == 'Enregistrer' || label == 'حفظ') && aw is FilledButton) { target = ancestor; return false; }
@@ -569,6 +569,8 @@ jobs:
                           return state.get("countryFocused") is True
                       if key.startswith("header:"):
                           return state.get("focusedHeader")==key.split(":",1)[1]
+                      if key in ("text-Langue et pays","text-اللغة والبلد"):
+                          return state.get("focusedHeader") is None and key in state.get("focusedTargets",[])
                       return key in state.get("focusedTargets",[])
                   def keypress(key):
                       page.keyboard.press(key)
@@ -627,7 +629,17 @@ jobs:
                           page.mouse.wheel(0,max(-350,min(350,y-cy)))
                           page.wait_for_timeout(160)
                       raise AssertionError(("not reachable",key,ui()[key],ui().get("preferenceViewport")))
+                  # Header and child share a label but are distinct keyboard targets.
+                  stage="focus-preferences-card"
+                  assert not focused("text-"+label),ui()
+                  keypress("Tab")
+                  focus_to("text-"+label)
+                  card=ui()["text-"+label]
+                  heading=ui()[section+"-header"]
+                  assert card["y"]>=heading["y"]+heading["h"]-1,(card,heading)
+                  result["preferencesCardFocus"]={"card":card,"header":heading,"focusedHeader":ui().get("focusedHeader"),"targets":ui()["focusedTargets"]}
                   activate("text-"+label,"focus-preferences")
+                  stage="preferences-route"
                   wait_key("onboarding-country-search")
                   page.wait_for_timeout(500)
                   assert ui()["preferenceDirection"]==("ltr" if locale=="fr" else "rtl")
