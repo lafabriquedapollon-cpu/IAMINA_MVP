@@ -72,11 +72,14 @@ def decode_native_identity(token: str, *, require_session: bool = False) -> Nati
     return NativeTokenIdentity(user_id, version, sid)
 
 
-def verify_native_token(token: str):
-    """Resolve one active IAMINA bearer or fail closed; legacy tokens still work."""
+def verify_native_token(token: str, *, minimal_user: bool = False):
+    """Resolve an active bearer; optionally defer all fields not needed for logout."""
     identity = decode_native_identity(token)
+    profiles = BasePatientProfile.objects.select_related("patient")
+    if minimal_user:
+        profiles = profiles.only("patient__id")
     try:
-        profile = BasePatientProfile.objects.select_related("patient").get(
+        profile = profiles.get(
             patient_id=identity.user_id,
             auth_token_version=identity.version,
             patient__is_active=True,

@@ -161,3 +161,28 @@ def test_concurrent_quarantine_cookie_logout_no_lost_revocation():
         assert [f.result(timeout=30) for f in fs]==[200,200]
     assert versions(a,b)==(before[0]+2,before[1])
     assert not Session.objects.filter(session_key__in=keys).exists()
+
+
+def test_quarantine_bearer_reads_only_identity_columns():
+    import re
+    from django.test.utils import CaptureQueriesContext
+
+    a,b,ta,tb=pair()
+    with CaptureQueriesContext(connections["default"]) as captured:
+        assert post(ta).status_code==200
+    profile_table=BasePatientProfile._meta.db_table
+    user_table=User._meta.db_table
+    selects=[
+        q["sql"].split(" FROM ",1)[0]
+        for q in captured.captured_queries
+        if q["sql"].lstrip().upper().startswith("SELECT ")
+        and f'FROM "{profile_table}"' in q["sql"]
+        and f'JOIN "{user_table}"' in q["sql"]
+    ]
+    assert len(selects)==1
+    columns=set(re.findall(r'"([^"]+)"\."([^"]+)"',selects[0]))
+    assert columns=={
+        (profile_table,BasePatientProfile._meta.pk.column),
+        (profile_table,BasePatientProfile._meta.get_field("patient").column),
+        (user_table,User._meta.pk.column),
+    }

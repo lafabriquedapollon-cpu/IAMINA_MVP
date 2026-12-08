@@ -69,10 +69,11 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
-          test "$(git rev-parse HEAD:backend/core/api/v1/auth.py)" = 2df734a536db04ae96f0c42bd5a25958df45b6f2
-          test "$(git rev-parse HEAD:backend/core/tests/test_e15_quarantine_logout.py)" = 926e8189ef8e30a38b8fbf2cdfba04cb50d46c41
-          diff -u <(printf '%s\n' .github/workflows/d1-quarantine-revocation.yml backend/core/api/v1/auth.py backend/core/tests/test_e15_quarantine_logout.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = 5c5597dcdf29f71e5e8b4473ed331ba6c566f6d7
+          test "$(git rev-parse HEAD:backend/core/native_auth.py)" = 6cd15c33087f98289a8fc78e150638f005b7da53
+          test "$(git rev-parse HEAD:backend/core/api/v1/auth.py)" = bd569c02524ef6edad92cbfeced476258b8a4c82
+          test "$(git rev-parse HEAD:backend/core/tests/test_e15_quarantine_logout.py)" = 102d80c00bd0e32995dcde5c1080ef2d428beec1
+          diff -u <(printf '%s\n' .github/workflows/d1-quarantine-revocation.yml backend/core/api/v1/auth.py backend/core/native_auth.py backend/core/tests/test_e15_quarantine_logout.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           echo "SOURCE_SHA=$EXPECTED_SHA"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

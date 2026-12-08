@@ -210,7 +210,7 @@ def current_identity(request):
     return _serialize_user(_require_authenticated(request))
 
 
-def _logout_principal(request):
+def _logout_principal(request, *, minimal_user=False):
     """Resolve the native bearer explicitly: this is a public-auth router.
 
     Hosted Web Preview forwards Authorization but deliberately strips cookies.
@@ -235,7 +235,10 @@ def _logout_principal(request):
     ):
         raise HttpError(401, "Authentication required")
     try:
-        bearer_user = verify_native_token(bearer)
+        bearer_user = (
+            verify_native_token(bearer, minimal_user=True)
+            if minimal_user else verify_native_token(bearer)
+        )
     except NativeTokenError as exc:
         raise HttpError(401, "Authentication required") from exc
     if session_user is not None and session_user.pk != bearer_user.pk:
@@ -246,7 +249,7 @@ def _logout_principal(request):
 def _quarantine_logout(request):
     """Revoke monotonically, without provisioning or false confirmation."""
     try:
-        user = _logout_principal(request)
+        user = _logout_principal(request, minimal_user=True)
         missing_profile = False
         if user is not None:
             # A single SQL UPDATE serializes increments. Never create a profile
