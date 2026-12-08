@@ -1,24 +1,16 @@
-name: IAMINA D22 isolated SDK renderer contrast
+name: IAMINA D22 actual Safari desktop render control
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
 permissions:
   contents: read
 jobs:
-  sdk-render-control:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - sdk: '3.41.7'
-            sha: cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          - sdk: '3.50.2'
-            sha: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  safari-render-control:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
     env:
-      SDK_VERSION: ${{ matrix.sdk }}
-      SDK_SHA: ${{ matrix.sha }}
+      SDK_VERSION: '3.41.7'
+      SDK_SHA: cc0734ac716fbb8b90f3f9db8020958b1553afa7
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -32,7 +24,7 @@ jobs:
           proof="$RUNNER_TEMP/d4-ac-browser-proof"
           mkdir -p "$proof"
           test "$(git hash-object frontend/tool/d22_canvaskit_minimal.dart)" = f00ede9ac3b3245aa36657970263c516e1c9a608
-          test "$(git hash-object frontend/tool/d22_sdk_render_contrast.py)" = 2212596f9749b1167d4669acfcfbe4fee2eb195a
+          test "$(git hash-object frontend/tool/d22_safari_render_control.py)" = d55f4f2856da7d697b3108cf1ea3b2f0a1be8f54
           git clone --depth 1 --branch "$SDK_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$SDK_SHA"
           export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
@@ -72,26 +64,29 @@ jobs:
                 fonts:
                   - asset: assets/fonts/NotoSansSymbols2.ttf
           YAML
-          sha256sum lib/main.dart pubspec.yaml assets/fonts/*.ttf > "$proof/fixture.sha256"
+          shasum -a 256 lib/main.dart pubspec.yaml assets/fonts/*.ttf > "$proof/fixture.sha256"
           flutter pub get
           flutter build web --release --no-pub --no-web-resources-cdn --output="$RUNNER_TEMP/d22-minimal"
-          find "$RUNNER_TEMP/d22-minimal/canvaskit" -type f -exec sha256sum {} + > "$proof/canvaskit.sha256"
-      - name: Install identical pinned WebKit harness
+          find "$RUNNER_TEMP/d22-minimal/canvaskit" -type f -exec shasum -a 256 {} + > "$proof/canvaskit.sha256"
+      - name: Attest actual Safari and enable WebDriver on ephemeral runner
         run: |
           set -euo pipefail
-          python -m py_compile frontend/tool/d22_sdk_render_contrast.py
-          python -m pip install playwright==1.55.0 Pillow==11.3.0
-          python -m playwright install --with-deps webkit
-          command -v xvfb-run
-      - name: Compare browser frames and internal raster
+          proof="$RUNNER_TEMP/d4-ac-browser-proof"
+          sw_vers > "$proof/macos.txt"
+          /usr/bin/safaridriver --version > "$proof/safaridriver.txt"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist > "$proof/safari-version.txt"
+          sudo -n /usr/bin/safaridriver --enable
+          python -m py_compile frontend/tool/d22_safari_render_control.py
+          python -m pip install selenium==4.34.2 Pillow==11.3.0
+      - name: Compare real Safari screenshot and Flutter raster
         run: |
           set -euo pipefail
-          xvfb-run -a python frontend/tool/d22_sdk_render_contrast.py
+          python frontend/tool/d22_safari_render_control.py
       - name: Preserve both successful and failed evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-sdk-render-contrast-${{ matrix.sdk }}
+          name: d22-actual-safari-control
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14
