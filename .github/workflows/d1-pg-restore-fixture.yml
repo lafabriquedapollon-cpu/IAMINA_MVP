@@ -1,0 +1,43 @@
+name: IAMINA D1 synthetic PostgreSQL restore
+on:
+  push:
+    branches: [qualification/d1-pg-restore-fixture]
+permissions:
+  contents: read
+concurrency:
+  group: d1-pg-restore-fixture-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout qualification SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest isolated delta and fixture
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = qualification/d1-pg-restore-fixture
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_fixture.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          printf '%s  %s\n' 776b75fc9db9637d6f92a418bb723788dd5a35bf533fff8250f05850f3659db8 qualification/d1/pg_restore_fixture.py | sha256sum --check
+          printf 'SOURCE_SHA=%s\n' "$EXPECTED_SHA"
+      - name: Execute isolated PostgreSQL 16 restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          pg_bin=/usr/lib/postgresql/16/bin
+          for bin in postgres initdb pg_ctl psql pg_dump pg_restore createdb; do
+            test -x "$pg_bin/$bin" || { echo "BLOCKED_ENV: missing PostgreSQL 16 binary: $bin"; exit 1; }
+          done
+          python3 -I qualification/d1/pg_restore_fixture.py --self-test
+          python3 -I qualification/d1/pg_restore_fixture.py --bin-dir "$pg_bin" | tee "$RUNNER_TEMP/d1-restore.log"
+          grep -qx POSTGRES_FIXTURE_RESTORE_PASS "$RUNNER_TEMP/d1-restore.log"
