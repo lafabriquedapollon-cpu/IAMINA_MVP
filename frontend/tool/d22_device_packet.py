@@ -22,9 +22,26 @@ boot="""(() => {
 })();"""
 for variant in ("before","after"):
     target=out/variant
-    shutil.copytree(root/("d4-ac-"+variant),target)
+    shutil.copytree(root/("d4-ac-"+variant),target,
+                    ignore=shutil.ignore_patterns(".*", "flutter_service_worker.js",
+                                                  "iamina_service_worker.js", "__pycache__"))
+    bootstrap=target/"flutter_bootstrap.js"
+    b=bootstrap.read_bytes()
+    anchor=b"const IAMINA_HOSTED_REVIEW ="
+    assert b.count(anchor)==1
+    b=b.split(anchor)[0]+b"// D22 diagnostic only: no service worker registration.\n"
+    assert b.count(b"_flutter.loader.load();")==1
+    bootstrap.write_bytes(b)
     index=target/"index.html"
     s=index.read_text()
+    anchor='  <meta charset="UTF-8">\n'
+    assert s.count(anchor)==1
+    s=s.replace(anchor,anchor+'  <meta name="viewport" content="width=device-width, initial-scale=1">\n')
+    for line in ('  <meta name="mobile-web-app-capable" content="yes">\n',
+                 '  <meta name="apple-mobile-web-app-capable" content="yes">\n',
+                 '  <link rel="manifest" href="manifest.json">\n'):
+        assert s.count(line)==1
+        s=s.replace(line,"")
     assert s.count("</body>")==1
     index.write_text(s.replace("</body>",'<script src="d22-device-boot.js"></script></body>'))
     (target/"d22-device-boot.js").write_text(boot)
@@ -79,10 +96,10 @@ with ThreadingHTTPServer((a.bind,a.port),partial(Handler,directory=str(Path(__fi
 5. Ce test ne qualifie ni les sauvegardes ni le produit complet.
 """)
 proof=root/"d4-ac-browser-proof"
-shutil.copytree(proof,out/"provenance")
+shutil.copytree(proof,out/"provenance",ignore=shutil.ignore_patterns(".*","__pycache__"))
 entries={}
 for f in sorted(out.rglob("*")):
     if f.is_file():
         entries[str(f.relative_to(out))]={"size":f.stat().st_size,"sha256":hashlib.sha256(f.read_bytes()).hexdigest()}
-(out/"manifest.json").write_text(json.dumps({"base":os.environ["EXPECTED_SHA"],"donor":os.environ["GITHUB_SHA"],"files":entries},indent=2))
+(out/"manifest.json").write_text(json.dumps({"base":os.environ["EXPECTED_SHA"],"donor":os.environ["GITHUB_SHA"],"qualifiedTouchDonor":"312bbbeb78cb7c8c5cd12bafc0d54c97e20e2086","packagingRevision":"touch-v2","files":entries},indent=2))
 print("D22_DEVICE_PACKET",len(entries),"files")
