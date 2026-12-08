@@ -8,6 +8,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -39,6 +40,44 @@ def json_digest(value):
     return digest(json.dumps(value, sort_keys=True, separators=(",", ":")))
 
 
+# PostgreSQL deparses a cast of an array of unbounded varchar literals
+# differently after round-trip. Canonicalize only the exact observed
+# grammar, on the twelve named objects; preserve every literal and all
+# surrounding SQL. Every other character of the DDL remains significant.
+ROUNDTRIP_OBJECTS = frozenset(["core_d1_session_scope_valid","core_d1_inventory_negative_only","d1_wa_ceremony_purpose_valid","core_d3_intent_known_feature","after_visit_anchor_source_safe","after_visit_fact_kind_safe","comp_review_snapshot_density_safe","comp_review_snapshot_status_safe","proactive_personal_response_action_safe","proactive_personal_response_relevance_safe","proactive_personal_response_state_safe","uniq_patient_meal_episode_role"])
+CAST_ARRAY = re.compile(r"\(ARRAY\[((?:'[A-Za-z0-9_.-]+'::character varying)(?:, '[A-Za-z0-9_.-]+'::character varying)*)\]\)::text\[\]")
+
+
+def canonical_ddl(value):
+    changed = []
+    lines = []
+    for line in value.splitlines():
+        match = re.match(r"\s*(?:CONSTRAINT|CREATE UNIQUE INDEX) ([a-z0-9_]+)\b", line)
+        if match and match.group(1) in ROUNDTRIP_OBJECTS:
+            def convert(m):
+                changed.append(match.group(1))
+                return "ARRAY[" + ", ".join("(" + item + ")::text" for item in m.group(1).split(", ")) + "]"
+            line = CAST_ARRAY.sub(convert, line)
+        lines.append(line)
+    require(len(changed) == len(set(changed)), "Multiple rewrites for a single object")
+    return "\n".join(lines), sorted(changed)
+
+
+def ddl_oracle_self_test():
+    prefix = "    CONSTRAINT core_d1_session_scope_valid CHECK (((scope)::text = ANY ("
+    left = prefix + "(ARRAY['probe'::character varying, 'vault_hold'::character varying])::text[]))),"
+    right = prefix + "ARRAY[('probe'::character varying)::text, ('vault_hold'::character varying)::text]))),"
+    baseline = canonical_ddl(left)[0]
+    require(baseline == canonical_ddl(right)[0], "Expected literal cast equivalence")
+    require(baseline != canonical_ddl(right.replace("'vault_hold'", "'other'"))[0], "Changed literal must fail")
+    require(baseline != canonical_ddl(right.replace("ANY", "ALL"))[0], "Changed operator must fail")
+    require(baseline != canonical_ddl(right.replace("scope)::text", "other)::text"))[0], "Changed column must fail")
+    require(baseline != canonical_ddl(right.replace("CONSTRAINT core_d1_session_scope_valid", "CONSTRAINT another"))[0], "Changed object must fail")
+    unknown = left.replace("core_d1_session_scope_valid", "unlisted")
+    require(canonical_ddl(unknown) == (unknown, []), "Unlisted objects must not be normalized")
+    print("DDL_ORACLE_SELF_TEST_PASS 6/6", flush=True)
+
+
 def run():
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("CI") == "true", "CI-only fixture")
     require(not (ROOT / ".env").exists() and not (BACKEND / ".env").exists(), "Unexpected .env")
@@ -62,6 +101,7 @@ def run():
         LLM_MEDICAL_STREAMING="False", NARRATION_PROTECTED_PROVIDER_SHADOW="False",
         NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE="False", ALLOW_INSULIN_ADVICE="False",
         ALLOW_DIAGNOSIS="False")
+    ddl_oracle_self_test()
     checks = []
 
     def check(name, condition):
@@ -187,7 +227,10 @@ def run():
             print("DDL_DIFF_LINES", len(delta), flush=True)
             for line in delta[:180]:
                 print("DDL_DIFF", line[:500], flush=True)
-        check("schema_exact", source_schema == restored_schema)
+        source_canonical, source_rewrites = canonical_ddl(source_schema)
+        restored_canonical, restored_rewrites = canonical_ddl(restored_schema)
+        print("DDL_CAST_REWRITES", json.dumps({"source": source_rewrites, "restored": restored_rewrites}), flush=True)
+        check("schema_equivalent_exact_after_literal_cast_canonicalization", source_canonical == restored_canonical)
         manage(DEST, "check")
         manage(DEST, "migrate", "--check")
         manage(DEST, "makemigrations", "--check", "--dry-run")
@@ -204,7 +247,7 @@ def run():
               "tables": len(source_tables), "sequences": len(source_sequences),
               "total_rows": sum(v["count"] for v in source_tables.values()),
               "migrations": source_tables["public.django_migrations"]["count"],
-              "schema_sha256": digest(source_schema), "table_inventory_sha256": json_digest(source_tables),
+              "schema_source_raw_sha256": digest(source_schema), "schema_restored_raw_sha256": digest(restored_schema), "schema_canonical_sha256": digest(source_canonical), "table_inventory_sha256": json_digest(source_tables),
               "sequence_inventory_sha256": json_digest(source_sequences), "archive_sha256": archive_sha}, sort_keys=True))
     print("DJANGO_SCHEMA_RESTORE_PASS")
 
