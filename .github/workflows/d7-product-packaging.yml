@@ -1,4 +1,4 @@
-name: D7 exact guest keyboard accessibility
+name: D7 isolated static guest offline lab
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   guest-fue:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       SOURCE: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
     steps:
@@ -51,157 +51,150 @@ jobs:
           python -m venv "$RUNNER_TEMP/d7-venv"
           "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium
-      - name: Exercise real keyboard traversal on six exact guest contexts
+      - name: Qualify lab-only static shell on fresh loopback origins
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/d7-fue.py" <<'PY'
-          import pathlib,os,subprocess,json,http.server,functools,threading,hashlib,io,re
+          cat > "$RUNNER_TEMP/d7-offline.py" <<'PY'
+          import pathlib,os,subprocess,json,http.server,functools,threading,hashlib,io
           from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright
           from PIL import Image
-          p=pathlib.Path(os.environ["RUNNER_TEMP"]); root=p/"d7-web"; proof=p/"d7-fue"
+          p=pathlib.Path(os.environ["RUNNER_TEMP"]);root=p/"d7-web";proof=p/"d7-fue"
           links=json.loads(subprocess.check_output(["ip","-j","link","show"]))
           r4=subprocess.check_output(["ip","route","show"],text=True);r6=subprocess.check_output(["ip","-6","route","show"],text=True)
           assert {x["ifname"] for x in links}=={"lo"} and not r4.strip() and not r6.strip()
           (proof/"network.json").write_text(json.dumps({"interfaces":links,"routes4":r4,"routes6":r6}))
+          provenance=json.loads((proof/"provenance.json").read_text())
+          files=provenance["files"];paths=sorted("/"+f["path"] for f in files)
+          assert len(paths)==43 and len(set(paths))==43 and not any("service_worker" in x or "drift_worker" in x or "sqlite3" in x for x in paths)
+          cache="d7-lab-static-"+provenance["exportDigest"]
+          worker="""const CACHE = """+json.dumps(cache)+""";
+          const PATHS = """+json.dumps(paths)+""";
+          const allowed = new Set(PATHS);
+          self.addEventListener('install',event=>event.waitUntil((async()=>{
+            const c=await caches.open(CACHE);
+            await c.addAll(PATHS.map(p=>new Request(p,{cache:'reload',credentials:'omit'})));
+            await self.skipWaiting();
+          })()));
+          self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch',event=>{
+            const r=event.request,u=new URL(r.url);
+            if(r.method!=='GET'||u.origin!==self.location.origin||u.search) return;
+            const path=u.pathname==='/'&&r.mode==='navigate'?'/index.html':u.pathname;
+            if(!allowed.has(path)) return;
+            event.respondWith((async()=>{
+              const c=await caches.open(CACHE),hit=await c.match(path);
+              return hit||Response.error();
+            })());
+          });
+          """
+          (proof/"lab-worker.js").write_text(worker)
           class Handler(http.server.SimpleHTTPRequestHandler):
               def do_GET(self):
-                  if urlsplit(self.path).path.startswith("/api/"):self.send_error(403);return
+                  path=urlsplit(self.path).path
+                  self.server.requests.append(path)
+                  if self.server.cut:
+                      self.send_error(503);return
+                  if path=="/d7-lab-worker.js":
+                      b=worker.encode();self.send_response(200);self.send_header("Content-Type","application/javascript");self.end_headers();self.wfile.write(b);return
+                  if path=="/d7-negative.html" or path=="/not-in-shell.txt":
+                      b=b"<html><title>D7 static lab</title></html>" if path.endswith(".html") else b"static lab sentinel"
+                      self.send_response(200);self.send_header("Content-Type","text/html" if path.endswith(".html") else "text/plain");self.end_headers();self.wfile.write(b);return
+                  if path.startswith("/api/") or (self.server.negative and path=="/assets/FontManifest.json"):
+                      self.send_error(404);return
                   super().do_GET()
               def end_headers(self):
                   self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'")
                   self.send_header("Cache-Control","no-store");super().end_headers()
-          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
-          threading.Thread(target=server.serve_forever,daemon=True).start();origin=f"http://127.0.0.1:{server.server_port}"
-          dictionary={
-            "fr-FR":(["Accueil","Mesures","Rapports","Profil"],[["Ajouter une mesure","Compagnon IA","Notifications","Rappels"],["Ajouter une mesure","Traitements","Capteurs"],["Voir mes rapports","Importer un document"],["Accéder à mon profil"]],"Se connecter","Aucune donnée personnelle affichée.","Connexion indisponible dans cette version de test.","Retour"),
-            "ar-MA":(["الرئيسية","القياسات","التقارير","الملف الشخصي"],[["إضافة قياس","المساعد الذكي","الإشعارات","التذكيرات"],["إضافة قياس","الأدوية","أجهزة الاستشعار"],["عرض تقاريري","استيراد مستند"],["الوصول إلى ملفي"]],"تسجيل الدخول","لا تُعرض أي بيانات شخصية.","تسجيل الدخول غير متاح في هذه النسخة التجريبية.","رجوع")}
+          def serve(negative=False):
+              s=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
+              s.requests=[];s.cut=False;s.negative=negative
+              threading.Thread(target=s.serve_forever,daemon=True).start()
+              return s,f"http://127.0.0.1:{s.server_port}"
           results=[]
-          def persist():(proof/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
-          focusjs="() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?{tag:e.localName,label:e.getAttribute('aria-label'),role:e.getAttribute('role'),rect:e.getBoundingClientRect().toJSON()}:null}"
+          def persist():(proof/"offline-matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          focusjs="() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?.localName}"
+          register="""async()=>{await navigator.serviceWorker.register('/d7-lab-worker.js',{scope:'/',updateViaCache:'none'});await navigator.serviceWorker.ready;}"""
+          inspect="""async name=>{const c=await caches.open(name),keys=await c.keys(),out=[];for(const r of keys){const v=await c.match(r),b=await v.arrayBuffer(),h=await crypto.subtle.digest('SHA-256',b);out.push({path:new URL(r.url).pathname,bytes:b.byteLength,sha256:Array.from(new Uint8Array(h),v=>v.toString(16).padStart(2,'0')).join('')});}return out;}"""
+          expected=sorted([{"path":"/"+f["path"],"bytes":f["bytes"],"sha256":f["sha256"]} for f in files],key=lambda x:x["path"])
           with sync_playwright() as pw:
               browser=pw.chromium.launch()
               try:
-                  for width,height in ((390,844),(768,1024),(1280,900)):
-                      for locale in ("fr-FR","ar-MA"):
-                          labels,actions,signin,empty,refusal,back=dictionary[locale]
-                          key=f"{locale}-{width}"; row={"key":key,"viewport":[width,height],"locale":locale,"browser":browser.version,"screens":[],"actions":[],"focus":[],"blocked":[],"pageErrors":[],"consoleErrors":[],"failedRequests":[],"httpErrors":[],"status":"NOT_RUN"}
-                          results.append(row);persist()
-                          ctx=browser.new_context(viewport={"width":width,"height":height},locale=locale,service_workers="block")
-                          def guard(route):
-                              u=urlsplit(route.request.url)
-                              if (route.request.url.startswith(origin+"/") and route.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data"):route.continue_()
-                              else:row["blocked"].append(route.request.url.split("?")[0]);route.abort()
-                          ctx.route("**/*",guard);page=ctx.new_page()
-                          page.on("pageerror",lambda e:row["pageErrors"].append(str(e)))
-                          page.on("console",lambda m:row["consoleErrors"].append(m.text) if m.type=="error" else None)
-                          page.on("requestfailed",lambda r:row["failedRequests"].append({"url":r.url,"error":r.failure}))
-                          page.on("response",lambda r:row["httpErrors"].append({"url":r.url,"status":r.status}) if r.status>=400 else None)
-                          def shot(stage):
-                              b=page.screenshot(animations="disabled",timeout=15000);name=key+"-"+stage+".png";(proof/name).write_bytes(b)
-                              with Image.open(io.BytesIO(b)) as im:
-                                  rgb=im.convert("RGB");assert rgb.size==(width,height)
-                                  colors=rgb.getcolors(width*height);assert colors is not None
-                                  row["screens"].append({"file":name,"sha256":hashlib.sha256(b).hexdigest(),"colors":len(colors),"meaningful":len(colors)>100})
-                          def snap():return page.locator("body").aria_snapshot(timeout=6000)
-                          def contains(text):
-                              for _ in range(20):
-                                  if text in snap():return
-                                  page.wait_for_timeout(200)
-                              raise AssertionError("missing accessible text: "+text)
-                          def button(label):
-                              loc=page.get_by_role("button",name=label,exact=True)
-                              if loc.count()==1:return loc
-                              loc=page.get_by_role("button",name=re.compile(re.escape(label)))
-                              assert loc.count()==1,("button",label,loc.count(),snap())
-                              return loc
-                          def nav(label):
-                              for role in ("tab","button"):
-                                  loc=page.get_by_role(role,name=re.compile(re.escape(label)))
-                                  if loc.count()==1:return loc
-                              raise AssertionError(("nav",label,snap()))
-                          def semantics():
-                              if empty in snap():return
-                              for _ in range(35):
-                                  page.keyboard.press("Tab");f=page.evaluate(focusjs);row["focus"].append(f)
-                                  if f and f["tag"]=="flt-semantics-placeholder":
-                                      page.keyboard.press("Enter");break
-                              contains(empty)
-                          def focused(loc):
-                              if loc.count()!=1:return False
-                              return loc.evaluate("""e => {let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a===e || (a && e.contains(a));}""")
-                          def step(keypress,stage):
-                              page.keyboard.press(keypress);page.wait_for_timeout(80)
-                              f=page.evaluate(focusjs)
-                              row.setdefault("keyboardTrace",[]).append({"stage":stage,"key":keypress,"focus":f})
-                          def seek(loc,stage,direction="Tab"):
-                              for k in range(32):
-                                  if focused(loc):
-                                      r=loc.bounding_box()
-                                      assert r and r["width"]>0 and r["height"]>0 and r["x"]<width and r["y"]<height and r["x"]+r["width"]>0 and r["y"]+r["height"]>0,("focused target outside viewport",stage,r)
-                                      row.setdefault("targets",[]).append({"stage":stage,"direction":direction,"steps":k,"rect":r})
-                                      return
-                                  step(direction,stage)
-                              raise AssertionError("keyboard target not reached: "+stage)
-                          def activate(loc,stage,direction="Tab"):
-                              seek(loc,stage,direction);shot(stage+"-focused");step("Enter",stage+"-activate")
-                          def traverse(targets,direction,stage):
-                              remaining=set(targets)
-                              for k in range(36):
-                                  for name in list(remaining):
-                                      if focused(targets[name]):remaining.remove(name)
-                                  if not remaining:break
-                                  step(direction,stage)
-                              row.setdefault("traversal",[]).append({"direction":direction,"visited":sorted(set(targets)-remaining),"missing":sorted(remaining)})
-                              assert not remaining,(stage,sorted(remaining))
-                          try:
-                              page.goto(origin,wait_until="domcontentloaded",timeout=45000)
-                              page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
-                              page.wait_for_timeout(3500);shot("initial")
-                              assert row["screens"][-1]["meaningful"],"blank initial render before interaction"
-                              semantics();contains(labels[0]);contains(empty)
-                              homeTargets={"nav-"+str(i):nav(x) for i,x in enumerate(labels)}
-                              homeTargets.update({"action-"+str(i):button(x) for i,x in enumerate(actions[0])})
-                              homeTargets["signin"]=button(signin)
-                              traverse(homeTargets,"Tab","home-forward")
-                              traverse(homeTargets,"Shift+Tab","home-backward")
-                              for i,group in enumerate(actions):
-                                  for j,label in enumerate(group):
-                                      stage=f"section-{i}-action-{j}"
-                                      activate(nav(labels[i]),stage+"-nav")
-                                      contains(label);contains(empty)
-                                      activate(button(label),stage)
-                                      contains(refusal)
-                                      assert not page.get_by_role("textbox").count(),"unexpected credentials field"
-                                      shot(stage+"-refusal")
-                                      activate(button(back),stage+"-back","Shift+Tab")
-                                      contains(empty)
-                                      row["actions"].append({"section":labels[i],"action":label,"keyboardOnly":True,"refusal":True,"guestReturn":True})
-                              activate(button(signin),"signin","Shift+Tab");contains(refusal)
-                              assert not page.get_by_role("textbox").count()
-                              shot("signin-refusal");activate(button(back),"signin-back");contains(empty)
-                              row["actions"].append({"action":signin,"keyboardOnly":True,"refusal":True,"guestReturn":True})
-                              page.reload(wait_until="domcontentloaded");page.locator("flutter-view").first.wait_for(state="attached")
-                              page.wait_for_timeout(3500);shot("refresh");assert row["screens"][-1]["meaningful"]
-                              semantics();contains(empty)
-                              assert len(row["actions"])==11
-                              assert not any(row[k] for k in ("blocked","pageErrors","consoleErrors","failedRequests","httpErrors")),row
-                              row["status"]="PASS"
-                          except Exception as e:
-                              row["status"]="FAIL";row["error"]=repr(e)
-                              try:row["lastAria"]=snap();shot("failure")
-                              except Exception as ee:row["captureError"]=repr(ee)
-                          finally:ctx.close();persist();print("D7_FUE",key,row["status"],len(row["actions"]),flush=True)
-              finally:browser.close();server.shutdown();server.server_close()
-          assert len(results)==6 and all(r["status"]=="PASS" for r in results),"guest FUE incomplete"
+                  for locale,empty,action,refusal,back in [
+                    ("fr-FR","Aucune donnée personnelle affichée.","Ajouter une mesure","Connexion indisponible dans cette version de test.","Retour"),
+                    ("ar-MA","لا تُعرض أي بيانات شخصية.","إضافة قياس","تسجيل الدخول غير متاح في هذه النسخة التجريبية.","رجوع")]:
+                      s,origin=serve();ctx=browser.new_context(viewport={"width":390,"height":844},locale=locale,service_workers="allow")
+                      row={"locale":locale,"status":"NOT_RUN","blocked":[],"pageErrors":[],"screens":[]};results.append(row)
+                      def guard(route):
+                          u=urlsplit(route.request.url)
+                          if route.request.url.startswith(origin+"/") and route.request.method=="GET" and not u.path.startswith("/api/"):route.continue_()
+                          elif u.scheme in ("blob","data"):route.continue_()
+                          else:row["blocked"].append(route.request.url.split("?")[0]);route.abort()
+                      ctx.route("**/*",guard);page=ctx.new_page();page.on("pageerror",lambda e:row["pageErrors"].append(str(e)))
+                      def shot(stage):
+                          b=page.screenshot(animations="disabled");f=proof/(locale+"-"+stage+".png");f.write_bytes(b)
+                          with Image.open(io.BytesIO(b)) as im:
+                              rgb=im.convert("RGB");assert rgb.size==(390,844)
+                              colors=len(rgb.getcolors(390*844));assert colors>100
+                          row["screens"].append({"file":f.name,"sha256":hashlib.sha256(b).hexdigest(),"colors":colors})
+                      def contains(label):
+                          for _ in range(30):
+                              if label in page.locator("body").aria_snapshot(timeout=6000):return
+                              page.wait_for_timeout(200)
+                          raise AssertionError("missing accessible text "+label)
+                      def semantic():
+                          if empty in page.locator("body").aria_snapshot():return
+                          for _ in range(35):
+                              page.keyboard.press("Tab")
+                              if page.evaluate(focusjs)=="flt-semantics-placeholder":
+                                  page.keyboard.press("Enter");break
+                          contains(empty)
+                      try:
+                          page.goto(origin,wait_until="domcontentloaded");page.locator("flutter-view").first.wait_for(state="attached")
+                          page.wait_for_timeout(3500);shot("online")
+                          page.evaluate(register);page.wait_for_function("!!navigator.serviceWorker.controller",timeout=45000)
+                          row["controller"]=page.evaluate("navigator.serviceWorker.controller.scriptURL")
+                          row["cache"]=sorted(page.evaluate(inspect,cache),key=lambda x:x["path"])
+                          assert row["cache"]==expected
+                          assert page.evaluate("caches.keys()")==[cache]
+                          assert page.evaluate("fetch('/not-in-shell.txt').then(r=>r.text())")=="static lab sentinel"
+                          assert page.evaluate("caches.open("+json.dumps(cache)+").then(c=>c.match('/not-in-shell.txt')).then(v=>!v)")
+                          before=len(s.requests);s.cut=True;ctx.set_offline(True)
+                          page.reload(wait_until="domcontentloaded",timeout=30000)
+                          page.locator("flutter-view").first.wait_for(state="attached",timeout=30000);page.wait_for_timeout(3500)
+                          shot("offline-reload");semantic();contains(empty)
+                          page.get_by_role("button",name=action,exact=True).click();contains(refusal);assert not page.get_by_role("textbox").count();shot("offline-refusal")
+                          page.get_by_role("button",name=back,exact=True).click();contains(empty)
+                          assert page.evaluate("fetch('/not-in-shell.txt').then(()=>false,()=>true)")
+                          row["offlineServerRequests"]=len(s.requests)-before;assert row["offlineServerRequests"]==0
+                          ctx.set_offline(False);s.cut=False
+                          assert page.evaluate("fetch('/not-in-shell.txt').then(r=>r.text())")=="static lab sentinel"
+                          row["cacheAfter"]=sorted(page.evaluate(inspect,cache),key=lambda x:x["path"]);assert row["cacheAfter"]==expected
+                          assert not row["blocked"] and not row["pageErrors"]
+                          shot("recovered");row["status"]="PASS"
+                      except Exception as e:row["status"]="FAIL";row["error"]=repr(e)
+                      finally:ctx.close();s.shutdown();s.server_close();persist();print("D7_OFFLINE",locale,row["status"],flush=True)
+                  s,origin=serve(True);ctx=browser.new_context(service_workers="allow");page=ctx.new_page()
+                  row={"case":"missing-static-resource","status":"NOT_RUN"};results.append(row)
+                  try:
+                      page.goto(origin+"/d7-negative.html")
+                      state=page.evaluate("""async()=>{const reg=await navigator.serviceWorker.register('/d7-lab-worker.js',{scope:'/',updateViaCache:'none'});const sw=reg.installing||reg.waiting||reg.active;if(!sw)return 'missing';return await new Promise(resolve=>{const check=()=>{if(['redundant','activated'].includes(sw.state))resolve(sw.state);};sw.addEventListener('statechange',check);check();setTimeout(()=>resolve(sw.state),30000);});}""")
+                      row["workerState"]=state;row["controller"]=page.evaluate("!!navigator.serviceWorker.controller")
+                      row["cacheEntries"]=page.evaluate(inspect,cache)
+                      assert state=="redundant" and not row["controller"] and not row["cacheEntries"],row
+                      row["status"]="PASS"
+                  except Exception as e:row["status"]="FAIL";row["error"]=repr(e)
+                  finally:ctx.close();s.shutdown();s.server_close();persist()
+              finally:browser.close()
+          assert len(results)==3 and all(r["status"]=="PASS" for r in results),"offline lab incomplete"
           PY
-          "$RUNNER_TEMP/d7-venv/bin/python" -m py_compile "$RUNNER_TEMP/d7-fue.py"
-          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" "$3/d7-venv/bin/python" "$3/d7-fue.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP"
-      - name: Preserve FUE evidence
+          "$RUNNER_TEMP/d7-venv/bin/python" -m py_compile "$RUNNER_TEMP/d7-offline.py"
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" "$3/d7-venv/bin/python" "$3/d7-offline.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP"
+      - name: Preserve isolated lab evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-guest-keyboard
+          name: d7-static-offline-lab
           path: ${{ runner.temp }}/d7-fue
           retention-days: 14
           if-no-files-found: error
