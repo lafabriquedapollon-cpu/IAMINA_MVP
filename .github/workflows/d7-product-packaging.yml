@@ -1,87 +1,180 @@
-name: D7 private physical guest package
+name: D7 exact guest artifact FUE
 on:
   push:
     branches: [qa/d7-product-packaging]
 permissions:
   contents: read
+  actions: read
 jobs:
-  packaging:
+  guest-fue:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       SOURCE: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Build exact guest-only candidate
+      - name: Download and attest existing artifact without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          test "$(git hash-object frontend/lib/main.dart)" = 0155394220cd4fb0a39d732cdce8bda121595a5f
-          test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
-          test "$(git hash-object frontend/vercel_build.sh)" = e39bfa12acb5aff5873ede013fb727aee304b59c
-          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
-          cd frontend
-          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter pub get --enforce-lockfile
-          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter gen-l10n
-          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 CI=true TMPDIR="$RUNNER_TEMP" flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true --dart-define=IAMINA_D2_GUEST_CANDIDATE=true
-          cd ..
-          git diff --exit-code -- frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock frontend/vercel_build.sh
-      - name: Export guest-only static package and attest files
-        run: |
-          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d7-fue"
+          gh api repos/lafabriquedapollon-cpu/IAMINA_MVP/actions/artifacts/16159750690/zip > "$RUNNER_TEMP/guest.zip"
           python - <<'PY'
-          import pathlib,os,json,hashlib,shutil
-          src=pathlib.Path("frontend/build/web")
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"d7-physical-guest"
-          web=out/"web"
-          web.mkdir(parents=True)
-          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
-          top={"index.html","flutter_bootstrap.js","flutter.js","main.dart.js","manifest.json","favicon.png","iamina_app_lock.js","version.json"}
-          dirs={"assets","canvaskit","icons"}
-          for p in sorted(src.rglob("*")):
-              if not p.is_file():continue
-              r=p.relative_to(src)
-              if p.is_symlink():raise AssertionError(str(r))
-              if (len(r.parts)==1 and r.name in top) or (r.parts[0] in dirs and p.suffix not in {".map"} and not any(x.startswith(".") for x in r.parts)):
-                  if "service_worker" in r.name or "service-worker" in r.name:continue
-                  q=web/r;q.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,q)
-          boot=web/"flutter_bootstrap.js"
-          original=sha(boot)
-          raw=boot.read_text()
-          marker="const IAMINA_HOSTED_REVIEW ="
-          assert raw.count(marker)==1
-          prefix=raw.split(marker,1)[0]
-          assert prefix.rstrip().endswith("_flutter.loader.load();")
-          boot.write_text(prefix)
-          assert "IAMINA_HOSTED_REVIEW" not in boot.read_text()
-          manifest=json.loads((web/"assets/FontManifest.json").read_text())
-          expected={"Inter","Inter Tight","Roboto","NotoSansArabic","NotoSansSymbols","NotoSansSymbols2","Georgia"}
-          assert expected.issubset({f["family"] for f in manifest})
-          for f in manifest:
-              for font in f["fonts"]:
-                  assert (web/"assets"/font["asset"]).is_file(),font
-          for n in ("index.html","main.dart.js","flutter_bootstrap.js","iamina_app_lock.js","assets/FontManifest.json"):
-              assert (web/n).stat().st_size>0,n
-          assert not any("service_worker" in p.name or "service-worker" in p.name for p in web.rglob("*"))
-          files=[{"path":str(p.relative_to(web)),"bytes":p.stat().st_size,"sha256":sha(p)} for p in sorted(web.rglob("*")) if p.is_file()]
-          for f in files:
-              if f["path"]!="flutter_bootstrap.js":assert f["sha256"]==sha(src/f["path"])
-          proof={"scope":"guest-only synthetic physical lab; no deployment","source":os.environ["SOURCE"],"sdk":"cc0734ac716fbb8b90f3f9db8020958b1553afa7","flags":["IAMINA_OFFLINE_DEMO=true","IAMINA_D2_GUEST_CANDIDATE=true"],"bootstrapOriginalSha256":original,"bootstrapLabSha256":sha(boot),"families":sorted(expected),"files":files}
-          (out/"proof.json").write_text(json.dumps(proof,indent=2))
-          print("D7_PHYSICAL_GUEST_PACKAGE_PASS",len(files),"files",len(expected),"local font families",flush=True)
+          import pathlib,zipfile,hashlib,json,os
+          p=pathlib.Path(os.environ["RUNNER_TEMP"]);zpath=p/"guest.zip"
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert sha(zpath.read_bytes())=="b2bad0365b2c8edb5367a2958fc7f3a3bb21dec6dfe76a69452e60dad3f8fe0f"
+          with zipfile.ZipFile(zpath) as z:
+              assert z.testzip() is None
+              proof=json.loads(z.read("proof.json"))
+              assert proof["source"]==os.environ["SOURCE"] and proof["sdk"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7"
+              assert len(proof["files"])==48
+              assert set(z.namelist())=={"proof.json"}|{"web/"+x["path"] for x in proof["files"]}
+              files=[]
+              for f in proof["files"]:
+                  r=pathlib.PurePosixPath(f["path"])
+                  assert not r.is_absolute() and ".." not in r.parts and not any(x.startswith(".") for x in r.parts)
+                  b=z.read("web/"+f["path"])
+                  assert len(b)==f["bytes"] and sha(b)==f["sha256"]
+                  if r.suffix==".symbols":continue
+                  q=p/"d7-web"/r;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(b);files.append(f)
+              assert len(files)==43
+              digest=sha(json.dumps(files,sort_keys=True,separators=(",",":")).encode())
+              assert digest=="f1171488499d5b331e5c79d72b798d86ea5beb24f3ba8d6ff56dddc638c74b17",digest
+              (p/"d7-fue"/"provenance.json").write_text(json.dumps({"source":proof["source"],"sdk":proof["sdk"],"artifact":16159750690,"exportDigest":digest,"files":files},indent=2))
           PY
-      - name: Upload private CI artifact only
+      - name: Install pinned Chromium harness
+        run: |
+          python -m venv "$RUNNER_TEMP/d7-venv"
+          "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Exercise six exact guest contexts under network isolation
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/d7-fue.py" <<'PY'
+          import pathlib,os,subprocess,json,http.server,functools,threading,hashlib,io,re
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          p=pathlib.Path(os.environ["RUNNER_TEMP"]); root=p/"d7-web"; proof=p/"d7-fue"
+          links=json.loads(subprocess.check_output(["ip","-j","link","show"]))
+          r4=subprocess.check_output(["ip","route","show"],text=True);r6=subprocess.check_output(["ip","-6","route","show"],text=True)
+          assert {x["ifname"] for x in links}=={"lo"} and not r4.strip() and not r6.strip()
+          (proof/"network.json").write_text(json.dumps({"interfaces":links,"routes4":r4,"routes6":r6}))
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  if urlsplit(self.path).path.startswith("/api/"):self.send_error(403);return
+                  super().do_GET()
+              def end_headers(self):
+                  self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'")
+                  self.send_header("Cache-Control","no-store");super().end_headers()
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
+          threading.Thread(target=server.serve_forever,daemon=True).start();origin=f"http://127.0.0.1:{server.server_port}"
+          dictionary={
+            "fr-FR":(["Accueil","Mesures","Rapports","Profil"],[["Ajouter une mesure","Compagnon IA","Notifications","Rappels"],["Ajouter une mesure","Traitements","Capteurs"],["Voir mes rapports","Importer un document"],["Accéder à mon profil"]],"Se connecter","Aucune donnée personnelle affichée.","Connexion indisponible dans cette version de test.","Retour"),
+            "ar-MA":(["الرئيسية","القياسات","التقارير","الملف الشخصي"],[["إضافة قياس","المساعد الذكي","الإشعارات","التذكيرات"],["إضافة قياس","الأدوية","أجهزة الاستشعار"],["عرض تقاريري","استيراد مستند"],["الوصول إلى ملفي"]],"تسجيل الدخول","لا تُعرض أي بيانات شخصية.","تسجيل الدخول غير متاح في هذه النسخة التجريبية.","رجوع")}
+          results=[]
+          def persist():(proof/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          focusjs="() => {let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?{tag:e.localName,label:e.getAttribute('aria-label'),role:e.getAttribute('role'),rect:e.getBoundingClientRect().toJSON()}:null}"
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              try:
+                  for width,height in ((390,844),(768,1024),(1280,900)):
+                      for locale in ("fr-FR","ar-MA"):
+                          labels,actions,signin,empty,refusal,back=dictionary[locale]
+                          key=f"{locale}-{width}"; row={"key":key,"viewport":[width,height],"locale":locale,"browser":browser.version,"screens":[],"actions":[],"focus":[],"blocked":[],"pageErrors":[],"consoleErrors":[],"failedRequests":[],"httpErrors":[],"status":"NOT_RUN"}
+                          results.append(row);persist()
+                          ctx=browser.new_context(viewport={"width":width,"height":height},locale=locale,service_workers="block")
+                          def guard(route):
+                              u=urlsplit(route.request.url)
+                              if (route.request.url.startswith(origin+"/") and route.request.method=="GET" and not u.path.startswith("/api/")) or u.scheme in ("blob","data"):route.continue_()
+                              else:row["blocked"].append(route.request.url.split("?")[0]);route.abort()
+                          ctx.route("**/*",guard);page=ctx.new_page()
+                          page.on("pageerror",lambda e:row["pageErrors"].append(str(e)))
+                          page.on("console",lambda m:row["consoleErrors"].append(m.text) if m.type=="error" else None)
+                          page.on("requestfailed",lambda r:row["failedRequests"].append({"url":r.url,"error":r.failure}))
+                          page.on("response",lambda r:row["httpErrors"].append({"url":r.url,"status":r.status}) if r.status>=400 else None)
+                          def shot(stage):
+                              b=page.screenshot(animations="disabled",timeout=15000);name=key+"-"+stage+".png";(proof/name).write_bytes(b)
+                              with Image.open(io.BytesIO(b)) as im:
+                                  rgb=im.convert("RGB");assert rgb.size==(width,height)
+                                  colors=rgb.getcolors(width*height);assert colors is not None
+                                  row["screens"].append({"file":name,"sha256":hashlib.sha256(b).hexdigest(),"colors":len(colors),"meaningful":len(colors)>100})
+                          def snap():return page.locator("body").aria_snapshot(timeout=6000)
+                          def contains(text):
+                              for _ in range(20):
+                                  if text in snap():return
+                                  page.wait_for_timeout(200)
+                              raise AssertionError("missing accessible text: "+text)
+                          def button(label):
+                              loc=page.get_by_role("button",name=label,exact=True)
+                              if loc.count()==1:return loc
+                              loc=page.get_by_role("button",name=re.compile(re.escape(label)))
+                              assert loc.count()==1,("button",label,loc.count(),snap())
+                              return loc
+                          def nav(label):
+                              for role in ("tab","button"):
+                                  loc=page.get_by_role(role,name=re.compile(re.escape(label)))
+                                  if loc.count()==1:return loc
+                              raise AssertionError(("nav",label,snap()))
+                          def semantics():
+                              if empty in snap():return
+                              for _ in range(35):
+                                  page.keyboard.press("Tab");f=page.evaluate(focusjs);row["focus"].append(f)
+                                  if f and f["tag"]=="flt-semantics-placeholder":
+                                      page.keyboard.press("Enter");break
+                              contains(empty)
+                          try:
+                              page.goto(origin,wait_until="domcontentloaded",timeout=45000)
+                              page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
+                              page.wait_for_timeout(3500);shot("initial")
+                              assert row["screens"][-1]["meaningful"],"blank initial render before interaction"
+                              semantics();contains(labels[0]);contains(empty)
+                              positions=[nav(x).bounding_box() for x in labels]
+                              assert all(positions),positions
+                              row["navRects"]=positions
+                              if width<700:
+                                  assert (positions[0]["x"]>positions[-1]["x"])==(locale=="ar-MA"),"mobile direction"
+                              else:
+                                  assert positions[0]["x"]>width/2 if locale=="ar-MA" else positions[0]["x"]<width/2,"rail direction"
+                              for i,group in enumerate(actions):
+                                  nav(labels[i]).click();contains(empty);shot("section-"+str(i))
+                                  for j,label in enumerate(group):
+                                      nav(labels[i]).click();contains(label)
+                                      button(label).click();contains(refusal)
+                                      assert not page.get_by_role("textbox").count(),"unexpected credentials field"
+                                      shot(f"action-{i}-{j}")
+                                      button(back).click();contains(empty)
+                                      row["actions"].append({"section":labels[i],"action":label,"refusal":True,"guestReturn":True})
+                              button(signin).click();contains(refusal);assert not page.get_by_role("textbox").count()
+                              shot("signin");button(back).click();contains(empty)
+                              row["actions"].append({"action":signin,"refusal":True,"guestReturn":True})
+                              page.keyboard.press("Tab");row["keyboardForward"]=page.evaluate(focusjs)
+                              page.keyboard.press("Shift+Tab");row["keyboardBackward"]=page.evaluate(focusjs);shot("keyboard")
+                              page.reload(wait_until="domcontentloaded");page.locator("flutter-view").first.wait_for(state="attached")
+                              page.wait_for_timeout(3500);shot("refresh");assert row["screens"][-1]["meaningful"]
+                              semantics();contains(empty)
+                              assert len(row["actions"])==11
+                              assert not any(row[k] for k in ("blocked","pageErrors","consoleErrors","failedRequests","httpErrors")),row
+                              row["status"]="PASS"
+                          except Exception as e:
+                              row["status"]="FAIL";row["error"]=repr(e)
+                              try:row["lastAria"]=snap();shot("failure")
+                              except Exception as ee:row["captureError"]=repr(ee)
+                          finally:ctx.close();persist();print("D7_FUE",key,row["status"],len(row["actions"]),flush=True)
+              finally:browser.close();server.shutdown();server.server_close()
+          assert len(results)==6 and all(r["status"]=="PASS" for r in results),"guest FUE incomplete"
+          PY
+          "$RUNNER_TEMP/d7-venv/bin/python" -m py_compile "$RUNNER_TEMP/d7-fue.py"
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" "$3/d7-venv/bin/python" "$3/d7-fue.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP"
+      - name: Preserve FUE evidence
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-physical-guest
-          path: ${{ runner.temp }}/d7-physical-guest
-          retention-days: 7
+          name: d7-guest-fue
+          path: ${{ runner.temp }}/d7-fue
+          retention-days: 14
           if-no-files-found: error
