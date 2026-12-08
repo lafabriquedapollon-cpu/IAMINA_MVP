@@ -1,4 +1,4 @@
-name: D7 preferences exact packaging candidate reattestation
+name: D7 French punctuation targeted visual regression
 on:
   push:
     branches: [qa/d7-preferences-ui]
@@ -15,13 +15,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      EXPECTED_SHA: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
+      EXPECTED_SHA: 6aba7dd8868bd29901d557c8c3b25bed66e21d84
       D7_ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
+          ref: 6aba7dd8868bd29901d557c8c3b25bed66e21d84
           fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -211,6 +211,14 @@ jobs:
               }
               if (widget is Text && widget.data != null) {
                 final label = widget.data!;
+                if (label.startsWith('Dans quel pays utilisez-vous IAmina')) {
+                  final paragraph = element.findRenderObject();
+                  if (paragraph is RenderParagraph && paragraph.attached && paragraph.hasSize && label.length >= 3) {
+                    final a = paragraph.getBoxesForSelection(TextSelection(baseOffset: label.length-3, extentOffset: label.length-2));
+                    final q = paragraph.getBoxesForSelection(TextSelection(baseOffset: label.length-1, extentOffset: label.length));
+                    output['countryQuestion'] = {'text':label, 'sameLine': a.length == 1 && q.length == 1 && (a.single.top-q.single.top).abs() < 2, 'exceeded':paragraph.didExceedMaxLines};
+                  }
+                }
                 if (const ['Langue et pays','اللغة والبلد','Français','العربية','France','فرنسا','Enregistrer','حفظ'].contains(label)) {
                   Element? target;
                   element.visitAncestorElements((ancestor) {
@@ -588,12 +596,20 @@ jobs:
                   page.wait_for_timeout(500)
                   assert ui()["preferenceDirection"]==("ltr" if locale=="fr" else "rtl")
                   assert pref()=={"language":locale,"country":"MA","storedLanguage":locale,"storedCountry":"MA"}
+                  if locale=="fr":
+                      question=ui()["countryQuestion"]
+                      assert question["text"]=="Dans quel pays utilisez-vous IAmina\u00a0?" and question["sameLine"] and not question["exceeded"],question
+                      result["countryQuestion"]=question
                   shot("preferences-before")
                   stage="language-change"
                   dest="ar" if locale=="fr" else "fr"
                   tap(scroll_to("text-"+("العربية" if dest=="ar" else "Français")))
                   page.wait_for_function("d=>JSON.parse(d7Ui()).preferenceDirection===d",arg="rtl" if dest=="ar" else "ltr",timeout=15000)
                   assert pref()=={"language":dest,"country":"MA","storedLanguage":dest,"storedCountry":"MA"}
+                  if dest=="fr":
+                      question=ui()["countryQuestion"]
+                      assert question["text"]=="Dans quel pays utilisez-vous IAmina\u00a0?" and question["sameLine"] and not question["exceeded"],question
+                      result["countryQuestion"]=question
                   stage="explicit-country"
                   target="فرنسا" if dest=="ar" else "France"
                   page.wait_for_timeout(400)
@@ -662,7 +678,7 @@ jobs:
                       with sync_playwright() as pw:
                           browser=getattr(pw,ENGINE).launch()
                           try:
-                              cases=[(390,844,True),(768,1024,True),(1280,900,False)]
+                              cases=[(390,844,True)]
                               for w,h,large in cases:
                                   for locale in ("fr","ar"):
                                       r=exercise(browser,origin,locale,w,h,large)
@@ -674,8 +690,8 @@ jobs:
                       server.shutdown()
                       thread.join()
               (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-              expected=6
-              assert len(results)==expected and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
+              expected=2
+              assert len(results)==expected and all(r["result"]=="PASS" and r["medicalUnchanged"] and r["countryQuestion"]["sameLine"] for r in results)
               seen=set()
               for r in results:
                   assert len(r["frames"])==4
@@ -725,7 +741,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-preferences-ui-targeted-${{ matrix.engine }}-17c5f2089e2dbca958d0c47d740b0722c7ae7c23
+          name: d7-preferences-ui-targeted-${{ matrix.engine }}-6aba7dd8868bd29901d557c8c3b25bed66e21d84
           path: ${{ runner.temp }}/d7-route-proof/
           if-no-files-found: error
           retention-days: 14
