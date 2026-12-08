@@ -105,7 +105,7 @@ jobs:
           for variant in d22-minimal d4-ac-before d4-ac-after; do
             find "$RUNNER_TEMP/$variant/canvaskit" -type f -exec sha256sum {} + > "$RUNNER_TEMP/d4-ac-browser-proof/$variant-canvaskit.sha256"
           done
-      - name: Focused fresh WebKit: headed/headless and paired captures
+      - name: "Focused fresh WebKit: headed/headless and paired captures"
         working-directory: frontend
         run: |
           set -euo pipefail
