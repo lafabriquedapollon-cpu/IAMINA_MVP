@@ -1,0 +1,31 @@
+name: IAMINA D10 R1-R4 synthetic reference
+on:
+  push:
+    branches: [qa/d10-r1-r4-synthetic]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Attest scope and SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD -- . ':!frontend/test/tool/d10_r1_r4/reference.dart' ':!frontend/test/tool/d10_r1_r4/contract_test.dart' ':!docs/d10/R1_R4_SYNTHETIC_CONTRACT.md' ':!.github/workflows/d10-r1-r4-synthetic.yml'
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          "$RUNNER_TEMP/flutter/bin/dart" --version
+      - name: Run standalone contract
+        run: |
+          set -euo pipefail
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          "$RUNNER_TEMP/flutter/bin/dart" frontend/test/tool/d10_r1_r4/contract_test.dart
