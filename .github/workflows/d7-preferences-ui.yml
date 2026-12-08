@@ -1,4 +1,4 @@
-name: D7 French punctuation targeted visual regression
+name: D7 preferences keyboard-only qualification
 on:
   push:
     branches: [qa/d7-preferences-ui]
@@ -187,6 +187,14 @@ jobs:
               if (!p.dx.isFinite || !p.dy.isFinite) return null;
               return {'x': p.dx, 'y': p.dy, 'w': box.size.width, 'h': box.size.height};
             }
+            final focusAncestors = <Element>{};
+            final focusContext = FocusManager.instance.primaryFocus?.context;
+            if (focusContext is Element) {
+              focusAncestors.add(focusContext);
+              focusContext.visitAncestorElements((ancestor) { focusAncestors.add(ancestor); return true; });
+            }
+            final focusedTargets = <String>[];
+            output['focusedTargets'] = focusedTargets;
             void visit(Element element, String? section) {
               final widget = element.widget;
               if (widget is OnboardingChatScreen) {
@@ -219,12 +227,12 @@ jobs:
                     output['countryQuestion'] = {'text':label, 'sameLine': a.length == 1 && q.length == 1 && (a.single.top-q.single.top).abs() < 2, 'exceeded':paragraph.didExceedMaxLines};
                   }
                 }
-                if (const ['Langue et pays','اللغة والبلد','Français','العربية','France','فرنسا','Enregistrer','حفظ'].contains(label)) {
+                if (const ['Langue et pays','اللغة والبلد','Français','English','العربية','France','فرنسا','Enregistrer','حفظ'].contains(label)) {
                   Element? target;
                   element.visitAncestorElements((ancestor) {
                     final aw = ancestor.widget;
                     if ((label == 'Langue et pays' || label == 'اللغة والبلد') && aw is InkWell) { target = ancestor; return false; }
-                    if ((label == 'Français' || label == 'العربية') && aw is ChoiceChip) { target = ancestor; return false; }
+                    if ((label == 'Français' || label == 'English' || label == 'العربية') && aw is ChoiceChip) { target = ancestor; return false; }
                     if ((label == 'France' || label == 'فرنسا') && aw is MenuItemButton) { target = ancestor; return false; }
                     if ((label == 'Enregistrer' || label == 'حفظ') && aw is FilledButton) { target = ancestor; return false; }
                     return true;
@@ -232,6 +240,7 @@ jobs:
                   if (target != null) {
                     final bounds = rect(target!);
                     if (bounds != null) output['text-'+label] = bounds;
+                    if (focusAncestors.contains(target)) focusedTargets.add('text-'+label);
                   }
                 }
               }
@@ -260,6 +269,7 @@ jobs:
                 if (bounds != null) output['scrollViewport'] = bounds;
               }
               final key = widget.key;
+              if (focusAncestors.contains(element) && key == const Key('onboarding-sticky-start')) focusedTargets.add('onboarding-sticky-start');
               if (key is ValueKey<String> && key.value == 'd7-readable-bottom-nav') {
                 output['readableNav'] = rect(element);
               }
@@ -552,7 +562,33 @@ jobs:
                   shot("initial")
                   stage="open-preferences"
                   section="profile-iamina-section"
-                  toggle(section)
+                  result["keyboardTrace"]=[]
+                  def focused(key):
+                      state=ui()
+                      if key=="countryEditable":
+                          return state.get("countryFocused") is True
+                      if key.startswith("header:"):
+                          return state.get("focusedHeader")==key.split(":",1)[1]
+                      return key in state.get("focusedTargets",[])
+                  def keypress(key):
+                      page.keyboard.press(key)
+                      page.wait_for_timeout(160)
+                      state=ui()
+                      result["keyboardTrace"].append(dict(key=key,header=state.get("focusedHeader"),
+                          targets=state.get("focusedTargets",[]),country=state.get("countryFocused",False),
+                          dom=page.evaluate("()=>({tag:document.activeElement?.tagName,role:document.activeElement?.getAttribute('role')})")))
+                  def focus_to(key,limit=40):
+                      for _ in range(limit):
+                          if focused(key): return
+                          keypress("Tab")
+                      assert focused(key),("keyboard target unreachable",key,ui())
+                  def activate(key,frame):
+                      focus_to(key)
+                      assert focused(key),key
+                      shot(frame)
+                      keypress("Enter")
+                  activate("header:"+section,"focus-application")
+                  page.wait_for_function("([key, old]) => JSON.parse(d7Ui())[key].h>old+20",arg=[section,initial[section]["h"]],timeout=10000)
                   label="Langue et pays" if locale=="fr" else "اللغة والبلد"
                   def tap(r):
                       x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
@@ -591,7 +627,7 @@ jobs:
                           page.mouse.wheel(0,max(-350,min(350,y-cy)))
                           page.wait_for_timeout(160)
                       raise AssertionError(("not reachable",key,ui()[key],ui().get("preferenceViewport")))
-                  tap(reach("text-"+label))
+                  activate("text-"+label,"focus-preferences")
                   wait_key("onboarding-country-search")
                   page.wait_for_timeout(500)
                   assert ui()["preferenceDirection"]==("ltr" if locale=="fr" else "rtl")
@@ -603,7 +639,16 @@ jobs:
                   shot("preferences-before")
                   stage="language-change"
                   dest="ar" if locale=="fr" else "fr"
-                  tap(scroll_to("text-"+("العربية" if dest=="ar" else "Français")))
+                  focus_to("text-Français")
+                  keypress("Tab")
+                  assert focused("text-English"),("forward language order",ui())
+                  keypress("Tab")
+                  assert focused("text-العربية"),("forward language order",ui())
+                  keypress("Shift+Tab")
+                  assert focused("text-English"),("reverse language order",ui())
+                  keypress("Shift+Tab")
+                  assert focused("text-Français"),("reverse language order",ui())
+                  activate("text-"+("العربية" if dest=="ar" else "Français"),"focus-language")
                   page.wait_for_function("d=>JSON.parse(d7Ui()).preferenceDirection===d",arg="rtl" if dest=="ar" else "ltr",timeout=15000)
                   assert pref()=={"language":dest,"country":"MA","storedLanguage":dest,"storedCountry":"MA"}
                   if dest=="fr":
@@ -613,7 +658,8 @@ jobs:
                   stage="explicit-country"
                   target="فرنسا" if dest=="ar" else "France"
                   page.wait_for_timeout(400)
-                  tap(scroll_to("countryEditable"))
+                  focus_to("countryEditable")
+                  shot("focus-country")
                   page.wait_for_function("()=>JSON.parse(d7Ui()).countryFocused===true",timeout=10000)
                   result["countryBeforeTyping"]={k:ui().get(k) for k in ("countryFocused","countryText","countryEditable","preferenceViewport")}
                   result["activeBeforeTyping"]=page.evaluate("()=>({tag:document.activeElement?.tagName,role:document.activeElement?.getAttribute('role')})")
@@ -622,14 +668,15 @@ jobs:
                   page.wait_for_function("v=>JSON.parse(d7Ui()).countryText===v",arg=target,timeout=10000)
                   result["countryAfterTyping"]={k:ui().get(k) for k in ("countryFocused","countryText","countryEditable","preferenceViewport")}
                   wait_key("text-"+target)
-                  tap(ui()["text-"+target])
+                  assert focused("countryEditable") or focused("text-"+target),ui()
+                  keypress("Enter")
                   page.wait_for_function("v=>JSON.parse(d7Ui()).countryText===v",arg=target,timeout=10000)
                   assert pref()["storedCountry"]=="MA"
                   shot("preferences-selected")
                   stage="save"
                   save="onboarding-sticky-start" if w<900 else "text-"+("حفظ" if dest=="ar" else "Enregistrer")
                   wait_key(save)
-                  tap(ui()[save] if w<900 else scroll_to(save))
+                  activate(save,"focus-save")
                   page.wait_for_function("()=>{const u=JSON.parse(d7Ui());return !u['onboarding-country-search'] && u['profile-account-section-header'] && u.uri==='/settings?probe=alias' && u.settingsSelected;}",timeout=15000)
                   page.wait_for_timeout(400)
                   assert pref()=={"language":dest,"country":"FR","storedLanguage":dest,"storedCountry":"FR"}
@@ -678,7 +725,7 @@ jobs:
                       with sync_playwright() as pw:
                           browser=getattr(pw,ENGINE).launch()
                           try:
-                              cases=[(390,844,True)]
+                              cases=[(390,844,True),(768,1024,True),(1280,900,False)]
                               for w,h,large in cases:
                                   for locale in ("fr","ar"):
                                       r=exercise(browser,origin,locale,w,h,large)
@@ -690,18 +737,18 @@ jobs:
                       server.shutdown()
                       thread.join()
               (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-              expected=2
+              expected=6
               assert len(results)==expected and all(r["result"]=="PASS" and r["medicalUnchanged"] and r["countryQuestion"]["sameLine"] for r in results)
               seen=set()
               for r in results:
-                  assert len(r["frames"])==4
+                  assert len(r["frames"])==9
                   for frame in r["frames"]:
                       p=PROOF/frame["file"]
                       assert p.name not in seen
                       seen.add(p.name)
                       assert hashlib.sha256(p.read_bytes()).hexdigest()==frame["sha256"]
-              assert len(seen)==expected*4
-              print(f"D7_PREFERENCES_UI_TARGETED_PASS source={SOURCE} engine={ENGINE} cases={expected}/{expected} frames={expected*4}/{expected*4}")
+              assert len(seen)==expected*9
+              print(f"D7_PREFERENCES_UI_TARGETED_PASS source={SOURCE} engine={ENGINE} cases={expected}/{expected} frames={expected*9}/{expected*9}")
           if __name__=="__main__":
               main()
           PY
@@ -741,7 +788,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-preferences-ui-targeted-${{ matrix.engine }}-6aba7dd8868bd29901d557c8c3b25bed66e21d84
+          name: d7-preferences-keyboard-${{ matrix.engine }}-6aba7dd8868bd29901d557c8c3b25bed66e21d84
           path: ${{ runner.temp }}/d7-route-proof/
           if-no-files-found: error
           retention-days: 14
