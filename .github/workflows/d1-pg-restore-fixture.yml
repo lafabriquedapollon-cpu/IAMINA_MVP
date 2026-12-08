@@ -1,4 +1,4 @@
-name: IAMINA D1 synthetic Django schema restore
+name: IAMINA D1 inert SQL role qualification
 on:
   push:
     branches: [qualification/d1-pg-restore-fixture]
@@ -8,7 +8,7 @@ concurrency:
   group: d1-pg-restore-fixture-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  restore-django:
+  qualify-inert-role:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -41,7 +41,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           git merge-base --is-ancestor 02fb9c98cb35824ccca5e1c7d92fe5b03d1374f4 HEAD
           git merge-base --is-ancestor 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD
-          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_django.py qualification/d1/pg_restore_fixture.py) <(git diff --name-only 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD | LC_ALL=C sort)
+          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_django.py qualification/d1/pg_restore_fixture.py qualification/d1/sql_inert_role.py) <(git diff --name-only 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD | LC_ALL=C sort)
           printf '%s  %s\n' 3244d5c20afa4287ca80cfebf2083c301aaa9804a468f4a29dd66be5a6531876 qualification/d1/pg_restore_fixture.py | sha256sum --check
           test ! -e .env && test ! -e backend/.env
           printf 'SOURCE_SHA=%s\nPRODUCT_BASE=0eab985a18a591fc0f683ee2a3ef8646df57a7eb\n' "$EXPECTED_SHA"
@@ -54,7 +54,7 @@ jobs:
           python -m pip install -r backend/requirements.txt
           python -m pip check
           python -m pip freeze
-      - name: Migrate, dump and restore Django schema
+      - name: Qualify actual inert Django connection
         shell: bash
         env:
           IAMINA_FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
@@ -65,5 +65,5 @@ jobs:
           test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$FIXTURE_CONTAINER")" = 1
           docker port "$FIXTURE_CONTAINER" 5432/tcp | grep -Eq ":${IAMINA_FIXTURE_PORT}$"
           export FIXTURE_SERVER_ADDR="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$FIXTURE_CONTAINER")"
-          python qualification/d1/pg_restore_django.py | tee "$RUNNER_TEMP/d1-django-restore.log"
-          grep -qx DJANGO_SCHEMA_RESTORE_PASS "$RUNNER_TEMP/d1-django-restore.log"
+          python qualification/d1/sql_inert_role.py | tee "$RUNNER_TEMP/d1-inert-role.log"
+          grep -qx INERT_RUNTIME_ROLE_PASS "$RUNNER_TEMP/d1-inert-role.log"
