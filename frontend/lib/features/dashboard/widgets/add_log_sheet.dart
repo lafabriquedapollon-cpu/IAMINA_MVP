@@ -193,6 +193,16 @@ class AddLogSheetState extends State<AddLogSheet> {
     });
   }
 
+  void _selectWebGlucoseFromDial(double mgdl) {
+    if (!mounted || _saving || _pendingSave != null || _savedReceipt != null ||
+        !(ModalRoute.of(context)?.isCurrent ?? true) || !mgdl.isFinite ||
+        mgdl < GlucoseHalfDialInput.minScale ||
+        mgdl > GlucoseHalfDialInput.maxScale) return;
+    final unit = _entryUnit ??
+        context.read<PatientProfileData?>()?.unitPreference ?? 'mg/dL';
+    if (mgdl != _mgdlGlucose(unit)) _setGlucoseFromDial(mgdl, unit);
+  }
+
   void _stepGlucose(int direction) {
     if (!mounted || _saving || _pendingSave != null || _savedReceipt != null ||
         !(ModalRoute.of(context)?.isCurrent ?? true)) return;
@@ -474,7 +484,8 @@ class AddLogSheetState extends State<AddLogSheet> {
             _canonicalUnitSwitchMgdl = null;
             _canonicalUnitSwitchText = null;
           }),
-          onValueSelected: (mgdl) => _setGlucoseFromDial(mgdl, unit),
+          onValueSelected: kIsWeb ? _selectWebGlucoseFromDial
+              : (mgdl) => _setGlucoseFromDial(mgdl, unit),
           onStep: _stepGlucose,
           onToggleUnit: () => _changeEntryUnit(unit),
         )),

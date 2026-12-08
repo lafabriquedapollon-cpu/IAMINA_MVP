@@ -108,8 +108,8 @@ double? d22AdjustedGlucose(double? reading, String unit, int direction) {
 }
 
 /// AURA: a single numeric editor above an illustrative arc, with step buttons.
-/// Web uses a passive arc and one keyboard stop for numeric editing; native
-/// retains its existing direct-touch interaction.
+/// Web offers a pointer-only arc; the numeric editor remains the keyboard
+/// stop and exact step buttons remain available to assistive technology.
 class GlucoseHalfDialInput extends StatelessWidget {
   const GlucoseHalfDialInput({
     super.key,
@@ -146,7 +146,18 @@ class GlucoseHalfDialInput extends StatelessWidget {
           ? (mg / 18.0).toStringAsFixed(1)
           : mg.round().toString();
 
+  // Web ownership is limited to the visible track plus 8px margin.
+  // Use the same geometry for the initial hit and subsequent moves.
+  static bool _webArcContains(Offset point, Size size) {
+    final center = Offset(size.width / 2, size.height - 18);
+    final radius = math.min(size.width / 2 - 30, size.height - 35);
+    final rel = point - center;
+    return radius > 0 && rel.dy <= 16 &&
+        (rel.distance - radius).abs() <= 24;
+  }
+
   void _selectArc(Offset localPoint, Size size) {
+    if (kIsWeb && !_webArcContains(localPoint, size)) return;
     final center = Offset(size.width / 2, size.height - 18);
     final rel = localPoint - center;
     final radius = math.min(size.width / 2 - 30, size.height - 35);
@@ -162,7 +173,9 @@ class GlucoseHalfDialInput extends StatelessWidget {
     final mg = d22DialMgdlForFraction(fraction).roundToDouble();
     // Update just the reading. Firing a platform haptic on *every* pixel
     // move slows iOS Safari down and can break finger tracking.
-    if (mg != valueMgdl) onValueSelected(mg);
+    // The Web parent checks the live value, so a rapid return to the
+    // build-captured reading cannot be dropped.
+    if (kIsWeb || mg != valueMgdl) onValueSelected(mg);
   }
 
   @override
@@ -375,11 +388,16 @@ class GlucoseHalfDialInput extends StatelessWidget {
             ),
           );
           if (kIsWeb) {
-            // Passive, redundant illustration: no extra focus or gesture
-            // recognizer; scrolling and text input retain normal ownership.
+            // Pointer-only: no additional focus or semantics node.
+            // Outside the annulus, the enclosing ScrollView owns gestures.
             return Center(child: SizedBox(
+              key: const Key('glucose-half-dial-gesture'),
               width: size.width, height: size.height,
-              child: IgnorePointer(child: ExcludeSemantics(child: painter)),
+              child: _DialPointerSurface(
+                key: const Key('glucose-half-dial-touch-surface'),
+                onPoint: (point) => _selectArc(point, size),
+                child: ExcludeSemantics(child: painter),
+              ),
             ));
           }
           return Center(
@@ -452,9 +470,9 @@ class GlucoseHalfDialInput extends StatelessWidget {
         const SizedBox(height: 13),
         Text(
           kIsWeb ? _copy(context,
-            'Saisis le nombre, utilise −/+ ou les flèches ↑/↓ du clavier.',
-            'Enter the number, use −/+ or the keyboard ↑/↓ arrows.',
-            'أدخل الرقم أو استخدم −/+ أو سهمي لوحة المفاتيح ↑/↓.',
+            'Touche ou glisse sur l’arc, saisis le nombre ou utilise −/+ et ↑/↓.',
+            'Tap or drag the arc, enter the number, or use −/+ and ↑/↓.',
+            'المس القوس أو حرّك المؤشر عليه، أو أدخل الرقم أو استخدم −/+ والسهمين ↑/↓.',
           ) : _copy(context,
             'Glisse sur l’arc, utilise −/+ ou touche le nombre.',
             'Drag the arc, use −/+ or tap the number.',
@@ -576,6 +594,7 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
 
   @override
   bool hitTest(Offset position) {
+    if (kIsWeb) return GlucoseHalfDialInput._webArcContains(position, hitSize);
     final center = Offset(hitSize.width / 2, hitSize.height - 18);
     final radius = math.min(hitSize.width / 2 - 30, hitSize.height - 35);
     final rel = position - center;
