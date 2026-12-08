@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 0
       - name: Attest unchanged product and existing fixture
         shell: bash
         env:
@@ -62,5 +62,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker inspect --format '{{.Config.Image}}' "$FIXTURE_CONTAINER")" = postgres:16-alpine
+          test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$FIXTURE_CONTAINER")" = 1
+          docker port "$FIXTURE_CONTAINER" 5432/tcp | grep -Eq ":${IAMINA_FIXTURE_PORT}$"
+          export FIXTURE_SERVER_ADDR="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$FIXTURE_CONTAINER")"
           python qualification/d1/pg_restore_django.py | tee "$RUNNER_TEMP/d1-django-restore.log"
           grep -qx DJANGO_SCHEMA_RESTORE_PASS "$RUNNER_TEMP/d1-django-restore.log"

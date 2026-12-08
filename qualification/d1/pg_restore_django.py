@@ -4,6 +4,7 @@ No clinical data, HTTP server, external database, production credentials or admi
 The earlier independent two-table restore proof remains unchanged.
 """
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -42,6 +43,8 @@ def run():
     require(not (ROOT / ".env").exists() and not (BACKEND / ".env").exists(), "Unexpected .env")
     port = int(os.environ["IAMINA_FIXTURE_PORT"])
     require(1024 <= port <= 65535, "Invalid isolated service port")
+    service_ip = ipaddress.ip_address(os.environ["FIXTURE_SERVER_ADDR"])
+    require(service_ip.version == 4 and service_ip.is_private and not service_ip.is_loopback, "Invalid container address")
     for n in ("pg_dump", "pg_restore"):
         require((BIN / n).is_file(), "PostgreSQL 16 tools missing")
     base_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV") if k in os.environ}
@@ -73,13 +76,13 @@ def run():
         return c
 
     def read(db, statement, args=None):
-        with connect(db) as c:
-            try:
-                with c.cursor() as cur:
-                    cur.execute(statement, args)
-                    return cur.fetchall()
-            finally:
-                c.close()
+        c = connect(db)
+        try:
+            with c.cursor() as cur:
+                cur.execute(statement, args)
+                return cur.fetchall()
+        finally:
+            c.close()
 
     def admin_create(db):
         require(db in (SOURCE, DEST), "Unexpected destination")
@@ -130,8 +133,8 @@ def run():
         finally:
             c.close()
 
-    addr, db, role, version = read("postgres", "SELECT host(inet_server_addr()),current_database(),current_user,current_setting('server_version_num')")[0]
-    check("isolated_service_identity", addr == "127.0.0.1" and db == "postgres" and role == OWNER and 160000 <= int(version) < 170000)
+    addr, server_port, db, role, version = read("postgres", "SELECT host(inet_server_addr()),inet_server_port(),current_database(),current_user,current_setting('server_version_num')")[0]
+    check("isolated_service_identity", addr == str(service_ip) and server_port == 5432 and db == "postgres" and role == OWNER and 160000 <= int(version) < 170000)
     check("dump_tools_pg16", pg("pg_dump", "--version").startswith("pg_dump (PostgreSQL) 16."))
     admin_create(SOURCE)
     admin_create(DEST)
