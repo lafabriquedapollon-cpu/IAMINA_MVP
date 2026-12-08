@@ -29,6 +29,8 @@ class _Fixture extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      theme: ThemeData(fontFamily: ar ? 'NotoSansArabic' : 'Inter',
+        fontFamilyFallback: const ['Roboto', 'NotoSansArabic', 'NotoSansSymbols', 'NotoSansSymbols2']),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
           textScaler: TextScaler.linear(large ? 2 : 1),

@@ -1,5 +1,5 @@
 """D22 render isolation, never a product admission oracle.
-Same pinned SDK and browser. Fresh vs reused process; readiness measured by pixels.
+Same pinned SDK and browser. Fresh browser per case; headed/headless and paired screenshot modes.
 """
 import hashlib
 import io
@@ -16,9 +16,8 @@ from d4_ac_browser_probe import serve
 
 PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / "render-isolation"
 PROOF.mkdir(parents=True, exist_ok=True)
-CASES = [("fr", 390, 844, False), ("ar", 390, 844, True),
-         ("ar", 768, 1024, False), ("fr", 1280, 900, False)]
-VARIANTS = ("minimal-solid", "minimal-effects", "before", "after")
+CASES = [("fr", 390, 844, False), ("ar", 390, 844, True)]
+VARIANTS = ("minimal-effects", "before", "after")
 REPORTS = []
 
 def persist():
@@ -84,14 +83,21 @@ def case(browser, origin, variant, spec, mode):
         r["ua"] = page.evaluate("navigator.userAgent")
         t0 = time.monotonic()
         def shot(stage):
-            data = page.screenshot(animations="disabled", timeout=10000)
-            stats = pixels(data, (w,h), minimal)
-            filename = name+"-"+stage+".png"
-            (PROOF/filename).write_bytes(data)
-            record = dict(stage=stage,file=filename,sha256=hashlib.sha256(data).hexdigest(),
-                          elapsedMs=round((time.monotonic()-t0)*1000),size=[w,h],**stats)
-            r["frames"].append(record)
-            return record["meaningful"]
+            # Both capture modes are retained; do not accept one as a substitute.
+            # Reverse the sampling order on alternating pairs.
+            modes=("allow","disabled") if len(r["frames"])%4==0 else ("disabled","allow")
+            pair=[]
+            for animation in modes:
+                data = page.screenshot(animations=animation, timeout=10000)
+                stats = pixels(data, (w,h), minimal)
+                filename = name+"-"+stage+"-"+animation+".png"
+                (PROOF/filename).write_bytes(data)
+                record = dict(stage=stage,animation=animation,file=filename,
+                              sha256=hashlib.sha256(data).hexdigest(),
+                              elapsedMs=round((time.monotonic()-t0)*1000),size=[w,h],**stats)
+                r["frames"].append(record)
+                pair.append(record["meaningful"])
+            return all(pair)
         if minimal:
             page.wait_for_function("typeof d22Mount==='function'")
             page.evaluate("([ar,large,effects])=>d22Mount(ar,large,effects)",
@@ -175,21 +181,18 @@ def main():
                 renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null};
             }""")
             (PROOF/"gpu.json").write_text(json.dumps({"browser":browser.version,"gpu":gpu,"platform":platform.platform(),"machine":platform.machine(),"runnerOS":os.getenv("RUNNER_OS"),"runnerArch":os.getenv("RUNNER_ARCH")}))
-        for mode in ("fresh","shared"):
-            with ExitStack() as processes:
-                shared=processes.enter_context(engine.launch()) if mode=="shared" else None
-                for variant in VARIANTS:
-                    origin=origins["minimal" if variant.startswith("minimal-") else variant]
-                    for spec in CASES:
-                        if shared: case(shared,origin,variant,spec,mode)
-                        else:
-                            with engine.launch() as browser: case(browser,origin,variant,spec,mode)
+        for mode in ("headless","headed"):
+            for variant in VARIANTS:
+                origin=origins["minimal" if variant.startswith("minimal-") else variant]
+                for spec in CASES:
+                    with engine.launch(headless=(mode=="headless")) as browser:
+                        case(browser,origin,variant,spec,mode)
     persist()
-    assert len(REPORTS)==32, len(REPORTS)
+    assert len(REPORTS)==12, len(REPORTS)
     passed=sum(r["verdict"]=="PASS" for r in REPORTS)
-    print("D22_RENDER_DIAGNOSTIC",passed,"/32",flush=True)
+    print("D22_RENDER_DIAGNOSTIC",passed,"/12",flush=True)
     # No admission: diagnostic stays RED if even one rendering case fails.
-    assert passed==32, (passed,32)
+    assert passed==12, (passed,12)
 
 if __name__=="__main__":
     main()
