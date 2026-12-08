@@ -1,4 +1,4 @@
-name: IAMINA D22 focused Flutter capture contrast
+name: IAMINA D22 language scale and engine raster contrast
 on:
   push:
     branches: [integration/conv03-coverage-d4-r2]
@@ -97,15 +97,15 @@ jobs:
         run: |
           set -euo pipefail
           git show "$GITHUB_SHA:frontend/tool/d22_canvaskit_minimal.dart" > tool/d22_canvaskit_minimal.dart
-          test "$(git hash-object tool/d22_canvaskit_minimal.dart)" = 8156b4f035203f2381929f89667e54fff94e0c30
+          test "$(git hash-object tool/d22_canvaskit_minimal.dart)" = f00ede9ac3b3245aa36657970263c516e1c9a608
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d22_canvaskit_minimal.dart --output="$RUNNER_TEMP/d22-minimal"
           git show "$GITHUB_SHA:frontend/tool/d22_canvaskit_isolation.py" > "$RUNNER_TEMP/d22-canvaskit-isolation.py"
-          test "$(git hash-object "$RUNNER_TEMP/d22-canvaskit-isolation.py")" = 6feb48f148bfbf17d159e3cd82d6c469ec025b06
+          test "$(git hash-object "$RUNNER_TEMP/d22-canvaskit-isolation.py")" = 2b0b2c675cf1eb088e2e622c80e06cd72b8ae23e
           python3 -m py_compile "$RUNNER_TEMP/d22-canvaskit-isolation.py"
           for variant in d22-minimal d4-ac-before d4-ac-after; do
             find "$RUNNER_TEMP/$variant/canvaskit" -type f -exec sha256sum {} + > "$RUNNER_TEMP/d4-ac-browser-proof/$variant-canvaskit.sha256"
           done
-      - name: "Focused fresh WebKit: headed/headless and paired captures"
+      - name: "Cross language and text scale; compare engine raster"
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -115,7 +115,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d22-flutter-capture-contrast-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d22-language-scale-raster-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
           path: ${{ runner.temp }}/d4-ac-browser-proof/
           if-no-files-found: error
           retention-days: 14

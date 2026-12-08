@@ -1,6 +1,8 @@
 // Diagnostic-only: independent of application/domain/database code.
+import 'dart:convert';
 import 'dart:js_interop';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, ImageByteFormat;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
@@ -8,12 +10,33 @@ import 'package:flutter/semantics.dart';
 external set _mount(JSFunction fn);
 @JS('d22Ready')
 external set _ready(JSFunction fn);
+@JS('d22Raster')
+external set _raster(JSFunction fn);
+final _rasterKey = GlobalKey();
 bool _paintReady = false;
 SemanticsHandle? _semantics;
+
+// Separate engine-side readback after browser captures; never used to mask a
+// blank browser frame or to qualify the actual product.
+Future<String> _readRaster() async {
+  final boundary = _rasterKey.currentContext?.findRenderObject();
+  if (boundary is! RenderRepaintBoundary || !_paintReady) {
+    throw StateError('Fixture boundary unavailable');
+  }
+  final image = await boundary.toImage(pixelRatio: 1);
+  try {
+    final data = await image.toByteData(format: ImageByteFormat.png);
+    if (data == null) throw StateError('PNG readback unavailable');
+    return base64Encode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+  } finally {
+    image.dispose();
+  }
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   _ready = (() => _paintReady.toJS).toJS;
+  _raster = (() => _readRaster().then((value) => value.toJS).toJS).toJS;
   _mount = ((JSBoolean ar, JSBoolean large, JSBoolean effects) {
     _paintReady = false;
     _semantics ??= SemanticsBinding.instance.ensureSemantics();
@@ -45,7 +68,9 @@ class _Fixture extends StatelessWidget {
         body: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
-            child: Column(
+            child: RepaintBoundary(
+              key: _rasterKey,
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: 48, child: ColoredBox(color: Color(0xff19756e))),
@@ -69,6 +94,7 @@ class _Fixture extends StatelessWidget {
                   )),
                 ] else const SizedBox(height: 100, child: ColoredBox(color: Color(0xff19756e))),
               ],
+              ),
             ),
           ),
         ),

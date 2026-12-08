@@ -1,6 +1,7 @@
 """D22 render isolation, never a product admission oracle.
-Same pinned SDK and browser. Fresh browser per case; headed/headless and paired screenshot modes.
+Same pinned SDK and browser. Fresh browser per case; crossed language/text scale and engine readback.
 """
+import base64
 import hashlib
 import io
 import json
@@ -16,8 +17,8 @@ from d4_ac_browser_probe import serve
 
 PROOF = Path(os.environ["RUNNER_TEMP"]) / "d4-ac-browser-proof" / "render-isolation"
 PROOF.mkdir(parents=True, exist_ok=True)
-CASES = [("fr", 390, 844, False), ("ar", 390, 844, True)]
-VARIANTS = ("minimal-effects", "before", "after")
+CASES = [(lang, 390, 844, large) for lang in ("fr", "ar") for large in (False, True)]
+VARIANTS = ("minimal-solid", "minimal-effects", "before", "after")
 REPORTS = []
 
 def persist():
@@ -142,11 +143,28 @@ def case(browser, origin, variant, spec, mode):
             assert db["a"]["calls"]==db["b"]["calls"]==0 and not db["a"]["rows"] and not db["b"]["rows"],db
         page.wait_for_timeout(2000)
         r["settled"]=shot("settled")
+        # Record browser verdict first. Internal raster is independent evidence.
+        if minimal:
+            try:
+                encoded=page.evaluate("""() => Promise.race([
+                  d22Raster(), new Promise((_,reject)=>setTimeout(()=>reject(new Error('raster timeout')),10000))
+                ])""")
+                data=base64.b64decode(encoded, validate=True)
+                f=name+"-engine-raster.png"
+                (PROOF/f).write_bytes(data)
+                with Image.open(io.BytesIO(data)) as im:
+                    size=im.size
+                stats=pixels(data,size,True)
+                r["internalRaster"]=dict(file=f,sha256=hashlib.sha256(data).hexdigest(),
+                    size=list(size),**stats)
+            except Exception as exc:
+                r["internalRaster"]={"exception":repr(exc)}
         r["webglEvents"]=page.evaluate("window.__d22GlEvents")
         assert isinstance(r["webglEvents"], list), "WebGL observer lost"
         if not minimal: r["flutterErrors"]=page.evaluate("JSON.parse(d4Ui()).errors")
         badgl=any(e["type"]!="webglcontextrestored" for e in r["webglEvents"])
-        if r["ready"] and r["settled"] and not badgl and not any(r.get(k) for k in
+        raster_ok = not minimal or r.get("internalRaster",{}).get("meaningful") is True
+        if r["ready"] and r["settled"] and raster_ok and not badgl and not any(r.get(k) for k in
             ("blocked","pageErrors","consoleErrors","crashes","downloads","flutterErrors")):
             r["verdict"]="PASS"
     except Exception as exc:
@@ -181,18 +199,17 @@ def main():
                 renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null};
             }""")
             (PROOF/"gpu.json").write_text(json.dumps({"browser":browser.version,"gpu":gpu,"platform":platform.platform(),"machine":platform.machine(),"runnerOS":os.getenv("RUNNER_OS"),"runnerArch":os.getenv("RUNNER_ARCH")}))
-        for mode in ("headless","headed"):
-            for variant in VARIANTS:
-                origin=origins["minimal" if variant.startswith("minimal-") else variant]
-                for spec in CASES:
-                    with engine.launch(headless=(mode=="headless")) as browser:
-                        case(browser,origin,variant,spec,mode)
+        for variant in VARIANTS:
+            origin=origins["minimal" if variant.startswith("minimal-") else variant]
+            for spec in CASES:
+                with engine.launch(headless=True) as browser:
+                    case(browser,origin,variant,spec,"headless")
     persist()
-    assert len(REPORTS)==12, len(REPORTS)
+    assert len(REPORTS)==16, len(REPORTS)
     passed=sum(r["verdict"]=="PASS" for r in REPORTS)
-    print("D22_RENDER_DIAGNOSTIC",passed,"/12",flush=True)
+    print("D22_RENDER_DIAGNOSTIC",passed,"/16",flush=True)
     # No admission: diagnostic stays RED if even one rendering case fails.
-    assert passed==12, (passed,12)
+    assert passed==16, (passed,16)
 
 if __name__=="__main__":
     main()
