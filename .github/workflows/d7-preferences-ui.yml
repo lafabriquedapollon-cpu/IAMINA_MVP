@@ -1,4 +1,4 @@
-name: D7 preference UI four-case targeted diagnostic
+name: D7 preferences exact packaging candidate reattestation
 on:
   push:
     branches: [qa/d7-preferences-ui]
@@ -12,18 +12,16 @@ jobs:
         include:
           - engine: chromium
             runner: ubuntu-24.04
-          - engine: webkit
-            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      EXPECTED_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+      EXPECTED_SHA: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
       D7_ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          ref: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
           fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -348,6 +346,7 @@ jobs:
           cat > frontend/tool/d7_route_probe.py <<'PY'
           """Real product router and shell, synthetic auth only; text scale 100/200%."""
           import hashlib
+          import subprocess
           import base64
           import tempfile
           import traceback
@@ -517,6 +516,7 @@ jobs:
                   before=page.evaluate("d7Read().then(JSON.parse)")
                   assert len(before["rows"])==1 and before["logs"]==0
                   result["initial"]=initial
+                  assert initial["subtitles"]["profile-iamina-section"]["text"]==("Langue et pays" if locale=="fr" else "اللغة والبلد"),initial
                   # Layout oracle, not just a successful tap. Check actual rendered paragraphs.
                   if large:
                       assert set(initial["subtitles"]) == set(SECTIONS), initial
@@ -648,6 +648,10 @@ jobs:
                   return exercise(None,origin,locale,1280,900,False,zoom_context=ctx)
           
           def main():
+              links=json.loads(subprocess.check_output(["ip","-j","link","show"]))
+              r4=subprocess.check_output(["ip","route","show"],text=True);r6=subprocess.check_output(["ip","-6","route","show"],text=True)
+              assert {x["ifname"] for x in links}=={"lo"} and not r4.strip() and not r6.strip()
+              (PROOF/"network.json").write_text(json.dumps({"interfaces":links,"routes4":r4,"routes6":r6}))
               results=[]
               handler=partial(http.server.SimpleHTTPRequestHandler,directory=os.environ["D7_WEB"])
               with http.server.ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
@@ -658,9 +662,9 @@ jobs:
                       with sync_playwright() as pw:
                           browser=getattr(pw,ENGINE).launch()
                           try:
-                              cases=[(1280,900,True)] if ENGINE=="chromium" else [(390,844,True),(430,932,True),(1280,900,True)]
+                              cases=[(390,844,True),(768,1024,True),(1280,900,False)]
                               for w,h,large in cases:
-                                  for locale in ("ar",):
+                                  for locale in ("fr","ar"):
                                       r=exercise(browser,origin,locale,w,h,large)
                                       results.append(r)
                                       print(r["caseId"],r["result"],r.get("error",""),flush=True)
@@ -670,7 +674,7 @@ jobs:
                       server.shutdown()
                       thread.join()
               (PROOF/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-              expected=1 if ENGINE=="chromium" else 3
+              expected=6
               assert len(results)==expected and all(r["result"]=="PASS" and r["medicalUnchanged"] for r in results)
               seen=set()
               for r in results:
@@ -694,7 +698,8 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
-          git diff --exit-code -- pubspec.lock
+          flutter gen-l10n
+          git diff --exit-code -- pubspec.lock lib/l10n
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d7_route_probe.dart --output="$RUNNER_TEMP/d7-route"
       - name: Install pinned browser harness
         run: |
@@ -715,12 +720,12 @@ jobs:
         env:
           D7_WEB: ${{ runner.temp }}/d7-route
         run: |
-          "$RUNNER_TEMP/d7-venv/bin/python" frontend/tool/d7_route_probe.py
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" D7_WEB="$4" EXPECTED_SHA="$5" D7_ENGINE=chromium "$3/d7-venv/bin/python" "$6"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$D7_WEB" "$EXPECTED_SHA" "$PWD/frontend/tool/d7_route_probe.py"
       - name: Preserve evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-preferences-ui-targeted-${{ matrix.engine }}-0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          name: d7-preferences-ui-targeted-${{ matrix.engine }}-17c5f2089e2dbca958d0c47d740b0722c7ae7c23
           path: ${{ runner.temp }}/d7-route-proof/
           if-no-files-found: error
           retention-days: 14
