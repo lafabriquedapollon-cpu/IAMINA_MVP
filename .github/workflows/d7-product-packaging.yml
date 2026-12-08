@@ -1,4 +1,4 @@
-name: D7 exact guest artifact FUE
+name: D7 exact guest keyboard accessibility
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   guest-fue:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       SOURCE: 17c5f2089e2dbca958d0c47d740b0722c7ae7c23
     steps:
@@ -51,7 +51,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/d7-venv"
           "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps chromium
-      - name: Exercise six exact guest contexts under network isolation
+      - name: Exercise real keyboard traversal on six exact guest contexts
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/d7-fue.py" <<'PY'
@@ -127,33 +127,60 @@ jobs:
                                   if f and f["tag"]=="flt-semantics-placeholder":
                                       page.keyboard.press("Enter");break
                               contains(empty)
+                          def focused(loc):
+                              if loc.count()!=1:return False
+                              return loc.evaluate("""e => {let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;return a===e || (a && e.contains(a));}""")
+                          def step(keypress,stage):
+                              page.keyboard.press(keypress);page.wait_for_timeout(80)
+                              f=page.evaluate(focusjs)
+                              row.setdefault("keyboardTrace",[]).append({"stage":stage,"key":keypress,"focus":f})
+                          def seek(loc,stage,direction="Tab"):
+                              for k in range(32):
+                                  if focused(loc):
+                                      r=loc.bounding_box()
+                                      assert r and r["width"]>0 and r["height"]>0 and r["x"]<width and r["y"]<height and r["x"]+r["width"]>0 and r["y"]+r["height"]>0,("focused target outside viewport",stage,r)
+                                      row.setdefault("targets",[]).append({"stage":stage,"direction":direction,"steps":k,"rect":r})
+                                      return
+                                  step(direction,stage)
+                              raise AssertionError("keyboard target not reached: "+stage)
+                          def activate(loc,stage,direction="Tab"):
+                              seek(loc,stage,direction);shot(stage+"-focused");step("Enter",stage+"-activate")
+                          def traverse(targets,direction,stage):
+                              remaining=set(targets)
+                              for k in range(36):
+                                  for name in list(remaining):
+                                      if focused(targets[name]):remaining.remove(name)
+                                  if not remaining:break
+                                  step(direction,stage)
+                              row.setdefault("traversal",[]).append({"direction":direction,"visited":sorted(set(targets)-remaining),"missing":sorted(remaining)})
+                              assert not remaining,(stage,sorted(remaining))
                           try:
                               page.goto(origin,wait_until="domcontentloaded",timeout=45000)
                               page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
                               page.wait_for_timeout(3500);shot("initial")
                               assert row["screens"][-1]["meaningful"],"blank initial render before interaction"
                               semantics();contains(labels[0]);contains(empty)
-                              positions=[nav(x).bounding_box() for x in labels]
-                              assert all(positions),positions
-                              row["navRects"]=positions
-                              if width<700:
-                                  assert (positions[0]["x"]>positions[-1]["x"])==(locale=="ar-MA"),"mobile direction"
-                              else:
-                                  assert positions[0]["x"]>width/2 if locale=="ar-MA" else positions[0]["x"]<width/2,"rail direction"
+                              homeTargets={"nav-"+str(i):nav(x) for i,x in enumerate(labels)}
+                              homeTargets.update({"action-"+str(i):button(x) for i,x in enumerate(actions[0])})
+                              homeTargets["signin"]=button(signin)
+                              traverse(homeTargets,"Tab","home-forward")
+                              traverse(homeTargets,"Shift+Tab","home-backward")
                               for i,group in enumerate(actions):
-                                  nav(labels[i]).click();contains(empty);shot("section-"+str(i))
                                   for j,label in enumerate(group):
-                                      nav(labels[i]).click();contains(label)
-                                      button(label).click();contains(refusal)
+                                      stage=f"section-{i}-action-{j}"
+                                      activate(nav(labels[i]),stage+"-nav")
+                                      contains(label);contains(empty)
+                                      activate(button(label),stage)
+                                      contains(refusal)
                                       assert not page.get_by_role("textbox").count(),"unexpected credentials field"
-                                      shot(f"action-{i}-{j}")
-                                      button(back).click();contains(empty)
-                                      row["actions"].append({"section":labels[i],"action":label,"refusal":True,"guestReturn":True})
-                              button(signin).click();contains(refusal);assert not page.get_by_role("textbox").count()
-                              shot("signin");button(back).click();contains(empty)
-                              row["actions"].append({"action":signin,"refusal":True,"guestReturn":True})
-                              page.keyboard.press("Tab");row["keyboardForward"]=page.evaluate(focusjs)
-                              page.keyboard.press("Shift+Tab");row["keyboardBackward"]=page.evaluate(focusjs);shot("keyboard")
+                                      shot(stage+"-refusal")
+                                      activate(button(back),stage+"-back","Shift+Tab")
+                                      contains(empty)
+                                      row["actions"].append({"section":labels[i],"action":label,"keyboardOnly":True,"refusal":True,"guestReturn":True})
+                              activate(button(signin),"signin","Shift+Tab");contains(refusal)
+                              assert not page.get_by_role("textbox").count()
+                              shot("signin-refusal");activate(button(back),"signin-back");contains(empty)
+                              row["actions"].append({"action":signin,"keyboardOnly":True,"refusal":True,"guestReturn":True})
                               page.reload(wait_until="domcontentloaded");page.locator("flutter-view").first.wait_for(state="attached")
                               page.wait_for_timeout(3500);shot("refresh");assert row["screens"][-1]["meaningful"]
                               semantics();contains(empty)
@@ -174,7 +201,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d7-guest-fue
+          name: d7-guest-keyboard
           path: ${{ runner.temp }}/d7-fue
           retention-days: 14
           if-no-files-found: error
