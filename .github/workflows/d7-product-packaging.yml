@@ -1,4 +1,4 @@
-name: D7 isolated CanvasKit causal startup diagnostic
+name: D7 isolated CanvasKit keyboard trigger replication
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -143,7 +143,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/d7-venv"
           "$RUNNER_TEMP/d7-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d7-venv/bin/python" -m playwright install --with-deps webkit
-      - name: Compare four independent startup interventions in fresh WebKit processes
+      - name: Replicate first Tab versus placeholder focus on minimal fixture
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/d7-causal.py" <<'PY'
@@ -176,17 +176,17 @@ jobs:
                 nodes.push({tag:e.localName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),rect:[r.x,r.y,r.width,r.height]});
               }
             }
-            return {ready:document.readyState,visibility:document.visibilityState,firstFrame:window.d7FirstFrameCount??null,nodes,glEvents:window.__d7GlEvents??[],t:performance.now()};
+            return {ready:document.readyState,visibility:document.visibilityState,firstFrame:window.d7FirstFrameCount??null,nodes,events:window.__d7Events,t:performance.now(),hasFocus:document.hasFocus()};
           }"""
           with sync_playwright() as pw:
-              for variant in ("minimal","guest"):
+              for variant in ("minimal",):
                   root=p/("d7-"+variant+"-package")
                   server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
                   threading.Thread(target=server.serve_forever,daemon=True).start()
                   origin=f"http://127.0.0.1:{server.server_port}"
                   try:
-                      for arm in ("passive","pointer-move","tab-only","tab-enter"):
-                          row={"variant":variant,"arm":arm,"source":os.environ["SOURCE"],"viewport":[390,844],"locale":"fr-FR","frames":[],"focusTrace":[],"blocked":[],"pageErrors":[],"requestFailures":[],"httpErrors":[],"console":[],"harnessErrors":[],"activation":"not attempted","collectionComplete":False}
+                      for rep,arm in ((1,"passive"),(1,"first-tab"),(1,"progressive-tab"),(1,"pointer-move"),(2,"pointer-move"),(2,"progressive-tab"),(2,"first-tab"),(2,"passive")):
+                          row={"variant":variant,"arm":arm,"rep":rep,"source":os.environ["SOURCE"],"viewport":[390,844],"locale":"fr-FR","frames":[],"focusTrace":[],"blocked":[],"pageErrors":[],"requestFailures":[],"httpErrors":[],"console":[],"harnessErrors":[],"activation":"not attempted","collectionComplete":False}
                           results.append(row);persist()
                           browser=None;ctx=None
                           try:
@@ -203,9 +203,18 @@ jobs:
                               page.on("console",lambda m:row["console"].append({"type":m.type,"text":m.text}))
                               page.on("requestfailed",lambda r:row["requestFailures"].append({"url":r.url.split("?")[0],"error":r.failure}))
                               page.on("response",lambda r:row["httpErrors"].append({"url":r.url.split("?")[0],"status":r.status}) if r.status>=400 else None)
-                              page.add_init_script("""() => {window.__d7GlEvents=[];for(const type of ['webglcontextlost','webglcontextrestored','webglcontextcreationerror'])window.addEventListener(type,e=>window.__d7GlEvents.push({type,t:performance.now(),message:e.statusMessage??null}),true);}""")
+                              page.add_init_script("""(() => {
+                                const events=[];window.__d7Events=events;
+                                const types=['webglcontextlost','webglcontextrestored','webglcontextcreationerror','focus','blur','focusin','focusout','visibilitychange','pageshow','pagehide','resize','keydown','keyup','pointermove'];
+                                for(const type of types)window.addEventListener(type,e=>{
+                                  if(events.length<2000)events.push({type,t:performance.now(),tag:e.target?.localName??null,label:e.target?.getAttribute?.('aria-label')??null,key:e.key??null,trusted:e.isTrusted,message:e.statusMessage??null});
+                                },true);
+                                window.__d7ObserverReady=true;
+                              })();""")
                               page.goto(origin,wait_until="domcontentloaded",timeout=45000)
                               page.locator("flutter-view").first.wait_for(state="attached",timeout=30000)
+                              assert page.evaluate("window.__d7ObserverReady===true && Array.isArray(window.__d7Events)"),"observer not initialized"
+                              row["observerReady"]=True
                               t0=time.monotonic()
                               if variant=="minimal":page.wait_for_function("window.d7FirstFrameCount===1",timeout=15000)
                               def until(seconds):
@@ -213,7 +222,7 @@ jobs:
                                   if left>0:page.wait_for_timeout(left*1000)
                               def shot(stage):
                                   data=page.screenshot(animations="disabled",timeout=15000)
-                                  f=proof/(variant+"-"+arm+"-"+stage+".png");f.write_bytes(data)
+                                  f=proof/(str(rep)+"-"+variant+"-"+arm+"-"+stage+".png");f.write_bytes(data)
                                   with Image.open(io.BytesIO(data)) as im:
                                       rgb=im.convert("RGB");assert rgb.size==(390,844)
                                       hist=rgb.getcolors(maxcolors=390*844);assert hist is not None
@@ -232,41 +241,38 @@ jobs:
                               row["interventionStartMs"]=round((time.monotonic()-t0)*1000)
                               if arm=="pointer-move":
                                   page.mouse.move(190,400)
-                              elif arm in ("tab-only","tab-enter"):
-                                  for _ in range(12):
+                              elif arm in ("first-tab","progressive-tab"):
+                                  for i in range(1,13 if arm=="progressive-tab" else 2):
                                       page.keyboard.press("Tab")
                                       focus=page.evaluate(focus_js)
-                                      row["focusTrace"].append({"key":"Tab","focus":focus,"ms":round((time.monotonic()-t0)*1000)})
+                                      row["focusTrace"].append({"key":"Tab","index":i,"focus":focus,"ms":round((time.monotonic()-t0)*1000)})
+                                      page.wait_for_timeout(350)
+                                      shot(f"tab-{i:02d}")
                                       if focus and focus["tag"]=="flt-semantics-placeholder" and focus["label"]=="Enable accessibility":
                                           row["activation"]="placeholder focused only"
                                           break
-                                  else:row["activation"]="placeholder not reached"
-                              # Same observation point for every arm, before any Enter.
-                              until(11);shot("pre-enter-11s")
-                              if arm=="tab-enter" and row["activation"]=="placeholder focused only":
-                                  assert page.evaluate(focus_js).get("tag")=="flt-semantics-placeholder"
-                                  page.keyboard.press("Enter")
-                                  row["activation"]="real Tab/Enter"
-                                  row["focusTrace"].append({"key":"Enter","focus":page.evaluate(focus_js),"ms":round((time.monotonic()-t0)*1000)})
-                              until(13);shot("post-13s")
                               until(18);shot("post-18s")
+                              until(22);shot("post-22s")
                               row["ariaSnapshot"]=page.locator("body").aria_snapshot(timeout=5000)[:18000]
-                              row["collectionComplete"]=len(row["frames"])==5
+                              row["events"]=page.evaluate("window.__d7Events")
+                              assert isinstance(row["events"],list)
+                              row["collectionComplete"]=len(row["frames"])==4+len(row["focusTrace"])
                               row["initialMeaningful"]=all(f["stats"]["meaningful"] for f in row["frames"][:2])
-                              row["preEnterMeaningful"]=row["frames"][2]["stats"]["meaningful"]
+                              row["firstMeaningfulStage"]=next((f["stage"] for f in row["frames"] if f["stats"]["meaningful"]),None)
                               row["postMeaningful"]=all(f["stats"]["meaningful"] for f in row["frames"][-2:])
-                              row["semanticsObserved"]=("Rendu synthétique 126" if variant=="minimal" else "Aucune donnée personnelle affichée.") in row["ariaSnapshot"]
+                              row["semanticsObserved"]="Rendu synthétique 126" in row["ariaSnapshot"]
                           except Exception as e:row["harnessErrors"].append(repr(e))
                           finally:
                               if ctx:ctx.close()
                               if browser:browser.close()
                               persist()
-                              print("D7_CAUSAL_CASE",variant,arm,row.get("initialMeaningful"),row.get("preEnterMeaningful"),row.get("postMeaningful"),row["activation"],flush=True)
+                              print("D7_TRIGGER_CASE",rep,arm,row.get("firstMeaningfulStage"),row.get("postMeaningful"),row["activation"],flush=True)
                   finally:server.shutdown();server.server_close()
           assert len(results)==8 and all(r["collectionComplete"] for r in results),"incomplete causal collection"
           assert not any(r["blocked"] for r in results),"network policy violation"
           assert not any(r["harnessErrors"] for r in results),"harness errors"
-          print("D7_CAUSAL_COLLECTION_ONLY",len(results),"/8",flush=True)
+          assert all(r.get("observerReady") for r in results),"observer missing"
+          print("D7_TRIGGER_COLLECTION_ONLY",len(results),"/8",flush=True)
           PY
           "$RUNNER_TEMP/d7-venv/bin/python" -m py_compile "$RUNNER_TEMP/d7-causal.py"
           sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY HOME="$2" RUNNER_TEMP="$3" SOURCE="$4" "$3/d7-venv/bin/python" "$3/d7-causal.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP" "$SOURCE"
