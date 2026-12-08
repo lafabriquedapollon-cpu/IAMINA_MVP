@@ -522,7 +522,7 @@ class AppLocalizationsFr extends AppLocalizations {
       'Choisissez la langue de l’application.';
 
   @override
-  String get onboardingChooseCountry => 'Dans quel pays utilisez-vous IAmina ?';
+  String get onboardingChooseCountry => 'Dans quel pays utilisez-vous IAmina ?';
 
   @override
   String get onboardingChooseTone => 'Quel ton préférez-vous ?';
