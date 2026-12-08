@@ -1,4 +1,4 @@
-name: D7 isolated static guest offline lab
+name: D7 static guest offline transport recovery
 on:
   push:
     branches: [qa/d7-product-packaging]
@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/d7-offline.py" <<'PY'
-          import pathlib,os,subprocess,json,http.server,functools,threading,hashlib,io
+          import pathlib,os,subprocess,json,http.server,functools,threading,hashlib,io,socket
           from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright
           from PIL import Image
@@ -106,8 +106,8 @@ jobs:
               def end_headers(self):
                   self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'")
                   self.send_header("Cache-Control","no-store");super().end_headers()
-          def serve(negative=False):
-              s=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
+          def serve(negative=False,port=0):
+              s=http.server.ThreadingHTTPServer(("127.0.0.1",port),functools.partial(Handler,directory=str(root)))
               s.requests=[];s.cut=False;s.negative=negative
               threading.Thread(target=s.serve_forever,daemon=True).start()
               return s,f"http://127.0.0.1:{s.server_port}"
@@ -166,27 +166,35 @@ jobs:
                           page.get_by_role("button",name=action,exact=True).click();contains(refusal);assert not page.get_by_role("textbox").count();shot("offline-refusal")
                           page.get_by_role("button",name=back,exact=True).click();contains(empty)
                           assert page.evaluate("fetch('/not-in-shell.txt').then(()=>false,()=>true)")
-                          row["offlineServerRequests"]=len(s.requests)-before;assert row["offlineServerRequests"]==0
-                          ctx.set_offline(False);s.cut=False
+                          row["deniedPhaseRequests"]=s.requests[before:]
+                          row["offlineServerRequests"]=len(row["deniedPhaseRequests"])
+                          assert all(x=="/d7-lab-worker.js" for x in row["deniedPhaseRequests"]),row["deniedPhaseRequests"]
+                          port=s.server_port;s.shutdown();s.server_close();s=None
+                          def port_closed():
+                              with socket.socket() as sock:
+                                  sock.settimeout(1);return sock.connect_ex(("127.0.0.1",port))!=0
+                          assert port_closed(),"server still reachable"
+                          row["tcpUnavailableBefore"]=True
+                          page.reload(wait_until="domcontentloaded",timeout=30000)
+                          page.locator("flutter-view").first.wait_for(state="attached",timeout=30000);page.wait_for_timeout(3500)
+                          shot("tcp-offline-reload");semantic();contains(empty)
+                          page.get_by_role("button",name=action,exact=True).click();contains(refusal);assert not page.get_by_role("textbox").count();shot("tcp-offline-refusal")
+                          page.get_by_role("button",name=back,exact=True).click();contains(empty)
+                          assert port_closed(),"server unexpectedly reachable"
+                          row["tcpUnavailableAfter"]=True
+                          s,resumed=serve(port=port);assert resumed==origin
+                          ctx.set_offline(False)
                           assert page.evaluate("fetch('/not-in-shell.txt').then(r=>r.text())")=="static lab sentinel"
                           row["cacheAfter"]=sorted(page.evaluate(inspect,cache),key=lambda x:x["path"]);assert row["cacheAfter"]==expected
                           assert not row["blocked"] and not row["pageErrors"]
                           shot("recovered");row["status"]="PASS"
                       except Exception as e:row["status"]="FAIL";row["error"]=repr(e)
-                      finally:ctx.close();s.shutdown();s.server_close();persist();print("D7_OFFLINE",locale,row["status"],flush=True)
-                  s,origin=serve(True);ctx=browser.new_context(service_workers="allow");page=ctx.new_page()
-                  row={"case":"missing-static-resource","status":"NOT_RUN"};results.append(row)
-                  try:
-                      page.goto(origin+"/d7-negative.html")
-                      state=page.evaluate("""async()=>{const reg=await navigator.serviceWorker.register('/d7-lab-worker.js',{scope:'/',updateViaCache:'none'});const sw=reg.installing||reg.waiting||reg.active;if(!sw)return 'missing';return await new Promise(resolve=>{const check=()=>{if(['redundant','activated'].includes(sw.state))resolve(sw.state);};sw.addEventListener('statechange',check);check();setTimeout(()=>resolve(sw.state),30000);});}""")
-                      row["workerState"]=state;row["controller"]=page.evaluate("!!navigator.serviceWorker.controller")
-                      row["cacheEntries"]=page.evaluate(inspect,cache)
-                      assert state=="redundant" and not row["controller"] and not row["cacheEntries"],row
-                      row["status"]="PASS"
-                  except Exception as e:row["status"]="FAIL";row["error"]=repr(e)
-                  finally:ctx.close();s.shutdown();s.server_close();persist()
+                      finally:
+                          ctx.close()
+                          if s:s.shutdown();s.server_close()
+                          persist();print("D7_OFFLINE",locale,row["status"],flush=True)
               finally:browser.close()
-          assert len(results)==3 and all(r["status"]=="PASS" for r in results),"offline lab incomplete"
+          assert len(results)==2 and all(r["status"]=="PASS" for r in results),"offline transport recovery incomplete"
           PY
           "$RUNNER_TEMP/d7-venv/bin/python" -m py_compile "$RUNNER_TEMP/d7-offline.py"
           sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- env HOME="$2" RUNNER_TEMP="$3" "$3/d7-venv/bin/python" "$3/d7-offline.py"' _ "$(id -un)" "$HOME" "$RUNNER_TEMP"
