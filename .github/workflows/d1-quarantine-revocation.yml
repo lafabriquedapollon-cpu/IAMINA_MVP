@@ -1,0 +1,98 @@
+name: IAMINA D1 quarantine revocation qualification
+on:
+  push:
+    branches: [qualification/d1-quarantine-revocation]
+permissions:
+  contents: read
+jobs:
+  quarantine-revocation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-r2-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6389/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - name: Attest source
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+          test "$(git rev-parse HEAD:backend/core/api/v1/auth.py)" = 2df734a536db04ae96f0c42bd5a25958df45b6f2
+          test "$(git rev-parse HEAD:backend/core/tests/test_e15_quarantine_logout.py)" = 926e8189ef8e30a38b8fbf2cdfba04cb50d46c41
+          diff -u <(printf '%s\n' .github/workflows/d1-quarantine-revocation.yml backend/core/api/v1/auth.py backend/core/tests/test_e15_quarantine_logout.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing requirements and report resolved versions
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m pip freeze
+      - name: Guard isolated database and validate schema
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci'
+          test ! -e ../.env
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_phase1_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('R2_PG16_ISOLATED_PASS')"
+          python manage.py check
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+      - name: Existing quarantine logout regression and legacy compatibility
+        run: |
+          set -euo pipefail
+          python -m pytest -q --tb=short -ra core/tests/test_e15_quarantine_logout.py core/tests/test_native_auth_lifecycle.py::test_logout_clears_session_through_django

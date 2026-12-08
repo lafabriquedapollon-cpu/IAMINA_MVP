@@ -15,7 +15,8 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import DatabaseError, transaction
+from django.db.models import F
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from ninja import Router
@@ -242,8 +243,35 @@ def _logout_principal(request):
     return bearer_user
 
 
+def _quarantine_logout(request):
+    """Revoke monotonically, without provisioning or false confirmation."""
+    try:
+        user = _logout_principal(request)
+        missing_profile = False
+        if user is not None:
+            # A single SQL UPDATE serializes increments. Never create a profile
+            # during quarantine, or read its demographic/clinical fields here.
+            with transaction.atomic():
+                changed = BasePatientProfile.objects.filter(patient_id=user.pk).update(
+                    auth_token_version=F("auth_token_version") + 1,
+                )
+            missing_profile = changed != 1
+        # The revocation above is committed before session destruction. Never
+        # restore a revoked bearer when destruction fails. An authenticated
+        # remaining cookie can retry through the existing identity checks.
+        logout(request)
+    except DatabaseError:
+        logger.warning("Quarantine sign-out incomplete")
+        raise HttpError(503, "Sign-out incomplete") from None
+    if missing_profile:
+        raise HttpError(503, "Sign-out incomplete")
+    return {"detail": "Signed out"}
+
+
 @router.post("/auth/logout")
 def logout_native(request):
+    if getattr(settings, "IAMINA_D1_HTTP_MODE", None) == "quarantine":
+        return _quarantine_logout(request)
     user = _logout_principal(request)
     if user is not None:
         revoke_native_tokens(user)
