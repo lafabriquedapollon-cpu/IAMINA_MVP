@@ -1,4 +1,4 @@
-name: IAMINA D1 inert SQL role qualification
+name: IAMINA D1 restrictive SQL separation qualification
 on:
   push:
     branches: [qualification/d1-pg-restore-fixture]
@@ -39,9 +39,12 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF_NAME" = qualification/d1-pg-restore-fixture
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^)" = c9b7fd35e6dedfff89b047ee16d290f1c06d251c
+          test "$(git rev-parse HEAD:qualification/d1/sql_inert_role.py)" = c3c0735b4313919886b9dc0a0169d7ae70b490ba
+          test "$(git rev-parse HEAD:qualification/d1/sql_restrictive_separation.py)" = 1521644dd100717ea66e3f03fdb51ec98ff0bfcb
           git merge-base --is-ancestor 02fb9c98cb35824ccca5e1c7d92fe5b03d1374f4 HEAD
           git merge-base --is-ancestor 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD
-          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_django.py qualification/d1/pg_restore_fixture.py qualification/d1/sql_inert_role.py) <(git diff --name-only 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD | LC_ALL=C sort)
+          diff -u <(printf '%s\n' .github/workflows/d1-pg-restore-fixture.yml qualification/d1/pg_restore_django.py qualification/d1/pg_restore_fixture.py qualification/d1/sql_inert_role.py qualification/d1/sql_restrictive_separation.py) <(git diff --name-only 0eab985a18a591fc0f683ee2a3ef8646df57a7eb HEAD | LC_ALL=C sort)
           printf '%s  %s\n' 3244d5c20afa4287ca80cfebf2083c301aaa9804a468f4a29dd66be5a6531876 qualification/d1/pg_restore_fixture.py | sha256sum --check
           test ! -e .env && test ! -e backend/.env
           printf 'SOURCE_SHA=%s\nPRODUCT_BASE=0eab985a18a591fc0f683ee2a3ef8646df57a7eb\n' "$EXPECTED_SHA"
@@ -54,7 +57,7 @@ jobs:
           python -m pip install -r backend/requirements.txt
           python -m pip check
           python -m pip freeze
-      - name: Qualify actual inert Django connection
+      - name: Qualify restrictive SQL role separation
         shell: bash
         env:
           IAMINA_FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
@@ -65,5 +68,5 @@ jobs:
           test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$FIXTURE_CONTAINER")" = 1
           docker port "$FIXTURE_CONTAINER" 5432/tcp | grep -Eq ":${IAMINA_FIXTURE_PORT}$"
           export FIXTURE_SERVER_ADDR="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$FIXTURE_CONTAINER")"
-          python qualification/d1/sql_inert_role.py | tee "$RUNNER_TEMP/d1-inert-role.log"
-          grep -qx INERT_RUNTIME_ROLE_PASS "$RUNNER_TEMP/d1-inert-role.log"
+          python qualification/d1/sql_restrictive_separation.py | tee "$RUNNER_TEMP/d1-restrictive-separation.log"
+          grep -qx RESTRICTIVE_SQL_SEPARATION_PASS "$RUNNER_TEMP/d1-restrictive-separation.log"
