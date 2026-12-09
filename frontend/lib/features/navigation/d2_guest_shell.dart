@@ -15,11 +15,13 @@ String _copy(BuildContext context, String fr, String ar, String en) =>
 class D2GuestShell extends StatefulWidget {
   final ValueChanged<String> onRequireIdentity;
   final D2GuestSection initialSection;
+  final ValueChanged<Locale>? onLocaleChanged;
 
   const D2GuestShell({
     super.key,
     required this.onRequireIdentity,
     this.initialSection = D2GuestSection.home,
+    this.onLocaleChanged,
   });
 
   @override
@@ -68,6 +70,29 @@ class _D2GuestShellState extends State<D2GuestShell> {
           const SizedBox(height: 12),
           Text(_copy(context, 'Aucune donnée personnelle affichée.', 'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.')),
           const SizedBox(height: 24),
+          if (_section == D2GuestSection.profile && widget.onLocaleChanged != null) ...[
+            Text(_copy(context, 'Langue de l’interface', 'لغة الواجهة', 'Interface language'),
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final option in const [('fr', 'Français'), ('ar', 'العربية'), ('en', 'English')])
+                  ChoiceChip(
+                    key: ValueKey('d2-guest-language:${option.$1}'),
+                    label: Text(option.$2, textDirection: option.$1 == 'ar' ? TextDirection.rtl : TextDirection.ltr),
+                    selected: Localizations.localeOf(context).languageCode == option.$1,
+                    onSelected: (selected) {
+                      if (selected) widget.onLocaleChanged!(Locale(option.$1));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(_copy(context, 'Ce choix est temporaire, sans compte.', 'هذا الاختيار مؤقت، دون حساب.', 'This choice is temporary, without an account.')),
+            const SizedBox(height: 24),
+          ],
           for (final action in actions)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
