@@ -11,8 +11,6 @@ jobs:
     env:
       EXPECTED_SHA: ${{ github.sha }}
       D2_BASE_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
-      D2_BEFORE_WEB: ${{ runner.temp }}/d2-before-web
-      D2_AFTER_WEB: ${{ runner.temp }}/d2-after-web
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -22,8 +20,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = c9b2a4cc0fdd7a78e803bf153456e58d36d56669
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
+          test "$(git rev-parse HEAD^)" = c4a78afa191a2eae030c0cc105f1b1953b6a454e
+          test "$(git rev-parse HEAD^^)" = c9b2a4cc0fdd7a78e803bf153456e58d36d56669
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml)"
+          test "$(git diff --name-only c9b2a4cc0fdd7a78e803bf153456e58d36d56669 HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           test "$(git hash-object frontend/test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
@@ -33,6 +33,7 @@ jobs:
           test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
           test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1a015ef33026223becd0b6d5db28f6c56d10fb20
           echo "SOURCE_SHA=$EXPECTED_SHA"
+          printf 'D2_BEFORE_WEB=%s\nD2_AFTER_WEB=%s\n' "$RUNNER_TEMP/d2-before-web" "$RUNNER_TEMP/d2-after-web" >> "$GITHUB_ENV"
           # Execute the amended common source attestation exactly as stored.
           python3 - <<'PY'
           import subprocess
