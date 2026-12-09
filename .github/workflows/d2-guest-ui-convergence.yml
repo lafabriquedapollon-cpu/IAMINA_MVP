@@ -16,21 +16,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Attest exact QA-only delta and retained 24 widget results
+      - name: Attest exact guest focus-policy delta and pinned dependencies
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = 6702b001cfe19e9e34259e185cd24c95d3a97beb
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
-          test "$(git diff --name-only c9b2a4cc0fdd7a78e803bf153456e58d36d56669 HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
-          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
+          test "$(git rev-parse HEAD^)" = d34ab0c9e2b701547400bc90596cbc4d4d002c72
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/lib/features/navigation/d2_guest_shell.dart frontend/tool/d2_guest_ui_fue.py)"
+          test "$(git diff --name-only c9b2a4cc0fdd7a78e803bf153456e58d36d56669 HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/lib/features/navigation/d2_guest_shell.dart frontend/tool/d2_guest_ui_fue.py)"
+          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           test "$(git hash-object frontend/test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
           test "$(git hash-object frontend/test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
           test "$(git hash-object frontend/test/features/navigation/d2_guest_shell_test.dart)" = 525aa0c391ffbf963efac744086c51e3340fd3ad
           test "$(git hash-object frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
           test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = a09b348fa86077689713fefb04f8498a0156177d
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1576aae3c06c5df651252edca83c518cb11ca884
           echo "SOURCE_SHA=$EXPECTED_SHA"
           printf 'D2_AFTER_WEB=%s\n' "$RUNNER_TEMP/d2-after-web" >> "$GITHUB_ENV"
           # Execute the amended common source attestation exactly as stored.
@@ -63,6 +63,7 @@ jobs:
             cd "$1/frontend"
             flutter pub get --enforce-lockfile
             git diff --exit-code -- pubspec.lock
+            flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart
             flutter build web --release --no-pub --no-web-resources-cdn --target=lib/main.dart \
               --dart-define=IAMINA_D2_GUEST_CANDIDATE=true \
               --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=false \
@@ -74,7 +75,7 @@ jobs:
           )
           build_guest "$GITHUB_WORKSPACE" "$D2_AFTER_WEB"
           sha256sum "$D2_AFTER_WEB/main.dart.js"
-      - name: Replay nine failed keyboard cases with settled sequential focus
+      - name: Qualify all affected guest focus-policy journeys
         run: |
           "$RUNNER_TEMP/d2-venv/bin/python" frontend/tool/d2_guest_ui_fue.py
       - name: Preserve browser proof

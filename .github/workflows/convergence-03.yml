@@ -23,12 +23,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object .github/workflows/d2-guest-ui-convergence.yml)" = 1966d19b1f7a1b7d973b68741442824fab816efd
+          test "$(git hash-object .github/workflows/d2-guest-ui-convergence.yml)" = b279c127aa513afeff8bcef7c2c01e9cb4e3df36
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
-          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
+          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
           test "$(git hash-object frontend/test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
           test "$(git hash-object frontend/test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = a09b348fa86077689713fefb04f8498a0156177d
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1576aae3c06c5df651252edca83c518cb11ca884
           git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/test/p0_ux_8_mobile_navigation_test.dart' ':!frontend/test/p1_ux_12_progressive_profile_contract_test.dart' ':!frontend/test/rtl_screen_contract_test.dart' ':!frontend/test/p0_real_actions_contract_test.dart' ':!frontend/test/ux_6_unified_mobile_header_contract_test.dart' ':!frontend/test/ux11_action_parity_contract_test.dart' ':!frontend/test/ui_visual_language_contract_test.dart' ':!frontend/test/features/navigation/d11_main_shell_real_logout_test.dart' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart' ':!frontend/test/features/dashboard/glucose_half_dial_input_test.dart' ':!frontend/tool/d4_ac_browser_probe.dart' ':!frontend/tool/d22_ergonomics_probe.py' ':!.github/workflows/d2-guest-ui-convergence.yml' ':!frontend/lib/features/navigation/d2_guest_entry.dart' ':!frontend/lib/features/navigation/d2_guest_shell.dart' ':!frontend/test/features/navigation/d2_guest_guide_test.dart' ':!frontend/test/features/navigation/d2_guest_language_test.dart' ':!frontend/tool/d2_guest_ui_fue.py'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           python3 - <<'PY'
@@ -58,12 +58,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object .github/workflows/d2-guest-ui-convergence.yml)" = 1966d19b1f7a1b7d973b68741442824fab816efd
+          test "$(git hash-object .github/workflows/d2-guest-ui-convergence.yml)" = b279c127aa513afeff8bcef7c2c01e9cb4e3df36
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
-          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
+          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
           test "$(git hash-object frontend/test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
           test "$(git hash-object frontend/test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = a09b348fa86077689713fefb04f8498a0156177d
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1576aae3c06c5df651252edca83c518cb11ca884
           git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/test/p0_ux_8_mobile_navigation_test.dart' ':!frontend/test/p1_ux_12_progressive_profile_contract_test.dart' ':!frontend/test/rtl_screen_contract_test.dart' ':!frontend/test/p0_real_actions_contract_test.dart' ':!frontend/test/ux_6_unified_mobile_header_contract_test.dart' ':!frontend/test/ux11_action_parity_contract_test.dart' ':!frontend/test/ui_visual_language_contract_test.dart' ':!frontend/test/features/navigation/d11_main_shell_real_logout_test.dart' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart' ':!frontend/test/features/dashboard/glucose_half_dial_input_test.dart' ':!frontend/tool/d4_ac_browser_probe.dart' ':!frontend/tool/d22_ergonomics_probe.py' ':!.github/workflows/d2-guest-ui-convergence.yml' ':!frontend/lib/features/navigation/d2_guest_entry.dart' ':!frontend/lib/features/navigation/d2_guest_shell.dart' ':!frontend/test/features/navigation/d2_guest_guide_test.dart' ':!frontend/test/features/navigation/d2_guest_language_test.dart' ':!frontend/tool/d2_guest_ui_fue.py'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -461,12 +461,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/d10-b2-actual-proof"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object .github/workflows/d2-guest-ui-convergence.yml)" = 1966d19b1f7a1b7d973b68741442824fab816efd
+          test "$(git hash-object .github/workflows/d2-guest-ui-convergence.yml)" = b279c127aa513afeff8bcef7c2c01e9cb4e3df36
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
-          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
+          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
           test "$(git hash-object frontend/test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
           test "$(git hash-object frontend/test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = a09b348fa86077689713fefb04f8498a0156177d
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1576aae3c06c5df651252edca83c518cb11ca884
           git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/test/p0_ux_8_mobile_navigation_test.dart' ':!frontend/test/p1_ux_12_progressive_profile_contract_test.dart' ':!frontend/test/rtl_screen_contract_test.dart' ':!frontend/test/p0_real_actions_contract_test.dart' ':!frontend/test/ux_6_unified_mobile_header_contract_test.dart' ':!frontend/test/ux11_action_parity_contract_test.dart' ':!frontend/test/ui_visual_language_contract_test.dart' ':!frontend/test/features/navigation/d11_main_shell_real_logout_test.dart' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart' ':!frontend/test/features/dashboard/glucose_half_dial_input_test.dart' ':!frontend/tool/d4_ac_browser_probe.dart' ':!frontend/tool/d22_ergonomics_probe.py' ':!.github/workflows/d2-guest-ui-convergence.yml' ':!frontend/lib/features/navigation/d2_guest_entry.dart' ':!frontend/lib/features/navigation/d2_guest_shell.dart' ':!frontend/test/features/navigation/d2_guest_guide_test.dart' ':!frontend/test/features/navigation/d2_guest_language_test.dart' ':!frontend/tool/d2_guest_ui_fue.py'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           python3 -m py_compile frontend/tool/d10_b2_actual_app_probe.py

@@ -150,44 +150,49 @@ class _D2GuestShellState extends State<D2GuestShell> {
       ),
     );
     final wide = MediaQuery.sizeOf(context).width >= 700;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('IAMINA'),
-        actions: [
-          TextButton(
-            key: const Key('d2-guest-sign-in'),
-            onPressed: () => widget.onRequireIdentity('/login'),
-            child: Text(_copy(context, 'Se connecter', 'تسجيل الدخول', 'Sign in')),
-          ),
-        ],
-      ),
-      body: wide
-          ? Row(children: [
-              NavigationRail(
-                selectedIndex: selected,
-                onDestinationSelected: select,
-                labelType: NavigationRailLabelType.all,
-                destinations: [
-                  for (var i = 0; i < labels.length; i++)
-                    NavigationRailDestination(
-                      icon: Icon(icons[i], key: ValueKey('d2-guest-nav-$i')),
-                      label: Text(labels[i]),
-                    ),
-                ],
-              ),
-              Expanded(child: content),
-            ])
-          : content,
-      bottomNavigationBar: wide ? null : NavigationBar(
-        selectedIndex: selected,
-        onDestinationSelected: select,
-        destinations: [
-          for (var i = 0; i < labels.length; i++)
-            NavigationDestination(
-              icon: Icon(icons[i], key: ValueKey('d2-guest-nav-$i')),
-              label: labels[i],
+    // A stable widget order keeps all destinations reachable when section
+    // content changes, including RTL and the wide navigation rail.
+    return FocusTraversalGroup(
+      policy: WidgetOrderTraversalPolicy(),
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('IAMINA'),
+          actions: [
+            TextButton(
+              key: const Key('d2-guest-sign-in'),
+              onPressed: () => widget.onRequireIdentity('/login'),
+              child: Text(_copy(context, 'Se connecter', 'تسجيل الدخول', 'Sign in')),
             ),
-        ],
+          ],
+        ),
+        body: wide
+            ? Row(children: [
+                NavigationRail(
+                  selectedIndex: selected,
+                  onDestinationSelected: select,
+                  labelType: NavigationRailLabelType.all,
+                  destinations: [
+                    for (var i = 0; i < labels.length; i++)
+                      NavigationRailDestination(
+                        icon: Icon(icons[i], key: ValueKey('d2-guest-nav-$i')),
+                        label: Text(labels[i]),
+                      ),
+                  ],
+                ),
+                Expanded(child: content),
+              ])
+            : content,
+        bottomNavigationBar: wide ? null : NavigationBar(
+          selectedIndex: selected,
+          onDestinationSelected: select,
+          destinations: [
+            for (var i = 0; i < labels.length; i++)
+              NavigationDestination(
+                icon: Icon(icons[i], key: ValueKey('d2-guest-nav-$i')),
+                label: labels[i],
+              ),
+          ],
+        ),
       ),
     );
   }

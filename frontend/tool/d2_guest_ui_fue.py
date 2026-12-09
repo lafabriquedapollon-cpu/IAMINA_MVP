@@ -191,21 +191,40 @@ def visit_remaining(browser, origin, case, lang, viewport):
                 expect(limits_group(page, limits)).to_have_count(0)
                 capture("refresh")
                 check("refresh-resets-guest-language")
+            elif case == "pointer-guide":
+                assert_direction(page, lang, w)
+                capture("home")
+                check("home-and-direction")
+                for label, destination in ((gm, sensors), (gr, summary), (gp, languages)):
+                    tile = control(page, guide)
+                    expect(limits_group(page, limits)).to_have_count(0)
+                    act(tile, mobile)
+                    expect(limits_group(page, limits)).to_be_visible(timeout=15000)
+                    capture("expanded-" + str(len(record["checks"])))
+                    act(control(page, label), mobile)
+                    text_visible(page, destination)
+                    check("guide-" + str(len(record["checks"])))
+                    if label != gp:
+                        nav(page, home, mobile)
+                        expect(control(page, guide)).to_be_visible()
+                capture("profile")
             elif case == "keyboard":
                 tile = control(page, guide)
                 expect(limits_group(page, limits)).to_have_count(0)
-                keyboard_focus(page, tile)
+                keyboard_focus(page, tile, record["focus_trace"])
                 capture("guide-focused")
                 # Real reverse traversal; no direct focus or synthetic click.
-                page.keyboard.press("Tab")
-                page.keyboard.press("Shift+Tab")
+                page.keyboard.press("Tab", delay=80)
+                page.wait_for_timeout(200)
+                page.keyboard.press("Shift+Tab", delay=80)
+                page.wait_for_timeout(200)
                 expect(tile).to_be_focused()
                 check("keyboard-tab-reverse")
-                page.keyboard.press("Enter")
+                keyboard_activate(page, tile, record["focus_trace"])
                 expect(limits_group(page, limits)).to_be_visible(timeout=15000)
                 capture("keyboard-open")
                 check("keyboard-guide-open")
-                page.keyboard.press("Enter")
+                keyboard_activate(page, tile, record["focus_trace"])
                 expect(limits_group(page, limits)).to_have_count(0, timeout=10000)
                 check("keyboard-guide-close")
             elif case == "keyboard-guide-links":
@@ -226,7 +245,7 @@ def visit_remaining(browser, origin, case, lang, viewport):
                         expect(nav_home).to_have_count(1)
                         keyboard_focus(page, nav_home, record["focus_trace"])
                         keyboard_activate(page, nav_home, record["focus_trace"])
-                        text_visible(page, add)
+                        expect(control(page, guide)).to_be_visible()
             elif case == "keyboard-language":
                 nav_profile = navigation(page, profile)
                 expect(nav_profile).to_have_count(1)
@@ -266,9 +285,8 @@ def visit_remaining(browser, origin, case, lang, viewport):
 
 def main():
     PROOF.mkdir(parents=True, exist_ok=True)
-    # Preserve BEFORE 9/9 and the 36 successful AFTER checks of 992a45a.
-    # Retain 18/18 language-refresh and guide toggle cases (16295215199).
-    # Only the keyboard activation of the new links and chips remains.
+    # Retain the unchanged baseline. The product focus policy changed;
+    # requalify all affected guest navigation, language and keyboard paths.
     root = Path(os.environ["D2_AFTER_WEB"]).resolve()
     build = hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()
     results = []
@@ -277,10 +295,7 @@ def main():
         try:
             for viewport in ((390,844),(768,1024),(1280,900)):
                 for lang in COPY:
-                    for case in ("keyboard-guide-links", "keyboard-language"):
-                        # Only replay the nine failed scenarios from 6702b00.
-                        if viewport[0] != 390 and (case == "keyboard-language" or lang == "fr" or (viewport[0] == 768 and lang == "en")):
-                            continue
+                    for case in ("pointer-guide", "language-refresh", "keyboard", "keyboard-guide-links", "keyboard-language"):
                         record = visit_remaining(browser, after, case, lang, viewport)
                         record.update(source_sha=os.environ["EXPECTED_SHA"],
                                       build_sha256=build, browser_version=browser.version,
@@ -297,8 +312,8 @@ def main():
                         print("D2_FUE remaining", case, lang, viewport, record["result"], record.get("error",""), flush=True)
         finally:
             browser.close()
-    assert len(results) == 9 and all(r["result"] == "PASS" for r in results), "Guest Web remaining FUE incomplete"
-    print("D2_GUEST_WEB_KEYBOARD_RECOVERY_PASS 9/9", flush=True)
+    assert len(results) == 45 and all(r["result"] == "PASS" for r in results), "Guest Web remaining FUE incomplete"
+    print("D2_GUEST_WEB_FOCUS_POLICY_PASS 45/45", flush=True)
 
 
 if __name__ == "__main__":
