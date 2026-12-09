@@ -5,8 +5,8 @@ test "${VERCEL_PROJECT_ID:-}" = prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
 test ! -e api/index.js
 test "$(git hash-object 'lib/core/theme/amina_visual_language.dart')" = '222399d3e6cd19ef7a988bc4ce958c052ba7ba17'
 test "$(git hash-object 'lib/core/theme/app_theme.dart')" = '971b4a35b16335053ad175e6a3b8db3e2dd2ea91'
-test "$(git hash-object 'lib/features/navigation/d2_guest_entry.dart')" = '3da58f0f56d5f691e561b8adcd8c0e956b935255'
-test "$(git hash-object 'lib/features/navigation/d2_guest_shell.dart')" = '1a858fcd6185f43e73650afcd678ceb61f5ae94f'
+test "$(git hash-object 'lib/features/navigation/d2_guest_entry.dart')" = '32affdcc2216aecf702174b9e493775febeaf328'
+test "$(git hash-object 'lib/features/navigation/d2_guest_shell.dart')" = 'b7fd144c32157a90341776ab4a9e1b7ed7b7932e'
 test "$(git hash-object 'lib/features/navigation/d2_native_credential_fields.dart')" = '3cab205e66b8260a85cb0091e1c0f6cc4119ce78'
 test "$(git hash-object 'lib/features/navigation/d2_native_credential_fields_stub.dart')" = '4855492b45cf484c3042aaffdd201d399f297bdd'
 test "$(git hash-object 'lib/features/navigation/d2_native_credential_fields_web.dart')" = '862d574d28464911e047b578ce88667bcbd8fba2'
@@ -20,8 +20,8 @@ export PATH="$SDK/bin:$PATH"
 flutter pub get --enforce-lockfile
 test "$(git hash-object 'lib/core/theme/amina_visual_language.dart')" = '222399d3e6cd19ef7a988bc4ce958c052ba7ba17'
 test "$(git hash-object 'lib/core/theme/app_theme.dart')" = '971b4a35b16335053ad175e6a3b8db3e2dd2ea91'
-test "$(git hash-object 'lib/features/navigation/d2_guest_entry.dart')" = '3da58f0f56d5f691e561b8adcd8c0e956b935255'
-test "$(git hash-object 'lib/features/navigation/d2_guest_shell.dart')" = '1a858fcd6185f43e73650afcd678ceb61f5ae94f'
+test "$(git hash-object 'lib/features/navigation/d2_guest_entry.dart')" = '32affdcc2216aecf702174b9e493775febeaf328'
+test "$(git hash-object 'lib/features/navigation/d2_guest_shell.dart')" = 'b7fd144c32157a90341776ab4a9e1b7ed7b7932e'
 test "$(git hash-object 'lib/features/navigation/d2_native_credential_fields.dart')" = '3cab205e66b8260a85cb0091e1c0f6cc4119ce78'
 test "$(git hash-object 'lib/features/navigation/d2_native_credential_fields_stub.dart')" = '4855492b45cf484c3042aaffdd201d399f297bdd'
 test "$(git hash-object 'lib/features/navigation/d2_native_credential_fields_web.dart')" = '862d574d28464911e047b578ce88667bcbd8fba2'
@@ -35,5 +35,5 @@ python3 -m venv /tmp/d2-preview-fonts
 python3 -c 'import sys; sys.path.insert(0,".."); from scripts.prepare_h4_isolated_bootstrap import prepare; prepare("build/web","web/flutter_bootstrap.js")'
 node --check build/web/flutter_bootstrap.js
 rm -f build/web/flutter_service_worker.js build/web/iamina_service_worker.js build/web/iamina_app_lock.js
-printf '%s\n' '79eeb07c0436f5600d6f1ca9614ec8df1a90804f' > build/web/source-sha.txt
-printf 'D2_IPHONE_PREVIEW_SOURCE=%s\n' '79eeb07c0436f5600d6f1ca9614ec8df1a90804f'
+printf '%s\n' "$(git rev-parse HEAD)" > build/web/source-sha.txt
+printf 'D2_IPHONE_PREVIEW_SOURCE=%s\n' "$(git rev-parse HEAD)"
