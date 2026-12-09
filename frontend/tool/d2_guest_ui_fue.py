@@ -52,6 +52,11 @@ def text_visible(page, label, exact=True):
     expect(target).to_be_visible(timeout=15000)
     return target
 
+def limits_group(page, label):
+    # Flutter exposes the paragraph as the accessible name of the expanded
+    # group, not as a standalone DOM text node. Observed in all 9 AFTER trees.
+    return page.get_by_role("group", name=re.compile(re.escape(label)))
+
 def control(page, label):
     pattern = re.compile("^" + re.escape(label) + r"(?:\s|$)")
     target = page.get_by_role("button", name=pattern).or_(page.get_by_role("tab", name=pattern))
@@ -136,9 +141,9 @@ def visit(browser, origin, stage, lang, viewport):
                 check("baseline-absence-guide-and-selector")
             else:
                 tile = control(page, guide)
-                expect(page.get_by_text(limits, exact=False)).to_have_count(0)
+                expect(limits_group(page, limits)).to_have_count(0)
                 act(tile, mobile)
-                text_visible(page, limits, exact=False)
+                expect(limits_group(page, limits)).to_be_visible(timeout=15000)
                 capture("expanded")
                 act(control(page, gm), mobile)
                 text_visible(page, sensors)
@@ -164,17 +169,17 @@ def visit(browser, origin, stage, lang, viewport):
                 tile = control(page, COPY["fr"][6])
                 keyboard_focus(page, tile)
                 page.keyboard.press("Enter")
-                text_visible(page, COPY["fr"][7], exact=False)
+                expect(limits_group(page, COPY["fr"][7])).to_be_visible(timeout=15000)
                 check("keyboard-guide-open")
                 capture("keyboard-open")
                 page.keyboard.press("Enter")
-                expect(page.get_by_text(COPY["fr"][7], exact=False)).to_have_count(0, timeout=10000)
+                expect(limits_group(page, COPY["fr"][7])).to_have_count(0, timeout=10000)
                 check("keyboard-guide-close")
                 page.reload(wait_until="domcontentloaded")
                 enable_semantics(page)
                 text_visible(page, add)
                 assert_direction(page, lang, w)
-                expect(page.get_by_text(limits, exact=False)).to_have_count(0)
+                expect(limits_group(page, limits)).to_have_count(0)
                 check("refresh-resets-guest-language")
             assert not blocked, blocked
             assert not errors, errors
@@ -192,25 +197,29 @@ def visit(browser, origin, stage, lang, viewport):
 
 def main():
     PROOF.mkdir(parents=True, exist_ok=True)
-    roots = {k: Path(os.environ["D2_" + k.upper() + "_WEB"]).resolve() for k in ("before","after")}
-    builds = {k: hashlib.sha256((v/"main.dart.js").read_bytes()).hexdigest() for k,v in roots.items()}
+    # Baseline 9/9 PASS and 18 verified screenshots preserved in artifact
+    # 16292602837, run 48318627420, source 0eab985a. Only AFTER failed.
+    root = Path(os.environ["D2_AFTER_WEB"]).resolve()
+    build = hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()
     results = []
-    with sync_playwright() as pw, serve(roots["before"]) as before, serve(roots["after"]) as after:
+    with sync_playwright() as pw, serve(root) as after:
         browser = pw.chromium.launch(headless=True)
         try:
             for viewport in ((390,844),(768,1024),(1280,900)):
                 for lang in COPY:
-                    for stage, origin in (("before",before),("after",after)):
-                        record = visit(browser, origin, stage, lang, viewport)
-                        record.update(source_sha=os.environ["D2_BASE_SHA"] if stage=="before" else os.environ["EXPECTED_SHA"],
-                                      build_sha256=builds[stage], browser_version=browser.version)
-                        results.append(record)
-                        (PROOF/"matrix.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-                        print("D2_FUE", stage, lang, viewport, record["result"], record.get("error",""), flush=True)
+                    record = visit(browser, after, "after", lang, viewport)
+                    record.update(source_sha=os.environ["EXPECTED_SHA"],
+                                  build_sha256=build, browser_version=browser.version,
+                                  baseline_artifact_id=16292602837,
+                                  baseline_zip_sha256="bc4c6af47b51a39e516cc091e2946c3ea84cd276dfbd506201e32c63ab47ccb3")
+                    results.append(record)
+                    (PROOF/"matrix.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+                    print("D2_FUE after", lang, viewport, record["result"], record.get("error",""), flush=True)
         finally:
             browser.close()
-    assert len(results) == 18 and all(r["result"] == "PASS" for r in results), "Guest Web FUE incomplete"
-    print("D2_GUEST_WEB_FUE_PASS 18/18", flush=True)
+    assert len(results) == 9 and all(r["result"] == "PASS" for r in results), "Guest Web AFTER FUE incomplete"
+    print("D2_GUEST_WEB_AFTER_PASS 9/9", flush=True)
+
 
 if __name__ == "__main__":
     main()

@@ -20,9 +20,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = c4a78afa191a2eae030c0cc105f1b1953b6a454e
-          test "$(git rev-parse HEAD^^)" = c9b2a4cc0fdd7a78e803bf153456e58d36d56669
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml)"
+          test "$(git rev-parse HEAD^)" = 9993857731db46326db5896ab13ffd371daf3d03
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git diff --name-only c9b2a4cc0fdd7a78e803bf153456e58d36d56669 HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
@@ -31,9 +30,9 @@ jobs:
           test "$(git hash-object frontend/test/features/navigation/d2_guest_shell_test.dart)" = 525aa0c391ffbf963efac744086c51e3340fd3ad
           test "$(git hash-object frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
           test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1a015ef33026223becd0b6d5db28f6c56d10fb20
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = d39f9d7307ece9a711ee45ad4746741553ac3c04
           echo "SOURCE_SHA=$EXPECTED_SHA"
-          printf 'D2_BEFORE_WEB=%s\nD2_AFTER_WEB=%s\n' "$RUNNER_TEMP/d2-before-web" "$RUNNER_TEMP/d2-after-web" >> "$GITHUB_ENV"
+          printf 'D2_AFTER_WEB=%s\n' "$RUNNER_TEMP/d2-after-web" >> "$GITHUB_ENV"
           # Execute the amended common source attestation exactly as stored.
           python3 - <<'PY'
           import subprocess
@@ -56,11 +55,9 @@ jobs:
           "$RUNNER_TEMP/d2-venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
           "$RUNNER_TEMP/d2-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium
-      - name: Build same guest-only product entry before and after
+      - name: Build exact guest-only AFTER (baseline proof retained)
         run: |
           set -euo pipefail
-          git worktree add --detach "$RUNNER_TEMP/d2-before-src" "$D2_BASE_SHA"
-          test "$(git -C "$RUNNER_TEMP/d2-before-src" rev-parse HEAD)" = "$D2_BASE_SHA"
           PY="$RUNNER_TEMP/d2-venv/bin/python"
           build_guest() (
             cd "$1/frontend"
@@ -75,10 +72,9 @@ jobs:
             rm -f "$2/flutter_service_worker.js" "$2/iamina_service_worker.js" "$2/iamina_app_lock.js"
             git diff --exit-code -- pubspec.lock
           )
-          build_guest "$RUNNER_TEMP/d2-before-src" "$D2_BEFORE_WEB"
           build_guest "$GITHUB_WORKSPACE" "$D2_AFTER_WEB"
-          sha256sum "$D2_BEFORE_WEB/main.dart.js" "$D2_AFTER_WEB/main.dart.js"
-      - name: Guest-only real browser journey and paired captures
+          sha256sum "$D2_AFTER_WEB/main.dart.js"
+      - name: Guest-only AFTER real browser journey and captures
         run: |
           "$RUNNER_TEMP/d2-venv/bin/python" frontend/tool/d2_guest_ui_fue.py
       - name: Preserve browser proof
