@@ -182,6 +182,46 @@ def visit_remaining(browser, origin, case, lang, viewport):
                 page.keyboard.press("Enter")
                 expect(limits_group(page, limits)).to_have_count(0, timeout=10000)
                 check("keyboard-guide-close")
+            elif case == "keyboard-guide-links":
+                for label, destination in ((gm, sensors), (gr, summary), (gp, languages)):
+                    tile = control(page, guide)
+                    keyboard_focus(page, tile)
+                    page.keyboard.press("Enter")
+                    expect(limits_group(page, limits)).to_be_visible(timeout=15000)
+                    link = control(page, label)
+                    keyboard_focus(page, link)
+                    expect(link).to_be_focused()
+                    capture("focus-" + str(len(record["checks"])))
+                    page.keyboard.press("Enter")
+                    text_visible(page, destination)
+                    check("keyboard-guide-" + str(len(record["checks"])))
+                    if label != gp:
+                        nav_home = navigation(page, home)
+                        expect(nav_home).to_have_count(1)
+                        keyboard_focus(page, nav_home)
+                        page.keyboard.press("Enter")
+                        text_visible(page, add)
+            elif case == "keyboard-language":
+                nav_profile = navigation(page, profile)
+                expect(nav_profile).to_have_count(1)
+                keyboard_focus(page, nav_profile)
+                page.keyboard.press("Enter")
+                text_visible(page, languages)
+                labels = {"ar": "العربية", "en": "English", "fr": "Français"}
+                for selected in ("ar", "en", "fr"):
+                    chip = page.get_by_role("checkbox", name=labels[selected], exact=True)
+                    expect(chip).to_have_count(1)
+                    keyboard_focus(page, chip)
+                    expect(chip).to_be_focused()
+                    capture("focus-" + selected)
+                    page.keyboard.press("Enter")
+                    expect(chip).to_be_checked()
+                    text_visible(page, COPY[selected][-1])
+                    assert_direction(page, selected, w)
+                    for other in labels:
+                        if other != selected:
+                            expect(page.get_by_role("checkbox", name=labels[other], exact=True)).not_to_be_checked()
+                    check("keyboard-language-" + selected)
             else:
                 raise AssertionError("Unknown case")
             assert not blocked, blocked
@@ -201,7 +241,8 @@ def visit_remaining(browser, origin, case, lang, viewport):
 def main():
     PROOF.mkdir(parents=True, exist_ok=True)
     # Preserve BEFORE 9/9 and the 36 successful AFTER checks of 992a45a.
-    # Qualify only remaining independent language/refresh and keyboard cases.
+    # Retain 18/18 language-refresh and guide toggle cases (16295215199).
+    # Only the keyboard activation of the new links and chips remains.
     root = Path(os.environ["D2_AFTER_WEB"]).resolve()
     build = hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()
     results = []
@@ -210,21 +251,23 @@ def main():
         try:
             for viewport in ((390,844),(768,1024),(1280,900)):
                 for lang in COPY:
-                    for case in ("language-refresh", "keyboard"):
+                    for case in ("keyboard-guide-links", "keyboard-language"):
                         record = visit_remaining(browser, after, case, lang, viewport)
                         record.update(source_sha=os.environ["EXPECTED_SHA"],
                                       build_sha256=build, browser_version=browser.version,
                                       baseline_artifact_id=16292602837,
                                       baseline_zip_sha256="bc4c6af47b51a39e516cc091e2946c3ea84cd276dfbd506201e32c63ab47ccb3",
                                       guide_artifact_id=16293354004,
-                                      guide_zip_sha256="1f22c8646121dacb2cecdbdf26d07d13ce23bc92205949cf0969897f8da24cce")
+                                      guide_zip_sha256="1f22c8646121dacb2cecdbdf26d07d13ce23bc92205949cf0969897f8da24cce",
+                                      remaining_artifact_id=16295215199,
+                                      remaining_zip_sha256="de04a50aa5fd94ca99a83aa8c89073899277d3ed8a4e66ebf8421cea5b3fa2e8")
                         results.append(record)
                         (PROOF/"matrix.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
                         print("D2_FUE remaining", case, lang, viewport, record["result"], record.get("error",""), flush=True)
         finally:
             browser.close()
     assert len(results) == 18 and all(r["result"] == "PASS" for r in results), "Guest Web remaining FUE incomplete"
-    print("D2_GUEST_WEB_REMAINING_PASS 18/18", flush=True)
+    print("D2_GUEST_WEB_KEYBOARD_CONTROLS_PASS 18/18", flush=True)
 
 
 if __name__ == "__main__":
