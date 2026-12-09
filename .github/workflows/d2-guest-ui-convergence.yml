@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = ab8c5a2688e3381f6f5ca219eaa0e89fce3e7ec0
+          test "$(git rev-parse HEAD^)" = 6702b001cfe19e9e34259e185cd24c95d3a97beb
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git diff --name-only c9b2a4cc0fdd7a78e803bf153456e58d36d56669 HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
@@ -30,7 +30,7 @@ jobs:
           test "$(git hash-object frontend/test/features/navigation/d2_guest_shell_test.dart)" = 525aa0c391ffbf963efac744086c51e3340fd3ad
           test "$(git hash-object frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
           test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 945d8d3475a86305f360d8d0aec9d6ed90648ceb
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = a09b348fa86077689713fefb04f8498a0156177d
           echo "SOURCE_SHA=$EXPECTED_SHA"
           printf 'D2_AFTER_WEB=%s\n' "$RUNNER_TEMP/d2-after-web" >> "$GITHUB_ENV"
           # Execute the amended common source attestation exactly as stored.
@@ -74,7 +74,7 @@ jobs:
           )
           build_guest "$GITHUB_WORKSPACE" "$D2_AFTER_WEB"
           sha256sum "$D2_AFTER_WEB/main.dart.js"
-      - name: Remaining keyboard activation of new guide links and language choices
+      - name: Replay nine failed keyboard cases with settled sequential focus
         run: |
           "$RUNNER_TEMP/d2-venv/bin/python" frontend/tool/d2_guest_ui_fue.py
       - name: Preserve browser proof

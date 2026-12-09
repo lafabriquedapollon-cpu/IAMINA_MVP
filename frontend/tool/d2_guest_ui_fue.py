@@ -90,16 +90,42 @@ def assert_direction(page, lang, width):
     else:
         assert (a["x"] + a["width"] / 2 > width / 2) == (lang == "ar"), "Navigation rail direction"
 
-def keyboard_focus(page, target):
-    for _ in range(40):
+def focused_node(page):
+    return page.evaluate("""() => {
+        let active = document.activeElement;
+        while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+        return {id: active?.id || "", role: active?.getAttribute("role") || "",
+                label: active?.getAttribute("aria-label") || ""};
+    }""")
+
+def keyboard_focus(page, target, trace=None):
+    # Real keyboard events only. Allow Flutter's focus tree and semantics
+    # to settle after each key; DOM focus alone during a rebuild is stale.
+    for step in range(40):
+        page.wait_for_timeout(200)
+        current = focused_node(page)
+        if trace is not None:
+            trace.append({"step": step, "focus": current})
         if target.evaluate("""el => {
             let active = document.activeElement;
             while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
             return active === el || el.contains(active);
         }"""):
-            return
-        page.keyboard.press("Tab")
-    raise AssertionError("Guide not reachable by sequential Tab focus")
+            page.wait_for_timeout(200)
+            if focused_node(page) == current:
+                expect(target).to_be_focused()
+                return
+        page.keyboard.press("Tab", delay=80)
+    raise AssertionError("Control not reachable by settled sequential Tab focus")
+
+def keyboard_activate(page, target, trace):
+    # Never activate a target whose accessible focus has changed.
+    page.wait_for_timeout(200)
+    expect(target).to_be_focused()
+    trace.append({"activate": focused_node(page)})
+    page.keyboard.press("Enter", delay=80)
+    page.wait_for_timeout(400)
+
 
 def visit_remaining(browser, origin, case, lang, viewport):
     locale, home, measures, reports, profile, add, guide, limits, gm, gr, gp, sensors, summary, languages = COPY[lang]
@@ -107,7 +133,7 @@ def visit_remaining(browser, origin, case, lang, viewport):
     mobile = w < 700
     tag = f"after-{case}-{lang}-{w}x{h}"
     record = {"stage": "after", "case": case, "locale": lang, "viewport": [w, h],
-              "screenshots": [], "checks": [], "result": "FAIL"}
+              "screenshots": [], "checks": [], "focus_trace": [], "result": "FAIL"}
     blocked, errors = [], []
     with browser.new_context(locale=locale, viewport={"width": w, "height": h}, has_touch=mobile,
                              device_scale_factor=1, service_workers="block") as ctx:
@@ -185,36 +211,36 @@ def visit_remaining(browser, origin, case, lang, viewport):
             elif case == "keyboard-guide-links":
                 for label, destination in ((gm, sensors), (gr, summary), (gp, languages)):
                     tile = control(page, guide)
-                    keyboard_focus(page, tile)
-                    page.keyboard.press("Enter")
+                    keyboard_focus(page, tile, record["focus_trace"])
+                    keyboard_activate(page, tile, record["focus_trace"])
                     expect(limits_group(page, limits)).to_be_visible(timeout=15000)
                     link = control(page, label)
-                    keyboard_focus(page, link)
+                    keyboard_focus(page, link, record["focus_trace"])
                     expect(link).to_be_focused()
                     capture("focus-" + str(len(record["checks"])))
-                    page.keyboard.press("Enter")
+                    keyboard_activate(page, link, record["focus_trace"])
                     text_visible(page, destination)
                     check("keyboard-guide-" + str(len(record["checks"])))
                     if label != gp:
                         nav_home = navigation(page, home)
                         expect(nav_home).to_have_count(1)
-                        keyboard_focus(page, nav_home)
-                        page.keyboard.press("Enter")
+                        keyboard_focus(page, nav_home, record["focus_trace"])
+                        keyboard_activate(page, nav_home, record["focus_trace"])
                         text_visible(page, add)
             elif case == "keyboard-language":
                 nav_profile = navigation(page, profile)
                 expect(nav_profile).to_have_count(1)
-                keyboard_focus(page, nav_profile)
-                page.keyboard.press("Enter")
+                keyboard_focus(page, nav_profile, record["focus_trace"])
+                keyboard_activate(page, nav_profile, record["focus_trace"])
                 text_visible(page, languages)
                 labels = {"ar": "العربية", "en": "English", "fr": "Français"}
                 for selected in ("ar", "en", "fr"):
                     chip = page.get_by_role("checkbox", name=labels[selected], exact=True)
                     expect(chip).to_have_count(1)
-                    keyboard_focus(page, chip)
+                    keyboard_focus(page, chip, record["focus_trace"])
                     expect(chip).to_be_focused()
                     capture("focus-" + selected)
-                    page.keyboard.press("Enter")
+                    keyboard_activate(page, chip, record["focus_trace"])
                     expect(chip).to_be_checked()
                     text_visible(page, COPY[selected][-1])
                     assert_direction(page, selected, w)
@@ -252,6 +278,9 @@ def main():
             for viewport in ((390,844),(768,1024),(1280,900)):
                 for lang in COPY:
                     for case in ("keyboard-guide-links", "keyboard-language"):
+                        # Only replay the nine failed scenarios from 6702b00.
+                        if viewport[0] != 390 and (case == "keyboard-language" or lang == "fr" or (viewport[0] == 768 and lang == "en")):
+                            continue
                         record = visit_remaining(browser, after, case, lang, viewport)
                         record.update(source_sha=os.environ["EXPECTED_SHA"],
                                       build_sha256=build, browser_version=browser.version,
@@ -260,14 +289,16 @@ def main():
                                       guide_artifact_id=16293354004,
                                       guide_zip_sha256="1f22c8646121dacb2cecdbdf26d07d13ce23bc92205949cf0969897f8da24cce",
                                       remaining_artifact_id=16295215199,
-                                      remaining_zip_sha256="de04a50aa5fd94ca99a83aa8c89073899277d3ed8a4e66ebf8421cea5b3fa2e8")
+                                      remaining_zip_sha256="de04a50aa5fd94ca99a83aa8c89073899277d3ed8a4e66ebf8421cea5b3fa2e8",
+                                      prior_keyboard_artifact_id=16296534939,
+                                      prior_keyboard_zip_sha256="da0463bbf604661dc202f09de3ae097ee69b0b3ce78506b0fb704769fda5fa39")
                         results.append(record)
                         (PROOF/"matrix.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
                         print("D2_FUE remaining", case, lang, viewport, record["result"], record.get("error",""), flush=True)
         finally:
             browser.close()
-    assert len(results) == 18 and all(r["result"] == "PASS" for r in results), "Guest Web remaining FUE incomplete"
-    print("D2_GUEST_WEB_KEYBOARD_CONTROLS_PASS 18/18", flush=True)
+    assert len(results) == 9 and all(r["result"] == "PASS" for r in results), "Guest Web remaining FUE incomplete"
+    print("D2_GUEST_WEB_KEYBOARD_RECOVERY_PASS 9/9", flush=True)
 
 
 if __name__ == "__main__":
