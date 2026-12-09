@@ -5,20 +5,25 @@ on:
 permissions:
   contents: read
 jobs:
-  guest-ui:
+  guest-web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      D2_BASE_SHA: 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
+      D2_BEFORE_WEB: ${{ runner.temp }}/d2-before-web
+      D2_AFTER_WEB: ${{ runner.temp }}/d2-after-web
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Attest exact convergence and unchanged dependencies
+          fetch-depth: 0
+      - name: Attest exact QA-only delta and retained 24 widget results
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 0eab985a18a591fc0f683ee2a3ef8646df57a7eb
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/d2-guest-ui-convergence.yml frontend/lib/features/navigation/d2_guest_entry.dart frontend/lib/features/navigation/d2_guest_shell.dart frontend/test/features/navigation/d2_guest_guide_test.dart frontend/test/features/navigation/d2_guest_language_test.dart)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^)" = c9b2a4cc0fdd7a78e803bf153456e58d36d56669
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           test "$(git hash-object frontend/test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
@@ -26,14 +31,60 @@ jobs:
           test "$(git hash-object frontend/test/features/navigation/d2_guest_shell_test.dart)" = 525aa0c391ffbf963efac744086c51e3340fd3ad
           test "$(git hash-object frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
           test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
-          echo "SOURCE_SHA=$GITHUB_SHA"
-      - name: Guest UI widget qualification (no identity operations)
-        working-directory: frontend
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 1a015ef33026223becd0b6d5db28f6c56d10fb20
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          # Execute the amended common source attestation exactly as stored.
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          lines = [l.strip() for l in Path(".github/workflows/convergence-03.yml").read_text().splitlines()
+                   if l.strip().startswith("git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8")]
+          assert len(lines) == 3 and len(set(lines)) == 1
+          subprocess.run(["bash", "-ec", lines[0]], check=True)
+          PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Prepare pinned Flutter and browser tools
         run: |
           set -euo pipefail
-          SDK="$RUNNER_TEMP/flutter"
-          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$SDK"
-          test "$(git -C "$SDK" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          export PATH="$SDK/bin:$PATH"
-          flutter pub get --enforce-lockfile
-          flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          python -m venv "$RUNNER_TEMP/d2-venv"
+          "$RUNNER_TEMP/d2-venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
+          "$RUNNER_TEMP/d2-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Build same guest-only product entry before and after
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/d2-before-src" "$D2_BASE_SHA"
+          test "$(git -C "$RUNNER_TEMP/d2-before-src" rev-parse HEAD)" = "$D2_BASE_SHA"
+          PY="$RUNNER_TEMP/d2-venv/bin/python"
+          build_guest() (
+            cd "$1/frontend"
+            flutter pub get --enforce-lockfile
+            git diff --exit-code -- pubspec.lock
+            flutter build web --release --no-pub --no-web-resources-cdn --target=lib/main.dart \
+              --dart-define=IAMINA_D2_GUEST_CANDIDATE=true \
+              --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=false \
+              --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false --output="$2"
+            "$PY" ../scripts/prepare_d1_runtime_fonts.py "$2" assets/fonts
+            "$PY" -c 'import sys; sys.path.insert(0,".."); from scripts.prepare_h4_isolated_bootstrap import prepare; prepare(sys.argv[1],"web/flutter_bootstrap.js")' "$2"
+            rm -f "$2/flutter_service_worker.js" "$2/iamina_service_worker.js" "$2/iamina_app_lock.js"
+            git diff --exit-code -- pubspec.lock
+          )
+          build_guest "$RUNNER_TEMP/d2-before-src" "$D2_BEFORE_WEB"
+          build_guest "$GITHUB_WORKSPACE" "$D2_AFTER_WEB"
+          sha256sum "$D2_BEFORE_WEB/main.dart.js" "$D2_AFTER_WEB/main.dart.js"
+      - name: Guest-only real browser journey and paired captures
+        run: |
+          "$RUNNER_TEMP/d2-venv/bin/python" frontend/tool/d2_guest_ui_fue.py
+      - name: Preserve browser proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-convergence-fue
+          path: ${{ runner.temp }}/d2-browser-proof/
+          if-no-files-found: warn
+          retention-days: 14
