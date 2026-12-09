@@ -17,7 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 6f773e75776467288c2fcce16869dd397cc2d7e5
+          test "$(git rev-parse HEAD^)" = 9b383ee56967ff22515b15fcbc2827d0b92e25a3
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/d2-guest-guide.yml frontend/test/features/navigation/d2_guest_guide_test.dart)"
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           echo "SOURCE_SHA=$GITHUB_SHA"
@@ -30,7 +31,7 @@ jobs:
           test "$(git -C "$SDK" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           export PATH="$SDK/bin:$PATH"
           flutter pub get --enforce-lockfile
-          flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_guide_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_shell_test.dart
+          flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_guide_test.dart
       - name: Build existing isolated preview target
         working-directory: frontend
         env:

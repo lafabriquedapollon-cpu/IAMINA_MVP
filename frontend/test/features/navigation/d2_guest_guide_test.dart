@@ -3,6 +3,15 @@ import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<void> tapVisible(WidgetTester tester, Finder target) async {
+  expect(target, findsOneWidget);
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+  await tester.pumpAndSettle();
+  expect(target.hitTestable(), findsOneWidget);
+  await tester.tap(target.hitTestable());
+  await tester.pumpAndSettle();
+}
+
 void main() {
   for (final locale in ['fr', 'ar', 'en']) {
     for (final size in [const Size(390, 844), const Size(768, 1024), const Size(1280, 900)]) {
@@ -29,17 +38,14 @@ void main() {
           (D2GuestSection.profile, '/profile'),
         ]) {
           if (limits.evaluate().isEmpty) {
-            await tester.tap(guide);
-            await tester.pumpAndSettle();
+            await tapVisible(tester, guide);
           }
           expect(limits, findsOneWidget);
           final copy = tester.widget<Text>(limits).data!;
           expect(copy, contains({'fr':'ne remplace pas un médecin', 'ar':'لا يحل محل الطبيب', 'en':'does not replace a doctor'}[locale]!));
           expect(Directionality.of(tester.element(limits)), locale == 'ar' ? TextDirection.rtl : TextDirection.ltr);
           final link = find.byKey(ValueKey('d2-guest-guide:${entry.$1.name}'));
-          await tester.ensureVisible(link);
-          await tester.tap(link);
-          await tester.pumpAndSettle();
+          await tapVisible(tester, link);
           expect(find.byKey(ValueKey('d2-guest-action:${entry.$2}')), findsOneWidget);
           expect(guide, findsNothing);
           expect(intents, isEmpty);
@@ -49,11 +55,9 @@ void main() {
           expect(guide, findsOneWidget);
         }
         if (limits.evaluate().isEmpty) {
-          await tester.tap(guide);
-          await tester.pumpAndSettle();
+          await tapVisible(tester, guide);
         }
-        await tester.tap(guide);
-        await tester.pumpAndSettle();
+        await tapVisible(tester, guide);
         expect(limits, findsNothing);
         expect(intents, isEmpty);
         expect(tester.takeException(), isNull);
