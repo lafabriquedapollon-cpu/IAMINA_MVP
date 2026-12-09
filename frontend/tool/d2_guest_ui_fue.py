@@ -101,12 +101,13 @@ def keyboard_focus(page, target):
         page.keyboard.press("Tab")
     raise AssertionError("Guide not reachable by sequential Tab focus")
 
-def visit(browser, origin, stage, lang, viewport):
+def visit_remaining(browser, origin, case, lang, viewport):
     locale, home, measures, reports, profile, add, guide, limits, gm, gr, gp, sensors, summary, languages = COPY[lang]
     w, h = viewport
     mobile = w < 700
-    tag = f"{stage}-{lang}-{w}x{h}"
-    record = {"stage": stage, "locale": lang, "viewport": [w, h], "screenshots": [], "checks": [], "result": "FAIL"}
+    tag = f"after-{case}-{lang}-{w}x{h}"
+    record = {"stage": "after", "case": case, "locale": lang, "viewport": [w, h],
+              "screenshots": [], "checks": [], "result": "FAIL"}
     blocked, errors = [], []
     with browser.new_context(locale=locale, viewport={"width": w, "height": h}, has_touch=mobile,
                              device_scale_factor=1, service_workers="block") as ctx:
@@ -129,58 +130,60 @@ def visit(browser, origin, stage, lang, viewport):
             page.goto(origin, wait_until="domcontentloaded")
             enable_semantics(page)
             text_visible(page, add)
-            assert_direction(page, lang, w)
-            capture("home")
-            check("home-and-direction")
-            if stage == "before":
-                expect(page.get_by_text(guide, exact=False)).to_have_count(0)
+            if case == "language-refresh":
                 nav(page, profile, mobile)
-                text_visible(page, {"fr":"Accéder à mon profil","ar":"الوصول إلى ملفي","en":"Access my profile"}[lang])
-                expect(page.get_by_text(languages, exact=True)).to_have_count(0)
-                capture("profile")
-                check("baseline-absence-guide-and-selector")
-            else:
-                tile = control(page, guide)
-                expect(limits_group(page, limits)).to_have_count(0)
-                act(tile, mobile)
-                expect(limits_group(page, limits)).to_be_visible(timeout=15000)
-                capture("expanded")
-                act(control(page, gm), mobile)
-                text_visible(page, sensors)
-                check("guide-measurements")
-                nav(page, home, mobile)
-                act(control(page, guide), mobile)
-                act(control(page, gr), mobile)
-                text_visible(page, summary)
-                check("guide-reports")
-                nav(page, home, mobile)
-                act(control(page, guide), mobile)
-                act(control(page, gp), mobile)
                 text_visible(page, languages)
-                capture("profile")
-                check("guide-profile")
-                for selected, label in (("ar","العربية"),("en","English"),("fr","Français")):
-                    act(control(page, label), mobile)
+                labels = {"ar": "العربية", "en": "English", "fr": "Français"}
+                for selected in ("ar", "en", "fr"):
+                    # ChoiceChip renders as a named checkbox in the observed
+                    # Flutter Web accessibility tree (artifact 16293354004).
+                    chip = page.get_by_role("checkbox", name=labels[selected], exact=True)
+                    expect(chip).to_have_count(1)
+                    expect(chip).to_be_visible()
+                    act(chip, mobile)
+                    expect(chip).to_be_checked()
                     text_visible(page, COPY[selected][-1])
                     assert_direction(page, selected, w)
+                    for other in labels:
+                        if other != selected:
+                            expect(page.get_by_role("checkbox", name=labels[other], exact=True)).not_to_be_checked()
                     capture("language-" + selected)
                     check("language-" + selected)
-                nav(page, COPY["fr"][1], mobile)
-                tile = control(page, COPY["fr"][6])
-                keyboard_focus(page, tile)
-                page.keyboard.press("Enter")
-                expect(limits_group(page, COPY["fr"][7])).to_be_visible(timeout=15000)
-                check("keyboard-guide-open")
-                capture("keyboard-open")
-                page.keyboard.press("Enter")
-                expect(limits_group(page, COPY["fr"][7])).to_have_count(0, timeout=10000)
-                check("keyboard-guide-close")
+                # Deliberately leave a non-initial locale to prove reload
+                # resets the temporary choice rather than just preserving it.
+                different = "ar" if lang == "fr" else "fr"
+                if different != "fr":
+                    chip = page.get_by_role("checkbox", name=labels[different], exact=True)
+                    act(chip, mobile)
+                    expect(chip).to_be_checked()
+                text_visible(page, COPY[different][-1])
+                assert_direction(page, different, w)
                 page.reload(wait_until="domcontentloaded")
                 enable_semantics(page)
                 text_visible(page, add)
                 assert_direction(page, lang, w)
                 expect(limits_group(page, limits)).to_have_count(0)
+                capture("refresh")
                 check("refresh-resets-guest-language")
+            elif case == "keyboard":
+                tile = control(page, guide)
+                expect(limits_group(page, limits)).to_have_count(0)
+                keyboard_focus(page, tile)
+                capture("guide-focused")
+                # Real reverse traversal; no direct focus or synthetic click.
+                page.keyboard.press("Tab")
+                page.keyboard.press("Shift+Tab")
+                expect(tile).to_be_focused()
+                check("keyboard-tab-reverse")
+                page.keyboard.press("Enter")
+                expect(limits_group(page, limits)).to_be_visible(timeout=15000)
+                capture("keyboard-open")
+                check("keyboard-guide-open")
+                page.keyboard.press("Enter")
+                expect(limits_group(page, limits)).to_have_count(0, timeout=10000)
+                check("keyboard-guide-close")
+            else:
+                raise AssertionError("Unknown case")
             assert not blocked, blocked
             assert not errors, errors
             record["result"] = "PASS"
@@ -197,8 +200,8 @@ def visit(browser, origin, stage, lang, viewport):
 
 def main():
     PROOF.mkdir(parents=True, exist_ok=True)
-    # Baseline 9/9 PASS and 18 verified screenshots preserved in artifact
-    # 16292602837, run 48318627420, source 0eab985a. Only AFTER failed.
+    # Preserve BEFORE 9/9 and the 36 successful AFTER checks of 992a45a.
+    # Qualify only remaining independent language/refresh and keyboard cases.
     root = Path(os.environ["D2_AFTER_WEB"]).resolve()
     build = hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()
     results = []
@@ -207,18 +210,21 @@ def main():
         try:
             for viewport in ((390,844),(768,1024),(1280,900)):
                 for lang in COPY:
-                    record = visit(browser, after, "after", lang, viewport)
-                    record.update(source_sha=os.environ["EXPECTED_SHA"],
-                                  build_sha256=build, browser_version=browser.version,
-                                  baseline_artifact_id=16292602837,
-                                  baseline_zip_sha256="bc4c6af47b51a39e516cc091e2946c3ea84cd276dfbd506201e32c63ab47ccb3")
-                    results.append(record)
-                    (PROOF/"matrix.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-                    print("D2_FUE after", lang, viewport, record["result"], record.get("error",""), flush=True)
+                    for case in ("language-refresh", "keyboard"):
+                        record = visit_remaining(browser, after, case, lang, viewport)
+                        record.update(source_sha=os.environ["EXPECTED_SHA"],
+                                      build_sha256=build, browser_version=browser.version,
+                                      baseline_artifact_id=16292602837,
+                                      baseline_zip_sha256="bc4c6af47b51a39e516cc091e2946c3ea84cd276dfbd506201e32c63ab47ccb3",
+                                      guide_artifact_id=16293354004,
+                                      guide_zip_sha256="1f22c8646121dacb2cecdbdf26d07d13ce23bc92205949cf0969897f8da24cce")
+                        results.append(record)
+                        (PROOF/"matrix.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+                        print("D2_FUE remaining", case, lang, viewport, record["result"], record.get("error",""), flush=True)
         finally:
             browser.close()
-    assert len(results) == 9 and all(r["result"] == "PASS" for r in results), "Guest Web AFTER FUE incomplete"
-    print("D2_GUEST_WEB_AFTER_PASS 9/9", flush=True)
+    assert len(results) == 18 and all(r["result"] == "PASS" for r in results), "Guest Web remaining FUE incomplete"
+    print("D2_GUEST_WEB_REMAINING_PASS 18/18", flush=True)
 
 
 if __name__ == "__main__":

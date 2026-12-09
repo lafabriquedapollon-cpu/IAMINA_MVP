@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = 9993857731db46326db5896ab13ffd371daf3d03
+          test "$(git rev-parse HEAD^)" = 992a45a6ca76b42c0445968ed42d8635ed9738ef
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git diff --name-only c9b2a4cc0fdd7a78e803bf153456e58d36d56669 HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml .github/workflows/d2-guest-ui-convergence.yml frontend/tool/d2_guest_ui_fue.py)"
           test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
@@ -30,7 +30,7 @@ jobs:
           test "$(git hash-object frontend/test/features/navigation/d2_guest_shell_test.dart)" = 525aa0c391ffbf963efac744086c51e3340fd3ad
           test "$(git hash-object frontend/pubspec.lock)" = 4fab84f1bdaa55e522131392889056a9e52e4f54
           test "$(git hash-object frontend/pubspec.yaml)" = 880e3fcc841bf1eeafdc979b05e9f3f5a6b32f10
-          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = d39f9d7307ece9a711ee45ad4746741553ac3c04
+          test "$(git hash-object frontend/tool/d2_guest_ui_fue.py)" = 0b275c528ce73dcc9907d1c8202643d978c6c0e5
           echo "SOURCE_SHA=$EXPECTED_SHA"
           printf 'D2_AFTER_WEB=%s\n' "$RUNNER_TEMP/d2-after-web" >> "$GITHUB_ENV"
           # Execute the amended common source attestation exactly as stored.
@@ -74,7 +74,7 @@ jobs:
           )
           build_guest "$GITHUB_WORKSPACE" "$D2_AFTER_WEB"
           sha256sum "$D2_AFTER_WEB/main.dart.js"
-      - name: Guest-only AFTER real browser journey and captures
+      - name: Remaining independent language/refresh and keyboard journeys
         run: |
           "$RUNNER_TEMP/d2-venv/bin/python" frontend/tool/d2_guest_ui_fue.py
       - name: Preserve browser proof
