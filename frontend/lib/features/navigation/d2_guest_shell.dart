@@ -93,6 +93,50 @@ class _D2GuestShellState extends State<D2GuestShell> {
             Text(_copy(context, 'Ce choix est temporaire, sans compte.', 'هذا الاختيار مؤقت، دون حساب.', 'This choice is temporary, without an account.')),
             const SizedBox(height: 24),
           ],
+          if (_section == D2GuestSection.home) ...[
+            Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: ExpansionTile(
+                key: const Key('d2-guest-guide'),
+                leading: const Icon(Icons.explore_outlined),
+                title: Text(_copy(context, 'Découvrir IAMINA', 'اكتشف IAMINA', 'Discover IAMINA')),
+                subtitle: Text(_copy(context, 'Visite sans compte', 'جولة دون حساب', 'Tour without an account')),
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 12),
+                    child: Text(
+                      _copy(context,
+                        'IAMINA est conçu pour vous aider à organiser vos observations sur le diabète et préparer vos échanges avec un professionnel de santé. Il ne remplace pas un médecin. Dans cette version de test, les espaces personnels ne sont pas disponibles.',
+                        'صُمّم IAMINA لمساعدتك على تنظيم ملاحظاتك حول السكري والتحضير لنقاشاتك مع مختص صحي. وهو لا يحل محل الطبيب. المساحات الشخصية غير متاحة في هذه النسخة التجريبية.',
+                        'IAMINA is designed to help you organize diabetes observations and prepare discussions with a healthcare professional. It does not replace a doctor. Personal spaces are unavailable in this test version.'),
+                      key: const Key('d2-guest-guide-limits'),
+                    ),
+                  ),
+                  for (final item in [
+                    (D2GuestSection.measurements, Icons.show_chart,
+                      _copy(context, 'Découvrir les mesures', 'اكتشف القياسات', 'Explore measurements'),
+                      _copy(context, 'Espace prévu pour le suivi des observations.', 'مساحة مخصصة لمتابعة الملاحظات.', 'Space intended for tracking observations.')),
+                    (D2GuestSection.reports, Icons.description_outlined,
+                      _copy(context, 'Découvrir les rapports', 'اكتشف التقارير', 'Explore reports'),
+                      _copy(context, 'Espace prévu pour retrouver des synthèses.', 'مساحة مخصصة للاطلاع على الملخصات.', 'Space intended for reviewing summaries.')),
+                    (D2GuestSection.profile, Icons.person_outline,
+                      _copy(context, 'Découvrir le profil', 'اكتشف الملف الشخصي', 'Explore profile'),
+                      _copy(context, 'Choisissez la langue de cette visite.', 'اختر لغة هذه الجولة.', 'Choose the language of this tour.')),
+                  ])
+                    ListTile(
+                      key: ValueKey('d2-guest-guide:${item.$1.name}'),
+                      leading: Icon(item.$2),
+                      title: Text(item.$3),
+                      subtitle: Text(item.$4),
+                      trailing: const Icon(Icons.arrow_forward),
+                      onTap: () => select(item.$1.index),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           for (final action in actions)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

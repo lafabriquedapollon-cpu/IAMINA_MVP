@@ -1,0 +1,48 @@
+name: IAMINA D2 guest guide
+on:
+  push:
+    branches: [preview/d2-guest-guide-20261209]
+permissions:
+  contents: read
+jobs:
+  guest-guide:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest exact candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6f773e75776467288c2fcce16869dd397cc2d7e5
+          test "$(git hash-object frontend/lib/features/navigation/d2_guest_shell.dart)" = acb2e00f7da26454601416b28caf4615e08f2b18
+          test "$(git hash-object frontend/lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
+          echo "SOURCE_SHA=$GITHUB_SHA"
+      - name: Flutter widget qualification
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/flutter"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$SDK"
+          test "$(git -C "$SDK" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          export PATH="$SDK/bin:$PATH"
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_guide_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_shell_test.dart
+      - name: Build existing isolated preview target
+        working-directory: frontend
+        env:
+          VERCEL_ENV: preview
+          VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
+        run: |
+          bash vercel_d2_iphone.sh
+          test "$(cat build/web/source-sha.txt)" = "$GITHUB_SHA"
+          test ! -e build/web/iamina_service_worker.js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-guest-guide-web
+          path: frontend/build/web/
+          if-no-files-found: error
+          retention-days: 3
