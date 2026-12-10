@@ -19,8 +19,20 @@ def _query(port, dbname, role, password, statement, args):
             return c.fetchone()
 
 
-def confirm_committed(expected):
+def control_ready(epoch):
+    """QA-only independent epoch and hold check. No mutation permission."""
     if os.environ.get("IAMINA_E16_COORDINATOR_QA")!="1":
+        return False
+    try:
+        return _query(56432,"iamina_e16_control","qa_control_reader",
+                      os.environ["E16_CONTROL_PASSWORD"],
+                      "SELECT epoch,held FROM qa_control.state WHERE singleton=true",())==(epoch,False)
+    except (psycopg2.Error, KeyError, RuntimeError):
+        return False
+
+
+def confirm_committed(expected):
+    if not control_ready(expected.epoch):
         return False
     try:
         actual=_query(5432,"iamina_e16_source","qa_commit_read",
@@ -33,12 +45,12 @@ def confirm_committed(expected):
                       os.environ["E16_CONFIRM_PASSWORD"],
                       "SELECT qa_w.confirm(%s,%s,%s,%s)",actual)
         if result==(True,):
-            return True
+            return control_ready(expected.epoch) and _query(5432,"iamina_e16_source","qa_commit_read",os.environ["E16_READ_PASSWORD"],"SELECT subject,epoch,version,op FROM qa_e16.committed WHERE subject=%s",(expected.subject,))==actual
         # Idempotent acknowledgement only, never reapply or grant.
         observed=_query(55432,"iamina_e16_witness","qa_confirmer",
                         os.environ["E16_CONFIRM_PASSWORD"],
                         "SELECT * FROM qa_w.observe(%s)",(expected.subject,))
-        return observed is not None and (observed[0],observed[1],observed[2],observed[4])==(
+        return control_ready(expected.epoch) and _query(5432,"iamina_e16_source","qa_commit_read",os.environ["E16_READ_PASSWORD"],"SELECT subject,epoch,version,op FROM qa_e16.committed WHERE subject=%s",(expected.subject,))==actual and observed is not None and (observed[0],observed[1],observed[2],observed[4])==(
             expected.epoch,expected.version,expected.operation,False)
     except (psycopg2.Error, KeyError, RuntimeError):
         return False

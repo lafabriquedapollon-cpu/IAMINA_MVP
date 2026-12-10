@@ -3,6 +3,7 @@ import os
 import sys
 import subprocess
 import json
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 from dataclasses import asdict
@@ -19,6 +20,8 @@ from core.models import BasePatientProfile, D1SessionChallenge, D1AccountBirth, 
 from core.native_auth import issue_native_token, verify_native_token, NativeTokenError
 from core.d1_revocation_coordinator import coordinate, Receipt, CoordinationRefused, witness_matches_receipt
 
+from e16_confirm_worker import control_ready
+
 User=get_user_model()
 OLD="Synthetic-old-passphrase-2026!"
 NEW="Synthetic-new-passphrase-2026!"
@@ -28,7 +31,7 @@ QA_FLAG="IAMINA_E16_COORDINATOR_QA"
 class Witness:
     def observe(self,subject):
         f=q.witness(subject)
-        return (f[0],f[1],f[2],f[4]) if f else None
+        return (f[0],f[1],f[2],f[4]) if f and control_ready(f[0]) else None
     def reserve(self,previous,operation):
         with closing(q.wconn("qa_writer")) as db:
             with db,db.cursor() as c:
@@ -65,13 +68,13 @@ def setup():
     GRANT SELECT(id,is_active) ON {u} TO qa_receipt_owner;
     CREATE SCHEMA qa_e16 AUTHORIZATION qa_receipt_owner;
     SET ROLE qa_receipt_owner;
-    CREATE TABLE qa_e16.receipt(uid bigint PRIMARY KEY,profile_id bigint NOT NULL,subject text UNIQUE NOT NULL,epoch bigint NOT NULL,version bigint NOT NULL,op text NOT NULL);
+    CREATE TABLE qa_e16.receipt(uid bigint PRIMARY KEY,profile_id bigint NOT NULL,subject text UNIQUE NOT NULL,epoch bigint NOT NULL,version bigint NOT NULL,op text NOT NULL,write_xid text);
     CREATE VIEW qa_e16.committed AS SELECT r.uid,r.subject,r.epoch,r.version,r.op FROM qa_e16.receipt r JOIN public.{p} p ON p.id=r.profile_id AND p.patient_id=r.uid AND p.auth_token_version=r.version JOIN public.{u} u ON u.id=r.uid AND u.is_active;
     CREATE FUNCTION qa_e16.record(i bigint,s text,e bigint,v bigint,prev text,o text) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
     BEGIN
     IF i IS NULL OR s IS NULL OR e IS NULL OR v IS NULL OR prev IS NULL OR o IS NULL OR o=prev THEN RETURN false; END IF;
-    UPDATE qa_e16.receipt r SET version=v+1,op=o
+    UPDATE qa_e16.receipt r SET version=v+1,op=o,write_xid=pg_current_xact_id()::text
     WHERE r.uid=i AND r.subject=s AND r.epoch=e AND r.version=v AND r.op=prev
       AND EXISTS(SELECT 1 FROM public.{p} p WHERE p.id=r.profile_id AND p.patient_id=i AND p.auth_token_version=v+1);
     RETURN FOUND;
@@ -80,7 +83,31 @@ def setup():
     GRANT USAGE ON SCHEMA qa_e16 TO qa_source_writer,qa_commit_read;
     GRANT SELECT ON qa_e16.committed TO qa_source_writer,qa_commit_read;
     GRANT EXECUTE ON FUNCTION qa_e16.record(bigint,text,bigint,bigint,text,text) TO qa_source_writer;
+    CREATE FUNCTION qa_e16.check_profile() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $
+    BEGIN
+    IF NEW.auth_token_version IS DISTINCT FROM OLD.auth_token_version THEN
+      IF NEW.auth_token_version<>OLD.auth_token_version+1 OR NOT EXISTS(
+       SELECT 1 FROM qa_e16.receipt r WHERE r.uid=NEW.patient_id AND r.profile_id=NEW.id
+       AND r.version=NEW.auth_token_version AND r.write_xid=pg_current_xact_id()::text
+      ) THEN RAISE EXCEPTION 'QA version requires atomic receipt' USING ERRCODE='23514'; END IF;
+    END IF;
+    RETURN NEW;
+    END $;
+    CREATE FUNCTION qa_e16.check_password() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $
+    BEGIN
+    IF NEW.password IS DISTINCT FROM OLD.password AND NOT EXISTS(
+      SELECT 1 FROM qa_e16.receipt r JOIN public.{p} p ON p.id=r.profile_id AND p.patient_id=r.uid AND p.auth_token_version=r.version
+       WHERE r.uid=NEW.id AND r.write_xid=pg_current_xact_id()::text
+       AND (r.op LIKE 'password:%' OR r.op LIKE 'reset:%')
+    ) THEN RAISE EXCEPTION 'QA password requires atomic receipt' USING ERRCODE='23514'; END IF;
+    RETURN NEW;
+    END $;
+    REVOKE ALL ON FUNCTION qa_e16.check_profile(),qa_e16.check_password() FROM PUBLIC;
     RESET ROLE;
+    CREATE CONSTRAINT TRIGGER qa_e16_version_receipt AFTER UPDATE ON {p} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION qa_e16.check_profile();
+    CREATE CONSTRAINT TRIGGER qa_e16_password_receipt AFTER UPDATE ON {u} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION qa_e16.check_password();
     """)
 
 
@@ -88,7 +115,7 @@ def create(name):
     u=User.objects.create_user(username="qa-coord-"+name,password=OLD)
     p,_=BasePatientProfile.objects.get_or_create(patient=u)
     s=uuid4().hex
-    q.src_sql("INSERT INTO qa_e16.receipt VALUES(%s,%s,%s,1,%s,'birth')",(u.pk,p.pk,s,p.auth_token_version))
+    q.src_sql("INSERT INTO qa_e16.receipt(uid,profile_id,subject,epoch,version,op) VALUES(%s,%s,%s,1,%s,'birth')",(u.pk,p.pk,s,p.auth_token_version))
     q.wsql("postgres","INSERT INTO qa_w.fence VALUES(%s,1,%s,'birth','birth',false)",(s,p.auth_token_version))
     return u.pk,Receipt(s,1,p.auth_token_version,"birth"),issue_native_token(u),default_token_generator.make_token(u)
 
@@ -96,7 +123,7 @@ def create(name):
 def confirm(r, recover=False):
     # Separate process gets only read and confirm fixture credentials; no application credentials.
     env={k:v for k,v in os.environ.items() if k in ("PATH","DJANGO_SETTINGS_MODULE","PYTHONPATH","SYSTEMROOT")}
-    env.update({QA_FLAG:"1","E16_READ_PASSWORD":"qa-read-fixture-only","E16_CONFIRM_PASSWORD":"qa-confirm-fixture-only"})
+    env.update({QA_FLAG:"1","E16_READ_PASSWORD":"qa-read-fixture-only","E16_CONFIRM_PASSWORD":"qa-confirm-fixture-only","E16_CONTROL_PASSWORD":"qa-control-reader-fixture-only"})
     # Avoid django.setup/ORM in worker: import receipt module under synthetic settings.
     env["SECRET_KEY"]="e16-ci-synthetic-not-production"
     env["DATABASE_URL"]="postgresql://qa_commit_read:qa-read-fixture-only@127.0.0.1:5432/iamina_e16_source"
@@ -116,13 +143,70 @@ def version(uid):
     return BasePatientProfile.objects.get(patient_id=uid).auth_token_version
 
 
+
+def ctl_admin(stmt):
+    with closing(psycopg2.connect(host="127.0.0.1",port=56432,dbname="iamina_e16_control",user="postgres",password="qa-control-admin-fixture-only",connect_timeout=3)) as db:
+        with db,db.cursor() as c:
+            c.execute(stmt)
+            return c.fetchone() if c.description else None
+
+
+def init_control():
+    ctl_admin("""CREATE ROLE qa_control_reader LOGIN PASSWORD 'qa-control-reader-fixture-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+        CREATE SCHEMA qa_control;
+        CREATE TABLE qa_control.state(singleton boolean PRIMARY KEY CHECK(singleton),epoch bigint NOT NULL,held boolean NOT NULL);
+        INSERT INTO qa_control.state VALUES(true,1,false);
+        REVOKE ALL ON SCHEMA qa_control FROM PUBLIC;
+        GRANT USAGE ON SCHEMA qa_control TO qa_control_reader;
+        GRANT SELECT ON qa_control.state TO qa_control_reader;""")
+    os.environ["E16_CONTROL_PASSWORD"]="qa-control-reader-fixture-only"
+
+
+def archive(port, dbname, password, path):
+    env={**os.environ,"PGPASSWORD":password,"PGCONNECT_TIMEOUT":"3"}
+    subprocess.run(["pg_dump","-h","127.0.0.1","-p",str(port),"-U","postgres","-d",dbname,"-Fc","--no-owner","--no-privileges","-f",str(path)],env=env,check=True,timeout=40,capture_output=True)
+
+
+def restore(port, dbname, password, path):
+    with closing(psycopg2.connect(host="127.0.0.1",port=port,dbname="postgres",user="postgres",password=password,connect_timeout=3)) as db:
+        db.autocommit=True
+        with db.cursor() as c:
+            from psycopg2 import sql
+            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname)))
+    env={**os.environ,"PGPASSWORD":password,"PGCONNECT_TIMEOUT":"3"}
+    subprocess.run(["pg_restore","-h","127.0.0.1","-p",str(port),"-U","postgres","--exit-on-error","--single-transaction","--no-owner","--no-privileges","-d",dbname,str(path)],env=env,check=True,timeout=50,capture_output=True)
+
+
+def restored_query(port, dbname, password, stmt, args):
+    with closing(psycopg2.connect(host="127.0.0.1",port=port,dbname=dbname,user="postgres",password=password,connect_timeout=3)) as db:
+        with db,db.cursor() as c:
+            c.execute(stmt,args)
+            return c.fetchone()
+
+
+def direct_write_refused(statement,args):
+    try:
+        with transaction.atomic():
+            q.src_sql(statement,args)
+    except Exception as e:
+        return getattr(e.__cause__,"pgcode",None)=="23514"
+    return False
+
+
 def run():
     assert connection.vendor=="postgresql" and connection.settings_dict["HOST"]=="127.0.0.1" and connection.settings_dict["NAME"]=="iamina_e16_source"
     connection.ensure_connection()
     q.check("pg16_distinct",160000<=connection.pg_version<170000 and 160000<=int(q.wsql("postgres","SHOW server_version_num")[0])<170000 and q.src_sql("SELECT system_identifier FROM pg_control_system()")[0]!=q.wsql("postgres","SELECT system_identifier FROM pg_control_system()")[0])
     q.check("empty_source",not User.objects.exists())
     setup()
+    init_control()
+    q.check("independent_control_cluster",ctl_admin("SELECT system_identifier FROM pg_control_system()")[0] not in (q.src_sql("SELECT system_identifier FROM pg_control_system()")[0],q.wsql("postgres","SELECT system_identifier FROM pg_control_system()")[0]))
     fixtures={k:create(k) for k in ("logout","password","reset","rollback","other","invalid","concurrent")}
+    temp=tempfile.TemporaryDirectory()
+    source_dump=Path(temp.name)/"source.dump"
+    witness_dump=Path(temp.name)/"witness.dump"
+    archive(5432,"iamina_e16_source","e16-source-fixture-only",source_dump)
+    archive(55432,"iamina_e16_witness","e16-witness-fixture-only",witness_dump)
     switch("qa_source_writer","qa-source-writer-fixture-only")
     w=Witness()
     q.check("effective_source_role",q.src_sql("SELECT session_user,current_user,rolsuper FROM pg_roles WHERE rolname=current_user")==("qa_source_writer","qa_source_writer",False))
@@ -174,12 +258,39 @@ def run():
     except Exception as e: denied=getattr(e.__cause__,"pgcode",None)=="42501"
     else:denied=False
     q.check("source_receipt_direct_dml_denied",denied)
+    p=connection.ops.quote_name(BasePatientProfile._meta.db_table)
+    u=connection.ops.quote_name(User._meta.db_table)
+    q.check("direct_version_write_without_receipt_refused",direct_write_refused(f"UPDATE {p} SET auth_token_version=auth_token_version+1 WHERE patient_id=%s",(uid,)))
+    q.check("direct_password_write_without_receipt_refused",direct_write_refused(f"UPDATE {u} SET password=%s WHERE id=%s",("!synthetic-denied",uid)))
+    q.check("direct_write_rollback_preserves_state",version(uid)==old.version and User.objects.get(pk=uid).check_password(OLD))
+    q.check("record_without_mutation_refused",q.src_sql("SELECT qa_e16.record(%s,%s,%s,%s,%s,%s)",(uid,old.subject,old.epoch,old.version,old.operation,"logout:"+uuid4().hex))==(False,))
+    with closing(psycopg2.connect(host="127.0.0.1",port=56432,dbname="iamina_e16_control",user="qa_control_reader",password="qa-control-reader-fixture-only",connect_timeout=3)) as db:
+        try:
+            with db,db.cursor() as c:c.execute("UPDATE qa_control.state SET held=false")
+        except psycopg2.Error as e: control_denied=e.pgcode=="42501"
+        else:control_denied=False
+    q.check("control_reader_write_denied",control_denied)
+    ruid,prior,_,_=fixtures["logout"]
+    live=q.src_sql("SELECT subject,epoch,version,op FROM qa_e16.committed WHERE uid=%s",(ruid,))
+    current=Receipt(*live)
+    q.check("live_confirmation_before_hold",confirm(current))
+    ctl_admin("UPDATE qa_control.state SET epoch=epoch+1,held=true WHERE singleton AND epoch=1 AND NOT held")
+    q.check("hold_blocks_existing_confirmation",not confirm(current) and not control_ready(1))
+    q.check("hold_blocks_new_coordination",refused(lambda:coordinate(uid,"logout:"+uuid4().hex,bearer=bearer,witness=w)))
+    restore(5432,"iamina_e16_restored_source","e16-source-fixture-only",source_dump)
+    restore(55432,"iamina_e16_restored_witness","e16-witness-fixture-only",witness_dump)
+    sr=restored_query(5432,"iamina_e16_restored_source","e16-source-fixture-only","SELECT subject,epoch,version,op FROM qa_e16.committed WHERE uid=%s",(ruid,))
+    wr=restored_query(55432,"iamina_e16_restored_witness","e16-witness-fixture-only","SELECT epoch,version,op,pending FROM qa_w.fence WHERE subject=%s",(prior.subject,))
+    q.check("real_joint_old_snapshots_match",sr==(prior.subject,prior.epoch,prior.version,prior.operation) and wr==(prior.epoch,prior.version,prior.operation,False))
+    q.check("restored_old_epoch_veto",not control_ready(sr[1]) and ctl_admin("SELECT epoch,held FROM qa_control.state")== (2,True))
+    q.check("no_auto_reopen",not confirm(current) and not confirm(prior,recover=True))
+    temp.cleanup()
     del os.environ[QA_FLAG]
     q.check("disabled_default",refused(lambda:coordinate(uid,"logout:"+uuid4().hex,bearer=bearer,witness=w)))
-    print("LIMITATION: candidate not routed; restricted source role still reads user/profile ORM columns and can update native version/password directly.")
-    print("LIMITATION: confirmer process uses fixture credentials, not production isolation. Double rollback and restoration control not newly qualified.")
-    assert len(q.CHECKS)==32,len(q.CHECKS)
-    print("E16_COORD_QA_PASS 32/32",flush=True)
+    print("LIMITATION: additive deferred constraints require coherent receipt; trusted source writer can still construct a coherent mutation. No malicious-writer authentication proof.")
+    print("LIMITATION: three clusters on one runner, restored copies not runtime; controlled HOLD/epoch is tested, reconciliation/reopening and silent rollback of control domain are not.")
+    assert len(q.CHECKS)==44,len(q.CHECKS)
+    print("E16_COORD_QA_PASS 44/44",flush=True)
 
 
 if __name__=="__main__":run()

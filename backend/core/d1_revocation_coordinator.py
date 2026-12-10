@@ -98,6 +98,8 @@ def coordinate(uid, operation, *, bearer=None, current_password=None,
             if kind != "logout":
                 validate_password(new_password, user=user)
             _require(witness.reserve(previous, operation))
+            _require(witness.observe(previous.subject) == (previous.epoch,
+                     previous.version + 1, operation, True))
             # From here, any failure leaves witness PENDING; source rollback is atomic.
             if kind != "logout":
                 user.set_password(new_password)
