@@ -15,7 +15,7 @@ import psycopg2
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.db import connection, connections, transaction
-from core.models import BasePatientProfile, D1SessionChallenge, D1AccountBirth
+from core.models import BasePatientProfile, D1SessionChallenge, D1AccountBirth, D1WebAuthnCeremony, D1WebAuthnCredential
 from core.native_auth import issue_native_token, verify_native_token, NativeTokenError
 from core.d1_revocation_coordinator import coordinate, Receipt, CoordinationRefused, witness_matches_receipt
 
@@ -48,7 +48,7 @@ def switch(user,password):
 def setup():
     q.wsql("postgres",q.DDL)
     q.wsql("postgres","CREATE ROLE qa_confirmer LOGIN PASSWORD 'qa-confirm-fixture-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; GRANT USAGE ON SCHEMA qa_w TO qa_confirmer; REVOKE EXECUTE ON FUNCTION qa_w.confirm(text,bigint,bigint,text) FROM qa_writer; GRANT EXECUTE ON FUNCTION qa_w.confirm(text,bigint,bigint,text),qa_w.observe(text) TO qa_confirmer")
-    u,p,c,b=(connection.ops.quote_name(m._meta.db_table) for m in (User,BasePatientProfile,D1SessionChallenge,D1AccountBirth))
+    u,p,c,b,wa,wc=(connection.ops.quote_name(m._meta.db_table) for m in (User,BasePatientProfile,D1SessionChallenge,D1AccountBirth,D1WebAuthnCeremony,D1WebAuthnCredential))
     q.src_sql(f"""
     CREATE ROLE qa_source_writer LOGIN PASSWORD 'qa-source-writer-fixture-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     CREATE ROLE qa_commit_read LOGIN PASSWORD 'qa-read-fixture-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -59,6 +59,8 @@ def setup():
     GRANT UPDATE(auth_token_version) ON {p} TO qa_source_writer;
     GRANT SELECT(owner_id),DELETE ON {c} TO qa_source_writer;
     GRANT SELECT(owner_id),UPDATE(held) ON {b} TO qa_source_writer;
+    GRANT SELECT(owner_id),DELETE ON {wa} TO qa_source_writer;
+    GRANT SELECT(owner_id),UPDATE(held) ON {wc} TO qa_source_writer;
     GRANT SELECT(id,auth_token_version,patient_id) ON {p} TO qa_receipt_owner;
     GRANT SELECT(id,is_active) ON {u} TO qa_receipt_owner;
     CREATE SCHEMA qa_e16 AUTHORIZATION qa_receipt_owner;
