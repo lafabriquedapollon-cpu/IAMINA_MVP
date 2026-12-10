@@ -1,4 +1,4 @@
-name: IAMINA native loopback TLS composition (no release)
+name: IAMINA native Flutter proof composition (no release)
 on:
   push:
     branches: [qualification/e16-native-synthetic-20261210]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   native-synthetic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16-alpine
@@ -64,16 +64,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 9
+          fetch-depth: 10
       - name: Attest source
         env:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = "ec28eaa6d3361d521f1b20158c83b6035385f635"
-          test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_native_django_browser_probe.cjs frontend/tool/d1_native_receipt_interop_probe.mjs)"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_webauthn_http.py)"
+          test "$(git rev-parse HEAD^)" = "e6d949b37ef470d5d657b1d61702a9eaa087d542"
+          test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_native_django_browser_probe.cjs frontend/tool/d1_native_flutter_probe.dart frontend/tool/d1_native_receipt_interop_probe.mjs)"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_native_django_browser_probe.cjs frontend/tool/d1_native_flutter_probe.dart)"
           test ! -e ../.env
           test ! -e .env
           echo "PRODUCT_SOURCE_SHA=110c2ea646b7fbad56535c6c516745e95f1e0ace"
@@ -95,11 +95,23 @@ jobs:
           python manage.py migrate --noinput
           python manage.py migrate --check
           python manage.py makemigrations --check --dry-run
-      - name: Run native proxy composition through real loopback TLS and WSGI
+      - name: Build dedicated Flutter Web qualification entry (no release)
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "cc0734ac716fbb8b90f3f9db8020958b1553afa7"
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          flutter config --enable-web
+          flutter pub get --enforce-lockfile
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d1_native_flutter_probe.dart --dart-define=IAMINA_NATIVE_FLUTTER_CI=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --dart-define=ENABLE_FIREBASE_MIGRATION=false
+          test -s build/web/main.dart.js
+          git diff --exit-code -- pubspec.lock
+      - name: Run Flutter native proof through proxy, loopback TLS and WSGI
         working-directory: .
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/d1-browser" --no-audit --no-fund playwright@1.55.0
           "$RUNNER_TEMP/d1-browser/node_modules/.bin/playwright" install --with-deps chromium
           cd backend
-          IAMINA_D1_NATIVE_BROWSER_CI=1 D1_PLAYWRIGHT_MODULE="$RUNNER_TEMP/d1-browser/node_modules/playwright" python -m pytest -q -s core/tests/test_d1_webauthn_http.py -k 'browser_native_routes_two_owners_without_admission and preview_proxy_tls'
+          IAMINA_D1_NATIVE_BROWSER_CI=1 D1_PLAYWRIGHT_MODULE="$RUNNER_TEMP/d1-browser/node_modules/playwright" python -m pytest -q -s core/tests/test_d1_webauthn_http.py -k 'browser_native_routes_two_owners_without_admission and flutter_proxy_tls'

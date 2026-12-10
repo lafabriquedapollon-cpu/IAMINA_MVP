@@ -252,9 +252,10 @@ def native_transport(use_tls, tmp_path):
             assert not thread.is_alive()
 
 
-@pytest.mark.parametrize("via_proxy,use_tls", [(False, False), (True, False), (True, True)],
-                         ids=["direct", "preview_proxy", "preview_proxy_tls"])
-def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy, use_tls, native_transport):
+@pytest.mark.parametrize("via_proxy,use_tls,via_flutter",
+                         [(False, False, False), (True, False, False), (True, True, False), (True, True, True)],
+                         ids=["direct", "preview_proxy", "preview_proxy_tls", "flutter_proxy_tls"])
+def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy, use_tls, via_flutter, native_transport):
     """Chromium virtual WebAuthn -> exact Django middleware and PG16.
     Browser HTTPS remains intercepted; optional upstream TLS is real loopback only.
     """
@@ -288,7 +289,7 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, bufsize=1) as proc:
         try:
-            proc.stdin.write(json.dumps({"origin": origin, "viaProxy": via_proxy, "password": PASSWORD,
+            proc.stdin.write(json.dumps({"origin": origin, "viaProxy": via_proxy, "viaFlutter": via_flutter, "password": PASSWORD,
                 "emailA": identity.email, "emailB": other.email}) + "\n")
             proc.stdin.flush()
             deadline = time.monotonic() + 110
@@ -375,4 +376,4 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     assert not D1WebAuthnCeremony.objects.exists()
     assert not D1ProvisionOperation.objects.exists()
     assert not D1VaultInventory.objects.exists()
-    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy) + "; tls=" + str(use_tls))
+    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy) + "; tls=" + str(use_tls) + "; flutter=" + str(via_flutter))

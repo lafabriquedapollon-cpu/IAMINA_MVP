@@ -14,7 +14,7 @@ async function receive(){const r=await next.next();assert(!r.done);return JSON.p
 async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return receive();}
 (async()=>{
   const fixture=await receive();
-  const {origin,viaProxy,password,emailA,emailB}=fixture;
+  const {origin,viaProxy,viaFlutter,password,emailA,emailB}=fixture;
   assert.equal(origin,viaProxy?'https://iamina-review-qa0000001.vercel.app':'https://iamina-web.example.invalid');
   // These are syntax-valid fixture strings only. fetchImpl never contacts them.
   const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_AYaUi32KTDHak8I7dmdQpDrqd8SI',
@@ -23,7 +23,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
     IAMINA_REVIEW_PREVIEW_API_BASE_URL:'https://iamina-certified-qa0000001-achraf-benmoussa-s-projects.vercel.app'};
   async function throughProxy(req,u,h){
     const relative=u.pathname.slice('/api/v1/'.length);
-    const raw=req.postData();
+    const raw=req.postData()??'';
     const input=Readable.from([Buffer.from(raw)]);
     input.method='POST';input.url='/api/index.js?forward='+relative;
     input.query={forward:relative};
@@ -65,16 +65,26 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
       ...['enroll/begin','enroll/finish','assert/begin','assert/finish'].map(s=>'/api/v1/d1/webauthn/'+s)]);
     await ctx.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url());
-      if(req.url()===origin+'/')return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Native route qualification</title>'});
+      if(req.url()===origin+'/'){
+        if(viaFlutter)return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><base href="/"><meta charset="utf-8"><title>Flutter native qualification</title></head><body><script src="/flutter_bootstrap.js" async></script></body></html>'});
+        return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Native route qualification</title>'});
+      }
+      if(viaFlutter&&u.origin===origin&&req.method()==='GET'&&!u.search&&!u.pathname.startsWith('/api/')){
+        const root=path.resolve(__dirname,'../build/web');
+        const f=path.resolve(root,'.'+u.pathname);
+        if(f.startsWith(root+path.sep)&&fs.existsSync(f)&&fs.statSync(f).isFile()){
+          return route.fulfill({path:f});
+        }
+      }
       if(req.url()===origin+'/d1_webauthn_http.mjs')return route.fulfill({contentType:'text/javascript',body:mod});
       if(u.origin!==origin||u.search||!paths.has(u.pathname)||req.method()!=='POST'){
         unexpected++;return route.abort();
       }
       const h=req.headers();
       assert.equal(h.origin,origin);assert.equal(h.cookie,undefined);
-      assert.equal(h['content-type'],'application/json');
+      if(u.pathname!=='/api/v1/auth/logout')assert.equal(h['content-type'],'application/json');
       const r=viaProxy?await throughProxy(req,u,h):await relay({path:u.pathname,origin:h.origin,
-        authorization:h.authorization??null,body:req.postData()});
+        authorization:h.authorization??null,body:req.postData()??''});
       return route.fulfill({status:r.status,contentType:r.contentType,
         headers:{'Cache-Control':r.cacheControl},body:r.body});
     });
@@ -84,6 +94,23 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
       transport:'internal',hasResidentKey:true,hasUserVerification:true,
       isUserVerified:true,automaticPresenceSimulation:true,hasPrf:true}});
     await page.goto(origin+'/');
+    if(viaFlutter){
+      await page.waitForFunction(()=>typeof window.d1RunNativeFlutter==='function',{},{timeout:90000});
+      await page.evaluate(async()=>{
+        const {createNativeWebAuthnProof}=await import('/d1_webauthn_http.mjs');
+        window.d1FlutterNativeProof=async(action,token,password,pending)=>{
+          const client=createNativeWebAuthnProof({origin:location.origin,isPending:pending});
+          try{
+            const r=await client[action](token,password);
+            return JSON.stringify({proofVerified:r.proofVerified,admissionAuthorized:r.admissionAuthorized,
+              credentialId:r.credentialId});
+          }catch(_){return JSON.stringify({refused:true});}
+        };
+      });
+      const result=await page.evaluate(async f=>JSON.parse(await window.d1RunNativeFlutter(f.emailA,f.emailB,f.password)),fixture);
+      assert.deepEqual(result,{distinct:true,sameA:true,sameB:true,proof:true,revoked:true,logout:true,
+        identityBound:true,localRetired:true,staleRefused:true,noAdmission:true});
+    }else{
     const result=await page.evaluate(async ({origin,password,emailA,emailB})=>{
       const {createNativeWebAuthnProof}=await import('/d1_webauthn_http.mjs');
       const post=async(path,body,token)=>fetch(origin+path,{method:'POST',
@@ -116,6 +143,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         revoked,logout:logout.status===200};
     },fixture);
     assert.deepEqual(result,{distinct:true,sameA:true,sameB:true,proof:true,revoked:true,logout:true});
+    }
     assert.equal(unexpected,0);
     process.stdout.write(JSON.stringify({done:true})+'\n');
   }finally{await browser.close();lines.close();}
