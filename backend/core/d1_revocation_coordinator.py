@@ -5,6 +5,9 @@ service. The source database and role restrictions are deliberately laboratory
 specific; removing them requires a separate reviewed change.
 """
 from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from uuid import uuid4
 import os
 import re
 
@@ -123,3 +126,49 @@ def witness_matches_receipt(receipt, witness):
             receipt.epoch, receipt.version, receipt.operation, False)
     except Exception:
         return False
+
+
+# Explicit context-local fixture binding. No configuration can install it in a
+# hosted request worker; no adapter or credential is provisioned by this module.
+_qa_binding = ContextVar("e16_qa_binding", default=None)
+
+
+def qa_requested():
+    return "IAMINA_E16_COORDINATOR_QA" in os.environ or _qa_binding.get() is not None
+
+
+@contextmanager
+def bind_qa_producers(witness, confirm):
+    _source_guard()
+    _require(_qa_binding.get() is None and callable(confirm))
+    token = _qa_binding.set((witness, confirm))
+    try:
+        yield
+    finally:
+        _qa_binding.reset(token)
+
+
+def confirmed_producer(uid, kind, *, finish=None, **credential):
+    """Native QA only: mutation commit, independent confirmation, then response.
+    Any error is HOLD, never fall back to the uncoordinated route.
+    """
+    try:
+        _source_guard()
+        binding = _qa_binding.get()
+        _require(binding is not None and kind in ("logout", "password", "reset"))
+        witness, confirm = binding
+        receipt = coordinate(uid, kind + ":" + uuid4().hex, witness=witness, **credential)
+        _require(confirm(receipt) is True)
+        # Recheck the current committed source and witness under source locks.
+        # This is not an atomic cross-domain lease or admission decision.
+        with transaction.atomic(durable=True):
+            with connection.cursor() as c:
+                c.execute("SET LOCAL lock_timeout='3s'")
+                c.execute("SET LOCAL statement_timeout='8s'")
+            user = get_user_model().objects.select_for_update().get(pk=uid, is_active=True)
+            profile = BasePatientProfile.objects.select_for_update().get(patient_id=uid)
+            _require(not profile.firebase_uid and profile.auth_token_version == receipt.version)
+            _require(_projection(uid) == receipt and witness_matches_receipt(receipt, witness))
+            return finish(user) if finish is not None else receipt
+    except Exception:
+        raise CoordinationRefused("E16_COORDINATION_HOLD") from None
