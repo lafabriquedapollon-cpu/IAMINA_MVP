@@ -130,7 +130,8 @@ def test_http_rate_limit_shared_and_no_mutation(identity):
     assert not D1WebAuthnCeremony.objects.exists()
 
 
-def test_browser_native_routes_two_owners_without_admission(identity):
+@pytest.mark.parametrize("via_proxy", [False, True], ids=["direct", "preview_proxy"])
+def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy):
     """Chromium virtual WebAuthn -> exact Django middleware and PG16.
     Browser HTTPS is intercepted; no TLS deployment or physical PRF is proved.
     """
@@ -149,6 +150,8 @@ def test_browser_native_routes_two_owners_without_admission(identity):
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     assert os.environ.get("DATABASE_URL") == (
         "postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci")
+    origin = "https://iamina-review-qa0000001.vercel.app" if via_proxy else ORIGIN
+    settings.IAMINA_D1_WEB_ORIGIN = origin
     other = wire.account("d1-wa-http-b")
     root = Path(__file__).resolve().parents[3]
     cmd = ["node", str(root / "frontend/tool/d1_native_django_browser_probe.cjs")]
@@ -162,7 +165,7 @@ def test_browser_native_routes_two_owners_without_admission(identity):
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, bufsize=1) as proc:
         try:
-            proc.stdin.write(json.dumps({"origin": ORIGIN, "password": PASSWORD,
+            proc.stdin.write(json.dumps({"origin": origin, "viaProxy": via_proxy, "password": PASSWORD,
                 "emailA": identity.email, "emailB": other.email}) + "\n")
             proc.stdin.flush()
             deadline = time.monotonic() + 110
@@ -179,11 +182,13 @@ def test_browser_native_routes_two_owners_without_admission(identity):
                         break
                     assert set(msg) == {"path", "origin", "authorization", "body"}
                     path = msg["path"]
-                    assert path in allowed and msg["origin"] == ORIGIN
+                    assert path in allowed
+                    is_proof = path in (EB, EF, AB, AF)
+                    assert msg["origin"] == (origin if is_proof or not via_proxy else None)
                     body = msg["body"]
                     assert isinstance(body, str) and len(body.encode("utf8")) <= 98304
                     auth = msg["authorization"]
-                    headers = {"HTTP_ORIGIN": ORIGIN}
+                    headers = {"HTTP_ORIGIN": msg["origin"]} if msg["origin"] else {}
                     if path == "/api/v1/auth/login":
                         assert auth is None
                         assert json.loads(body)["email"] in (identity.email, other.email)
@@ -248,4 +253,4 @@ def test_browser_native_routes_two_owners_without_admission(identity):
     assert not D1WebAuthnCeremony.objects.exists()
     assert not D1ProvisionOperation.objects.exists()
     assert not D1VaultInventory.objects.exists()
-    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission")
+    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy))

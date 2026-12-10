@@ -5,6 +5,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const readline=require('node:readline');
+const {Readable}=require('node:stream');
+const proxy=require('../api/index.js');
 const {chromium}=require(process.env.D1_PLAYWRIGHT_MODULE||'playwright');
 const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
 const next=lines[Symbol.asyncIterator]();
@@ -12,8 +14,46 @@ async function receive(){const r=await next.next();assert(!r.done);return JSON.p
 async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return receive();}
 (async()=>{
   const fixture=await receive();
-  const {origin,password,emailA,emailB}=fixture;
-  assert.equal(origin,'https://iamina-web.example.invalid');
+  const {origin,viaProxy,password,emailA,emailB}=fixture;
+  assert.equal(origin,viaProxy?'https://iamina-review-qa0000001.vercel.app':'https://iamina-web.example.invalid');
+  // These are syntax-valid fixture strings only. fetchImpl never contacts them.
+  const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_AYaUi32KTDHak8I7dmdQpDrqd8SI',
+    VERCEL_URL:new URL(origin).host,IAMINA_D1_WEB_ORIGIN:origin,
+    IAMINA_D1_WEBAUTHN_HTTP_ENABLED:'1',
+    IAMINA_REVIEW_PREVIEW_API_BASE_URL:'https://iamina-certified-qa0000001-achraf-benmoussa-s-projects.vercel.app'};
+  async function throughProxy(req,u,h){
+    const relative=u.pathname.slice('/api/v1/'.length);
+    const raw=req.postData();
+    const input=Readable.from([Buffer.from(raw)]);
+    input.method='POST';input.url='/api/index.js?forward='+relative;
+    input.query={forward:relative};
+    input.headers={...h,'x-vercel-oidc-token':'synthetic-ci-oidc'};
+    const output={statusCode:200,headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;},
+      end(value){this.body=String(value??'');}};
+    let forwarded=0;
+    await proxy(input,output,{env,fetchImpl:async(target,opts)=>{
+      forwarded++;
+      assert.equal(target,env.IAMINA_REVIEW_PREVIEW_API_BASE_URL+u.pathname);
+      assert.equal(opts.redirect,'manual');
+      assert.equal(opts.headers.get('x-vercel-trusted-oidc-idp-token'),'synthetic-ci-oidc');
+      assert.equal(opts.headers.get('x-vercel-oidc-token'),null);
+      assert.equal(opts.headers.get('cookie'),null);
+      assert.equal(opts.headers.get('authorization'),h.authorization??null);
+      const proof=relative.startsWith('d1/');
+      assert.equal(opts.headers.get('origin'),proof?origin:null);
+      const chunks=[];
+      if(proof){assert.equal(opts.headers.get('content-length'),String(Buffer.byteLength(raw)));chunks.push(opts.body);}
+      else for await(const chunk of opts.body)chunks.push(chunk);
+      const body=Buffer.concat(chunks).toString('utf8');
+      assert.equal(body,raw);
+      const r=await relay({path:u.pathname,origin:opts.headers.get('origin'),
+        authorization:opts.headers.get('authorization'),body});
+      return new Response(r.body,{status:r.status,headers:{'content-type':r.contentType,'cache-control':r.cacheControl}});
+    }});
+    assert.equal(forwarded,1);
+    assert.equal(output.headers['cache-control'],'no-store');
+    return {status:output.statusCode,body:output.body,contentType:output.headers['content-type'],cacheControl:output.headers['cache-control']};
+  }
   const mod=fs.readFileSync(path.join(__dirname,'../web/d1_webauthn_http.mjs'),'utf8');
   const browser=await chromium.launch({headless:true,args:[
     '--disable-background-networking','--disable-sync','--no-first-run',
@@ -33,7 +73,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
       const h=req.headers();
       assert.equal(h.origin,origin);assert.equal(h.cookie,undefined);
       assert.equal(h['content-type'],'application/json');
-      const r=await relay({path:u.pathname,origin:h.origin,
+      const r=viaProxy?await throughProxy(req,u,h):await relay({path:u.pathname,origin:h.origin,
         authorization:h.authorization??null,body:req.postData()});
       return route.fulfill({status:r.status,contentType:r.contentType,
         headers:{'Cache-Control':r.cacheControl},body:r.body});
