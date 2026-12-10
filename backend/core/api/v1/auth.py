@@ -255,7 +255,13 @@ def logout_native(request):
 @transaction.atomic
 def set_native_password(request, data: SetPasswordRequest):
     """Establish or rotate the native credential without weakening ownership."""
-    user = _require_authenticated(request)
+    principal = _require_authenticated(request)
+    # Serialize credential changes on the current User row before validating
+    # the password. request.user may have been loaded before a concurrent write.
+    try:
+        user = User.objects.select_for_update().get(pk=principal.pk, is_active=True)
+    except User.DoesNotExist as exc:
+        raise HttpError(401, "Authentication required") from exc
     if user.has_usable_password():
         if not data.current_password or not user.check_password(data.current_password):
             raise HttpError(401, "Current password is invalid")
@@ -323,7 +329,9 @@ def confirm_password_reset(request, data: PasswordResetConfirmRequest):
     """Consume a one-time Django recovery token and revoke prior IAMINA tokens."""
     try:
         user_id = force_str(urlsafe_base64_decode(data.uid))
-        user = User.objects.get(pk=user_id, is_active=True)
+        # The one-time recovery credential must be checked against the locked,
+        # current password hash, not a snapshot preceding another reset.
+        user = User.objects.select_for_update().get(pk=user_id, is_active=True)
     except (ValueError, TypeError, OverflowError, User.DoesNotExist) as exc:
         raise HttpError(400, "Invalid or expired recovery credential") from exc
 
