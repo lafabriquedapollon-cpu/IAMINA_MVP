@@ -274,3 +274,48 @@ def test_receipt_signature_failure_rolls_back_redemption(authority, account, mon
                               ticket=envelope["ticket"], signature=envelope["signature"])
     assert result["qualificationRedeemed"] and not result["admissionAuthorized"]
     assert len(result["receiptSignature"]) == 64
+
+
+def test_native_receipt_webcrypto_interop_no_legacy_grant(authority, account):
+    """Real signed Django artifacts -> Node WebCrypto, never a product grant."""
+    import base64
+    import hashlib
+    import json
+    import subprocess
+    from pathlib import Path
+    from cryptography.hazmat.primitives import serialization
+
+    user, token, key = account
+    envelope = reserve(authority, token, key)
+    result = redeem(authority, token, key, envelope)
+    row = D1ProvisionOperation.objects.get(owner=user)
+    credential = D1WebAuthnCredential.objects.get(owner=user)
+    raw_id = bytes(credential.credential_id)
+    spki = key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    binding = hashlib.sha256(len(raw_id).to_bytes(4, "big") + raw_id + spki).hexdigest()
+    issuer = authority._key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    # Independent test oracle from the committed DB row and enrolled public key.
+    payload = {
+        "issuerSpki": base64.b64encode(issuer).decode("ascii"),
+        "ticket": envelope["ticket"], "ticketSignature": envelope["signature"].hex(),
+        "receipt": result["receipt"], "receiptSignature": result["receiptSignature"].hex(),
+        "qualificationRedeemed": result["qualificationRedeemed"],
+        "admissionAuthorized": result["admissionAuthorized"],
+        "expected": {
+            "owner": user.pk, "profile": row.profile_anchor, "origin": ORIGIN,
+            "session": row.session_digest, "credential": row.credential_digest,
+            "binding": binding, "birth": row.birth_nonce, "operation": row.operation_id,
+            "expires": int(row.expires_at.timestamp() * 1000),
+        },
+    }
+    assert row.redeemed and result["admissionAuthorized"] is False
+    root = Path(__file__).resolve().parents[3]
+    run = subprocess.run(
+        ["node", str(root / "frontend/tool/d1_native_receipt_interop_probe.mjs")],
+        input=json.dumps(payload), text=True, capture_output=True,
+        timeout=30, check=False,
+    )
+    assert run.returncode == 0, run.stderr[:1000]
+    assert "D1_NATIVE_RECEIPT_INTEROP_PASS" in run.stdout
