@@ -130,10 +130,133 @@ def test_http_rate_limit_shared_and_no_mutation(identity):
     assert not D1WebAuthnCeremony.objects.exists()
 
 
-@pytest.mark.parametrize("via_proxy", [False, True], ids=["direct", "preview_proxy"])
-def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy):
+@pytest.fixture
+def native_transport(use_tls, tmp_path):
+    """Qualification-only loopback TLS; no trusted proxy header or hosted TLS claim."""
+    if not use_tls:
+        yield lambda path, body, headers: Client().post(
+            path, secure=True, data=body, content_type="application/json", **headers)
+        return
+    import datetime
+    import http.client
+    import ipaddress
+    import json
+    import os
+    import socket
+    import ssl
+    from threading import Thread
+    from wsgiref.simple_server import WSGIRequestHandler, make_server
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+    from django.core.handlers.wsgi import WSGIHandler
+    from django.db import connections
+
+    if os.environ.get("IAMINA_D1_NATIVE_BROWSER_CI") != "1":
+        pytest.skip("explicit isolated browser CI only")
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert connection.vendor == "postgresql"
+    assert connection.settings_dict["HOST"] == "127.0.0.1"
+    assert connection.settings_dict["NAME"] == "test_iamina_phase1_ci"
+    assert 160000 <= connection.pg_version < 170000
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "IAMINA ephemeral CI TLS")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+        .public_key(key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=1))
+        .not_valid_after(now + datetime.timedelta(minutes=15))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
+        .sign(key, hashes.SHA256()))
+    certfile, keyfile = tmp_path / "ci-cert.pem", tmp_path / "ci-key.pem"
+    certfile.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    keyfile.touch(mode=0o600)
+    keyfile.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.minimum_version = ssl.TLSVersion.TLSv1_2
+    server_context.load_cert_chain(certfile, keyfile)
+    client_context = ssl.create_default_context(cafile=str(certfile))
+    client_context.minimum_version = ssl.TLSVersion.TLSv1_2
+    assert client_context.check_hostname and client_context.verify_mode == ssl.CERT_REQUIRED
+    app = WSGIHandler()
+    observed = []
+    class TLSHandler(WSGIRequestHandler):
+        def get_environ(self):
+            env = super().get_environ()
+            assert isinstance(self.connection, ssl.SSLSocket) and self.connection.cipher()
+            # Derive HTTPS from the actual accepted TLS socket, never an HTTP header.
+            env["HTTPS"] = "on"
+            return env
+        def log_message(self, *_args):
+            pass
+    def guarded_app(env, start):
+        assert env["wsgi.url_scheme"] == "https"
+        assert not any(k.startswith("HTTP_X_FORWARDED") for k in env)
+        assert connection.vendor == "postgresql"
+        assert connection.settings_dict["HOST"] == "127.0.0.1"
+        assert connection.settings_dict["NAME"] == "test_iamina_phase1_ci"
+        observed.append(env["PATH_INFO"])
+        return app(env, start)
+    with make_server("127.0.0.1", 0, guarded_app, handler_class=TLSHandler) as server:
+        server.socket = server_context.wrap_socket(server.socket, server_side=True)
+        port = server.server_port
+        def serve():
+            try:
+                server.serve_forever(poll_interval=0.05)
+            finally:
+                connections.close_all()
+        thread = Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            for trust, host in [(ssl.create_default_context(), "127.0.0.1"),
+                                (client_context, "wrong.example.invalid")]:
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+                    with pytest.raises(ssl.SSLCertVerificationError):
+                        with trust.wrap_socket(raw, server_hostname=host):
+                            pytest.fail("invalid TLS peer accepted")
+            assert observed == []
+            class Reply:
+                def __init__(self, raw):
+                    self.status_code = raw.status
+                    self.headers = raw.headers
+                    self.content = raw.read()
+                def json(self):
+                    return json.loads(self.content)
+                def __getitem__(self, key):
+                    return self.headers[key]
+                def get(self, key, default=None):
+                    return self.headers.get(key, default)
+            def post_tls(path, body, headers):
+                h = {"Content-Type": "application/json"}
+                for k, v in headers.items():
+                    assert k in ("HTTP_ORIGIN", "HTTP_AUTHORIZATION")
+                    h[k.removeprefix("HTTP_").replace("_", "-")] = v
+                conn = http.client.HTTPSConnection("127.0.0.1", port,
+                    context=client_context, timeout=10)
+                try:
+                    conn.connect()
+                    assert conn.sock.version() in ("TLSv1.2", "TLSv1.3")
+                    conn.request("POST", path, body=body.encode("utf8"), headers=h)
+                    return Reply(conn.getresponse())
+                finally:
+                    conn.close()
+            yield post_tls
+            assert len(observed) == 14
+            print("D1_NATIVE_LOOPBACK_TLS_PASS: 14 WSGI requests, verified certificate, untrusted issuer and wrong hostname rejected")
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("via_proxy,use_tls", [(False, False), (True, False), (True, True)],
+                         ids=["direct", "preview_proxy", "preview_proxy_tls"])
+def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy, use_tls, native_transport):
     """Chromium virtual WebAuthn -> exact Django middleware and PG16.
-    Browser HTTPS is intercepted; no TLS deployment or physical PRF is proved.
+    Browser HTTPS remains intercepted; optional upstream TLS is real loopback only.
     """
     import base64
     import json
@@ -195,8 +318,7 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
                     else:
                         assert auth in ("Bearer " + token for token in logins.values())
                         headers["HTTP_AUTHORIZATION"] = auth
-                    response = Client().post(path, secure=True, data=body,
-                        content_type="application/json", **headers)
+                    response = native_transport(path, body, headers)
                     if path == "/api/v1/auth/login":
                         assert response.status_code == 200
                         payload = response.json()
@@ -253,4 +375,4 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     assert not D1WebAuthnCeremony.objects.exists()
     assert not D1ProvisionOperation.objects.exists()
     assert not D1VaultInventory.objects.exists()
-    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy))
+    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy) + "; tls=" + str(use_tls))
