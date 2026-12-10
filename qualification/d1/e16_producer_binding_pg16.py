@@ -4,13 +4,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from django.contrib.auth.models import AnonymousUser
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
-from ninja.errors import HttpError
 from django.db import connection
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import e16_coordinator_pg16 as h
+from ninja.errors import HttpError
 from e16_tx_pg16 import check, CHECKS
 from core.api.v1 import auth
 from core.d1_revocation_coordinator import bind_qa_producers, Receipt
@@ -42,13 +41,13 @@ def run():
     check("pg16_empty_source",160000<=connection.pg_version<170000 and not h.User.objects.exists())
     h.setup();h.init_control()
     check("three_clusters",len({h.q.src_sql("SELECT system_identifier FROM pg_control_system()")[0],h.q.wsql("postgres","SELECT system_identifier FROM pg_control_system()")[0],h.ctl_admin("SELECT system_identifier FROM pg_control_system()")[0]})==3)
-    fixtures={k:h.create(k) for k in ("logout","password","reset","fail_logout","fail_password","fail_reset","lost","other","missing","bad","divergence","held")}
+    fixtures={k:h.create(k) for k in ("logout","password","reset","fail_logout","fail_password","fail_reset","lost","other","missing","bad","false_ack","divergence","held")}
     h.switch("qa_source_writer","qa-source-writer-fixture-only")
     os.environ[h.QA_FLAG]="1"
     w=h.Witness()
     effects=[];confirmed=[];pending=[]
     def actual_confirm(r):
-        assert not connection.in_atomic_block
+        assert not connection.in_atomic_block and not effects
         assert w.observe(r.subject)==(r.epoch,r.version,r.operation,True)
         assert h.confirm(r)
         confirmed.append(r)
@@ -92,6 +91,10 @@ def run():
             check("session_only_refused",refused(lambda:auth.set_native_password(SimpleNamespace(user=h.User.objects.get(pk=uid),headers={},session={}),auth.SetPasswordRequest(current_password=h.OLD,new_password=h.NEW)),401))
             req=request(uid,fixtures["other"][2])
             check("conflicting_principals_refused",refused(lambda:auth.logout_native(req),401))
+        uid,old,token,_=fixtures["false_ack"]
+        effects.clear()
+        with bind_qa_producers(w,lambda receipt:True):
+            check("false_ack_without_witness_confirmation_refused",refused(lambda:call("password",fixtures["false_ack"])) and not effects and w.observe(old.subject)[3])
         uid,old,token,_=fixtures["divergence"]
         effects.clear()
         def diverge(r):
@@ -110,7 +113,7 @@ def run():
     del os.environ[h.QA_FLAG]
     check("binding_context_cleared",not auth.qa_requested())
     print("LIMITATION: direct Python route functions only; QA binding, native-only, inert token/session observers; no production transport or admission. HOLD checks are not atomic cross-domain fencing.")
-    assert len(CHECKS)==25,len(CHECKS)
-    print("E16_PRODUCER_QA_PASS 25/25",flush=True)
+    assert len(CHECKS)==26,len(CHECKS)
+    print("E16_PRODUCER_QA_PASS 26/26",flush=True)
 
 if __name__=="__main__":run()
