@@ -17,7 +17,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.db import connection, connections, transaction
 from core.models import BasePatientProfile, D1SessionChallenge, D1AccountBirth
 from core.native_auth import issue_native_token, verify_native_token, NativeTokenError
-from core.d1_revocation_coordinator import coordinate, Receipt, CoordinationRefused, metadata_matches
+from core.d1_revocation_coordinator import coordinate, Receipt, CoordinationRefused, witness_matches_receipt
 
 User=get_user_model()
 OLD="Synthetic-old-passphrase-2026!"
@@ -30,7 +30,11 @@ class Witness:
         f=q.witness(subject)
         return (f[0],f[1],f[2],f[4]) if f else None
     def reserve(self,previous,operation):
-        return q.reserve(previous.subject,previous.epoch,previous.version,previous.operation,operation)
+        with closing(q.wconn("qa_writer")) as db:
+            with db,db.cursor() as c:
+                c.execute("SET LOCAL synchronous_commit=on")
+                c.execute("SELECT qa_w.reserve(%s,%s,%s,%s,%s)",(previous.subject,previous.epoch,previous.version,previous.operation,operation))
+                return c.fetchone()[0]
 
 
 def switch(user,password):
@@ -87,17 +91,17 @@ def create(name):
     return u.pk,Receipt(s,1,p.auth_token_version,"birth"),issue_native_token(u),default_token_generator.make_token(u)
 
 
-def confirm(r):
+def confirm(r, recover=False):
     # Separate process gets only read and confirm fixture credentials; no application credentials.
     env={k:v for k,v in os.environ.items() if k in ("PATH","DJANGO_SETTINGS_MODULE","PYTHONPATH","SYSTEMROOT")}
     env.update({QA_FLAG:"1","E16_READ_PASSWORD":"qa-read-fixture-only","E16_CONFIRM_PASSWORD":"qa-confirm-fixture-only"})
     # Avoid django.setup/ORM in worker: import receipt module under synthetic settings.
     env["SECRET_KEY"]="e16-ci-synthetic-not-production"
     env["DATABASE_URL"]="postgresql://qa_commit_read:qa-read-fixture-only@127.0.0.1:5432/iamina_e16_source"
-    cmd="import django;django.setup();import json,sys;sys.path.insert(0,'../qualification/d1');from e16_confirm_worker import confirm_committed,Receipt;print('CONFIRMED' if confirm_committed(Receipt(**json.loads(sys.argv[1]))) else 'HOLD')"
-    result=subprocess.run([sys.executable,"-c",cmd,json.dumps(asdict(r))],env=env,capture_output=True,text=True,timeout=20)
+    cmd="import django;django.setup();import json,sys;sys.path.insert(0,'../qualification/d1');from e16_confirm_worker import confirm_committed,recover_committed,Receipt;r=Receipt(**json.loads(sys.argv[1]));ok=recover_committed(r.subject,r.operation) if sys.argv[2]=='recover' else confirm_committed(r);print('CONFIRMED' if ok else 'HOLD')"
+    result=subprocess.run([sys.executable,"-c",cmd,json.dumps(asdict(r)),"recover" if recover else "confirm"],env=env,capture_output=True,text=True,timeout=20)
     if result.returncode!=0: raise RuntimeError("confirmation subprocess failed: "+result.stderr[-500:])
-    return result.stdout.strip().endswith("CONFIRMED")
+    return result.stdout.strip().splitlines()[-1:]==["CONFIRMED"]
 
 
 def refused(fn):
@@ -125,8 +129,8 @@ def run():
         uid,old,bearer,proof=fixtures[k]
         op=k+":"+uuid4().hex
         receipt=coordinate(uid,op,bearer=bearer,current_password=OLD,new_password=NEW,reset_proof=proof,witness=w)
-        q.check(k+"_commit_pending",receipt==Receipt(old.subject,1,old.version+1,op) and not metadata_matches(receipt,w))
-        q.check(k+"_confirmed",confirm(receipt) and metadata_matches(receipt,w))
+        q.check(k+"_commit_pending",receipt==Receipt(old.subject,1,old.version+1,op) and not witness_matches_receipt(receipt,w))
+        q.check(k+"_confirmed",confirm(receipt,recover=True) and witness_matches_receipt(receipt,w))
         q.check(k+"_idempotent_ack",confirm(receipt) and version(uid)==old.version+1)
         q.check(k+"_replay_refused",refused(lambda:coordinate(uid,op,bearer=bearer,current_password=OLD,new_password=NEW,reset_proof=proof,witness=w)))
         try:verify_native_token(bearer)
@@ -135,7 +139,7 @@ def run():
         q.check(k+"_old_native_revoked",revoked)
         q.check(k+"_password_effect",User.objects.get(pk=uid).check_password(OLD if k=="logout" else NEW))
     uid,old,bearer,proof=fixtures["invalid"]
-    q.check("invalid_credential_no_reservation",refused(lambda:coordinate(uid,"password:"+uuid4().hex,bearer=bearer,current_password="wrong",new_password=NEW,witness=w)) and metadata_matches(old,w))
+    q.check("invalid_credential_no_reservation",refused(lambda:coordinate(uid,"password:"+uuid4().hex,bearer=bearer,current_password="wrong",new_password=NEW,witness=w)) and witness_matches_receipt(old,w))
     uid,old,bearer,proof=fixtures["rollback"]
     op="password:"+uuid4().hex
     from core import d1_revocation_coordinator as m
@@ -149,7 +153,7 @@ def run():
         else:raise AssertionError("interruption not observed")
     target=Receipt(old.subject,1,old.version+1,op)
     q.check("rollback_source_atomic",version(uid)==old.version and User.objects.get(pk=uid).check_password(OLD))
-    q.check("rollback_pending_refused",not confirm(target) and not metadata_matches(old,w))
+    q.check("rollback_pending_refused",not confirm(target) and not confirm(target,recover=True) and not witness_matches_receipt(old,w))
     q.check("no_auto_retry_mutation",refused(lambda:coordinate(uid,op,bearer=bearer,current_password=OLD,new_password=NEW,witness=w)))
     uid,old,bearer,proof=fixtures["concurrent"]
     ops=["logout:"+uuid4().hex for _ in range(2)]
@@ -161,7 +165,8 @@ def run():
     q.check("concurrent_one_effect",len(winners)==1 and version(uid)==old.version+1)
     q.check("concurrent_confirm",confirm(winners[0]))
     uid,old,bearer,proof=fixtures["other"]
-    q.check("other_unchanged",metadata_matches(old,w) and version(uid)==old.version and User.objects.get(pk=uid).check_password(OLD))
+    q.check("other_unchanged",witness_matches_receipt(old,w) and version(uid)==old.version and User.objects.get(pk=uid).check_password(OLD))
+    q.check("wrong_operation_recovery_refused",not confirm(Receipt(old.subject,1,old.version,"logout:"+uuid4().hex),recover=True))
     q.check("writer_confirm_denied",q.denied("qa_writer","SELECT qa_w.confirm('x',1,1,'x')"))
     try:q.src_sql("UPDATE qa_e16.receipt SET version=0")
     except Exception as e: denied=getattr(e.__cause__,"pgcode",None)=="42501"
@@ -171,8 +176,8 @@ def run():
     q.check("disabled_default",refused(lambda:coordinate(uid,"logout:"+uuid4().hex,bearer=bearer,witness=w)))
     print("LIMITATION: candidate not routed; restricted source role still reads user/profile ORM columns and can update native version/password directly.")
     print("LIMITATION: confirmer process uses fixture credentials, not production isolation. Double rollback and restoration control not newly qualified.")
-    assert len(q.CHECKS)==25,len(q.CHECKS)
-    print("E16_COORD_QA_PASS 25/25",flush=True)
+    assert len(q.CHECKS)==32,len(q.CHECKS)
+    print("E16_COORD_QA_PASS 32/32",flush=True)
 
 
 if __name__=="__main__":run()

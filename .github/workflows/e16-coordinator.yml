@@ -59,14 +59,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest exact isolated delta
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = 'qualification/e16-coordinator-20261210'
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 'f3ba9491b0ed57531fd5caa3b8bbf3ed18961851'
-          diff -u <(printf '%s\n' .github/workflows/e16-coordinator.yml backend/core/d1_revocation_coordinator.py qualification/d1/e16_confirm_worker.py qualification/d1/e16_coordinator_pg16.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = 'c073cdaf27654b10841424b0c4e7e5b16e8e4466'
+          test "$(git rev-parse HEAD^^)" = 'f3ba9491b0ed57531fd5caa3b8bbf3ed18961851'
+          diff -u <(printf '%s\n' .github/workflows/e16-coordinator.yml backend/core/d1_revocation_coordinator.py qualification/d1/e16_confirm_worker.py qualification/d1/e16_coordinator_pg16.py) <(git diff --name-only HEAD^^ HEAD | LC_ALL=C sort)
           test "$(git rev-parse HEAD:backend/core/native_auth.py)" = cd32d3fd8e5a9ef00e0df93192d6649c78c85a4c
           test "$(git rev-parse HEAD:backend/core/api/v1/auth.py)" = 0cbb1324f30efb4a75e8517705ffa91b07e55289
           git diff --check HEAD^ HEAD
@@ -93,4 +94,4 @@ jobs:
         run: |
           set -euo pipefail
           python -c "import runpy; runpy.run_path('../qualification/d1/e16_coordinator_pg16.py', run_name='__main__')" | tee "$RUNNER_TEMP/e16-coordinator.log"
-          grep -x 'E16_COORD_QA_PASS 25/25' "$RUNNER_TEMP/e16-coordinator.log"
+          grep -x 'E16_COORD_QA_PASS 32/32' "$RUNNER_TEMP/e16-coordinator.log"

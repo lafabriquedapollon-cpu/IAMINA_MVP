@@ -42,3 +42,19 @@ def confirm_committed(expected):
             expected.epoch,expected.version,expected.operation,False)
     except (psycopg2.Error, KeyError, RuntimeError):
         return False
+
+
+def recover_committed(subject, operation):
+    """Recover by durable operation identifier; never replay a credential mutation."""
+    if os.environ.get("IAMINA_E16_COORDINATOR_QA")!="1":
+        return False
+    try:
+        actual=_query(5432,"iamina_e16_source","qa_commit_read",
+                      os.environ["E16_READ_PASSWORD"],
+                      "SELECT subject,epoch,version,op FROM qa_e16.committed WHERE subject=%s",
+                      (subject,))
+        if actual is None or actual[3]!=operation:
+            return False
+        return confirm_committed(Receipt(*actual))
+    except (psycopg2.Error, KeyError, RuntimeError):
+        return False

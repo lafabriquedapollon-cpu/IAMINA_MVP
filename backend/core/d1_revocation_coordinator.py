@@ -116,8 +116,8 @@ def coordinate(uid, operation, *, bearer=None, current_password=None,
         raise CoordinationRefused("E16_COORDINATION_HOLD") from None
 
 
-def metadata_matches(receipt, witness):
-    """Metadata diagnostic only; never a grant. Any error is a veto."""
+def witness_matches_receipt(receipt, witness):
+    """Witness-only diagnostic; not a live source comparison and never a grant."""
     try:
         return witness.observe(receipt.subject) == (
             receipt.epoch, receipt.version, receipt.operation, False)
