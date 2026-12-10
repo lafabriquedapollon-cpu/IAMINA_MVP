@@ -15,7 +15,8 @@ from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
 from core.models import BasePatientProfile
-from core.native_auth import NativeTokenError, verify_native_token, revoke_native_tokens
+from core.native_auth import NativeTokenError, verify_native_token
+from core.native_revocation import apply_native_revocation
 
 
 class CoordinationRefused(Exception):
@@ -101,10 +102,7 @@ def coordinate(uid, operation, *, bearer=None, current_password=None,
             _require(witness.observe(previous.subject) == (previous.epoch,
                      previous.version + 1, operation, True))
             # From here, any failure leaves witness PENDING; source rollback is atomic.
-            if kind != "logout":
-                user.set_password(new_password)
-                user.save(update_fields=["password"])
-            version = revoke_native_tokens(user)
+            version = apply_native_revocation(user, new_password=new_password if kind != "logout" else None)
             _require(version == previous.version + 1)
             with connection.cursor() as c:
                 c.execute("SELECT qa_e16.record(%s,%s,%s,%s,%s,%s)",

@@ -14,6 +14,7 @@ from ninja.errors import HttpError
 from core.api.v1 import auth
 from core.models import BasePatientProfile
 from core.native_auth import revoke_native_tokens
+from core import native_revocation
 
 pytestmark = pytest.mark.django_db(transaction=True)
 User = get_user_model()
@@ -141,7 +142,7 @@ def test_credential_and_revocation_rollback_together(kind, monkeypatch):
     def fail_after_revoke(principal):
         revoke_native_tokens(principal)
         raise RuntimeError("synthetic interruption after revoke")
-    monkeypatch.setattr(auth, "revoke_native_tokens", fail_after_revoke)
+    monkeypatch.setattr(native_revocation, "revoke_native_tokens", fail_after_revoke)
     with pytest.raises(RuntimeError, match="synthetic interruption"):
         if kind == "password":
             change(user, NEW[0])

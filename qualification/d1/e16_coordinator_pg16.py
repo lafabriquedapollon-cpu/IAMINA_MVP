@@ -228,7 +228,7 @@ def run():
     q.check("invalid_credential_no_reservation",refused(lambda:coordinate(uid,"password:"+uuid4().hex,bearer=bearer,current_password="wrong",new_password=NEW,witness=w)) and witness_matches_receipt(old,w))
     uid,old,bearer,proof=fixtures["rollback"]
     op="password:"+uuid4().hex
-    from core import d1_revocation_coordinator as m
+    from core import native_revocation as m
     native=m.revoke_native_tokens
     def interruption(user):
         native(user)

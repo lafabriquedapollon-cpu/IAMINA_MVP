@@ -33,9 +33,9 @@ from core.models import BasePatientProfile
 from core.native_auth import (
     NativeTokenError,
     issue_native_token,
-    revoke_native_tokens,
     verify_native_token,
 )
+from core.native_revocation import apply_native_revocation
 from core.observability import EVT_SESSION_START, track
 
 logger = logging.getLogger(__name__)
@@ -246,7 +246,7 @@ def _logout_principal(request):
 def logout_native(request):
     user = _logout_principal(request)
     if user is not None:
-        revoke_native_tokens(user)
+        apply_native_revocation(user)
     logout(request)
     return {"detail": "Signed out"}
 
@@ -271,9 +271,7 @@ def set_native_password(request, data: SetPasswordRequest):
     except ValidationError as exc:
         raise HttpError(400, "Password does not meet security requirements") from exc
 
-    user.set_password(data.new_password)
-    user.save(update_fields=["password"])
-    revoke_native_tokens(user)
+    apply_native_revocation(user, new_password=data.new_password)
     update_session_auth_hash(request, user)
     return {
         "detail": "Django password established",
@@ -342,9 +340,7 @@ def confirm_password_reset(request, data: PasswordResetConfirmRequest):
     except ValidationError as exc:
         raise HttpError(400, "Password does not meet security requirements") from exc
 
-    user.set_password(data.new_password)
-    user.save(update_fields=["password"])
-    revoke_native_tokens(user)
+    apply_native_revocation(user, new_password=data.new_password)
     return {"detail": "Password reset completed"}
 
 
