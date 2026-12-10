@@ -1,4 +1,4 @@
-name: IAMINA native receipt interop witness (no release)
+name: IAMINA native WebAuthn browser wire qualification (no release)
 on:
   push:
     branches: [qualification/e16-native-synthetic-20261210]
@@ -64,16 +64,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Attest source
         env:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = "de96532f0f34ec378a6c6cad3766d6fb7710ec48"
+          test "$(git rev-parse HEAD^)" = "732b831040a7dd6b6b67a65496f33be2518d0725"
           test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py frontend/tool/d1_native_receipt_interop_probe.mjs)"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py frontend/tool/d1_native_receipt_interop_probe.mjs)"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/e16-native-synthetic.yml"
           test ! -e ../.env
           test ! -e .env
           echo "PRODUCT_SOURCE_SHA=110c2ea646b7fbad56535c6c516745e95f1e0ace"
@@ -95,7 +95,10 @@ jobs:
           python manage.py migrate --noinput
           python manage.py migrate --check
           python manage.py makemigrations --check --dry-run
-      - name: Native signed receipt interoperability (isolated witness)
+      - name: Run existing virtual WebAuthn browser probe against Python verifier
+        working-directory: .
         run: |
-          node --version
-          python -m pytest -q -rs core/tests/test_d1_provision_authority.py -k native_receipt_webcrypto_interop_no_legacy_grant
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/d1-browser" --no-audit --no-fund playwright@1.55.0
+          "$RUNNER_TEMP/d1-browser/node_modules/.bin/playwright" install --with-deps chromium
+          D1_PLAYWRIGHT_MODULE="$RUNNER_TEMP/d1-browser/node_modules/playwright" node frontend/tool/d1_webauthn_http_browser_probe.cjs
