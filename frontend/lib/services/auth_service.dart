@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 
@@ -14,6 +15,8 @@ import 'auth_epoch.dart';
 import 'firebase_migration_policy.dart';
 import 'offline_freshness.dart';
 import 'offline_time_observer.dart';
+import 'offline_time_platform_stub.dart'
+    if (dart.library.js_interop) 'offline_time_platform_web.dart' as time_platform;
 
 const String kAuthBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
@@ -172,6 +175,10 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   final OfflineTimeObservation Function() _startTimeObservation;
   OfflineTimeObservation? _nativeTimeObservation;
   bool _observingWebLifecycle = false;
+  void Function()? _removeBrowserContinuity;
+  Timer? _timeWatch;
+  final bool _watchTime;
+
 
   // Process-local metadata only. It cannot grant identity or vault access.
   OfflineFreshness get nativeAdmissionFreshness =>
@@ -180,8 +187,34 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
           : _nativeTimeObservation?.observe() ?? OfflineFreshness.unknown;
 
   void _discardTimeObservation() {
+    _timeWatch?.cancel();
+    _timeWatch = null;
     _nativeTimeObservation?.invalidateContinuity();
     _nativeTimeObservation = null;
+  }
+
+  void _loseTimeContinuity() {
+    if (_nativeTimeObservation == null) return;
+    _discardTimeObservation();
+    // Same retirement channel as identity transitions, but this does not
+    // change identity or publish a new authenticated session.
+    _admissionTransitions.value++;
+  }
+
+  void _watchObservation(OfflineTimeObservation observation) {
+    if (!_watchTime) return;
+    _timeWatch = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_disposed || !identical(_nativeTimeObservation, observation)) {
+        timer.cancel();
+        return;
+      }
+      if (observation.observe() != OfflineFreshness.withinCeiling) {
+        timer.cancel();
+        _timeWatch = null;
+        // Preserve the terminal state, synchronously retire existing guards.
+        _admissionTransitions.value++;
+      }
+    });
   }
 
   void _startNativeTimeObservation(int generation) {
@@ -190,12 +223,14 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     _nativeTimeObservation = observation;
     if (kIsWeb) {
       final state = WidgetsBinding.instance.lifecycleState;
-      if (!_observingWebLifecycle ||
+      if (!_observingWebLifecycle || _removeBrowserContinuity == null ||
           (state != AppLifecycleState.resumed &&
               state != AppLifecycleState.inactive)) {
         observation.invalidateContinuity();
       }
     }
+    // Sample during server/storage awaits, not only after admission.
+    _watchObservation(observation);
   }
 
   @override
@@ -203,7 +238,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _discardTimeObservation();
+      _loseTimeContinuity();
     }
   }
 
@@ -222,7 +257,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) throw const AuthTransitionRetired();
     _discardTimeObservation();
     final generation = ++_identityGeneration;
-    _admissionTransitions.value = generation;
+    _admissionTransitions.value++;
     return generation;
   }
 
@@ -257,9 +292,39 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     FlutterSecureStorage? storage,
     http.Client? httpClient,
     AuthFailureLogger? failureLogger,
-    OfflineTimeObservation Function()? timeObservationForTesting,
-  })  : _startTimeObservation =
-            timeObservationForTesting ?? startProcessTimeObservation,
+  }) : this._(
+          auth: auth, storage: storage, httpClient: httpClient,
+          failureLogger: failureLogger,
+          startTimeObservation: startProcessTimeObservation,
+          watchTime: kIsWeb,
+        );
+
+  @visibleForTesting
+  factory AuthService.forTesting({
+    FirebaseAuth? auth,
+    FlutterSecureStorage? storage,
+    http.Client? httpClient,
+    AuthFailureLogger? failureLogger,
+    required OfflineTimeObservation Function() timeObservation,
+    bool watchTime = false,
+  }) {
+    if (!kDebugMode) throw StateError('Test clock unavailable outside debug');
+    return AuthService._(
+      auth: auth, storage: storage, httpClient: httpClient,
+      failureLogger: failureLogger, startTimeObservation: timeObservation,
+      watchTime: watchTime,
+    );
+  }
+
+  AuthService._({
+    FirebaseAuth? auth,
+    FlutterSecureStorage? storage,
+    http.Client? httpClient,
+    AuthFailureLogger? failureLogger,
+    required OfflineTimeObservation Function() startTimeObservation,
+    required bool watchTime,
+  })  : _startTimeObservation = startTimeObservation,
+        _watchTime = watchTime,
         _firebaseAuth = _getAuthInstance(
           auth,
           failureLogger ?? _defaultFailureLogger,
@@ -376,6 +441,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     if (kIsWeb && !_observingWebLifecycle) {
       WidgetsBinding.instance.addObserver(this);
       _observingWebLifecycle = true;
+      _removeBrowserContinuity = time_platform.watchBrowserContinuity(_loseTimeContinuity);
     }
     await _serializeIdentityStorage(() async {
       _requireIdentityTransition(generation);
@@ -703,12 +769,17 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     _disposed = true;
     _discardTimeObservation();
+    final remove = _removeBrowserContinuity;
+    _removeBrowserContinuity = null;
+    if (remove != null) {
+      try { remove(); } catch (_) { /* disposed observation cannot authorize */ }
+    }
     if (_observingWebLifecycle) {
       WidgetsBinding.instance.removeObserver(this);
       _observingWebLifecycle = false;
     }
     _identityGeneration++;
-    _admissionTransitions.value = _identityGeneration;
+    _admissionTransitions.value++;
     _admissionTransitions.dispose();
     _nativeToken = null;
     _nativeAccountId = null;

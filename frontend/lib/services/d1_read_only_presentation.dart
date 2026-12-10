@@ -83,8 +83,9 @@ final class D1ReadOnlyPresentation {
   /// Poll even before the first read. A stalled authority check must not
   /// leave rendered evidence or open controls indefinitely.
   Future<void> confirmCurrent() async {
-    if (_closed || _checking || _busy) return;
+    if (_closed) return;
     if (!active) { _invalidate(); return; }
+    if (_checking || _busy) return;
     _checking = true;
     try {
       await _session.confirmDisplayAuthority()

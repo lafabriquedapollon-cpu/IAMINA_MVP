@@ -107,8 +107,8 @@ class _Fixture {
   Completer<http.Response>? pendingLogin;
 
   Future<void> start({bool signIn = true, FlutterSecureStorage? lockStorage,
-      D1PrfAcquirer? prf}) async {
-    auth = AuthService(timeObservationForTesting: () {
+      D1PrfAcquirer? prf, bool watchTime = false}) async {
+    auth = AuthService.forTesting(watchTime: watchTime, timeObservation: () {
       final start = timeElapsed;
       return OfflineTimeObservation(() => timeElapsed - start);
     }, httpClient: MockClient((request) async {
@@ -1282,6 +1282,110 @@ void main() {
     await session.retire();
     expect(view.active, isFalse);
     expect(backend.last!.reads, 1);
+    expect(backend.last!.retireCalls, 1);
+  });
+
+  test('B-TIME PRF expiry before assertion refuses without reaching backend', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    f.timeElapsed = const Duration(hours: 24);
+    await expectLater(D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit(), _refusal);
+    expect(prf.calls, 0);
+    expect(backend.calls, 0);
+  });
+
+  test('B-TIME PRF expiry during assertion revokes late possession', () async {
+    final f = _Fixture();
+    final prf = _Prf()..delayed = Completer<D1PrfPossession>();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final pending = D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final refused = expectLater(pending, _refusal);
+    await prf.entered.future;
+    f.timeElapsed = const Duration(hours: 24);
+    expect(prf.pending!(), isFalse);
+    final late = _PrfPossession();
+    prf.delayed!.complete(late);
+    await refused;
+    expect(late.isLive, isFalse);
+    expect(backend.calls, 0);
+  });
+
+  test('B-TIME dedicated PRF acquisition expires before lease publication', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true
+        ..delayed = Completer<D1DurableRuntimeLease>();
+    final pending = D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final refused = expectLater(pending, throwsA(isA<D1RuntimeAdmissionException>()));
+    final acquisition = await backend.entered.future;
+    f.timeElapsed = const Duration(hours: 24);
+    expect(acquisition.isPending, isFalse);
+    final lease = _RuntimeLease(acquisition.identity, acquisition.acquisitionId);
+    backend.delayed!.complete(lease);
+    await refused;
+    expect(prf.last!.isLive, isFalse);
+    expect(lease.retireCalls, 1);
+    expect(lease.reads, 0);
+  });
+
+  test('B-TIME dedicated PRF late read never publishes after expiry', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final lease = backend.last!;
+    lease.delayedRead = Completer<GlucoseQuantityEvidence?>();
+    final reading = session.readEvidence(_runtimeUuid);
+    final refused = expectLater(reading, throwsA(isA<D1RuntimeAdmissionException>()));
+    await lease.readEntered.future;
+    f.timeElapsed = const Duration(hours: 24);
+    lease.delayedRead!.complete(GlucoseQuantityEvidence.userEntry(
+        originalValue: 7.83, declaredUnit: GlucoseSourceUnit.mmolL));
+    await refused;
+    expect(prf.last!.isLive, isFalse);
+    expect(lease.retireCalls, 1);
+  });
+
+  test('B-TIME explicit watch automatically retires PRF session without interaction', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf, watchTime: true);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final lease = backend.last!;
+    f.timeElapsed = const Duration(hours: 24);
+    await session.locallyRetired.timeout(const Duration(seconds: 3));
+    await session.retire();
+    expect(prf.last!.isLive, isFalse);
+    expect(session.isActive, isFalse);
+    expect(lease.retireCalls, 1);
+    expect(lease.reads, 0);
+  });
+
+  test('B-TIME automatic retirement clears rendered projection without interaction', () async {
+    final f = _Fixture();
+    final prf = _Prf();
+    await f.start(prf: prf, watchTime: true);
+    final backend = _RuntimeBackend()..takePrf = true;
+    final session = await D1RuntimeAdmission(f.auth, f.lock, backend, prf: prf).admit();
+    final cleared = Completer<void>();
+    late final D1ReadOnlyPresentation view;
+    view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {
+      if (!view.active && !cleared.isCompleted) cleared.complete();
+    });
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display, isNotNull);
+    f.timeElapsed = const Duration(hours: 24);
+    await cleared.future.timeout(const Duration(seconds: 3));
+    await session.retire();
+    expect(view.display, isNull);
+    expect(prf.last!.isLive, isFalse);
     expect(backend.last!.retireCalls, 1);
   });
 }

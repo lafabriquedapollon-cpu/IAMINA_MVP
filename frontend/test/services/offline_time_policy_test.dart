@@ -108,4 +108,77 @@ void main() {
       expect(observation.observe(), unknown);
     });
   });
+
+  group('guarded continuity', () {
+    test('healthy dual-clock progression remains admissible metadata', () {
+      var mono = Duration.zero;
+      var wall = Duration.zero;
+      final o = OfflineTimeObservation.guarded(() => mono, () => wall);
+      for (var i = 1; i <= 12; i++) {
+        mono = Duration(seconds: i);
+        wall = mono + const Duration(milliseconds: 50);
+        expect(o.observe(), within);
+      }
+    });
+    test('suspend undercount or forward wall jump is terminal', () {
+      var mono = Duration.zero;
+      var wall = Duration.zero;
+      final o = OfflineTimeObservation.guarded(() => mono, () => wall);
+      expect(o.observe(), within);
+      mono = const Duration(seconds: 1);
+      wall = const Duration(hours: 25);
+      expect(o.observe(), unknown);
+      wall = mono;
+      expect(o.observe(), unknown);
+    });
+    test('both clocks advancing across missed sample gap are insufficient', () {
+      var elapsed = Duration.zero;
+      final o = OfflineTimeObservation.guarded(() => elapsed, () => elapsed);
+      expect(o.observe(), within);
+      elapsed = const Duration(seconds: 11);
+      expect(o.observe(), unknown);
+    });
+    test('wall rollback is terminal even when monotonic time progresses', () {
+      var mono = const Duration(seconds: 2);
+      var wall = mono;
+      final o = OfflineTimeObservation.guarded(() => mono, () => wall);
+      expect(o.observe(), within);
+      mono = const Duration(seconds: 3);
+      wall = const Duration(seconds: 1);
+      expect(o.observe(), unknown);
+    });
+    test('wall source failure and cumulative disagreement refuse', () {
+      var mono = Duration.zero;
+      var wall = Duration.zero;
+      var unavailable = false;
+      final o = OfflineTimeObservation.guarded(() => mono, () {
+        if (unavailable) throw StateError('fixture');
+        return wall;
+      });
+      expect(o.observe(), within);
+      unavailable = true;
+      expect(o.observe(), unknown);
+      unavailable = false;
+      expect(o.observe(), unknown);
+      final drift = OfflineTimeObservation.guarded(() => mono, () => wall);
+      for (var i = 1; i <= 3; i++) {
+        mono = Duration(seconds: i);
+        wall = Duration(seconds: i * 2);
+        expect(drift.observe(), i == 3 ? unknown : within);
+      }
+    });
+    test('wall ceiling can only shorten monotonic allowance', () {
+      var mono = Duration.zero;
+      var wall = Duration.zero;
+      final o = OfflineTimeObservation.guarded(() => mono, () => wall);
+      for (var i = 9; i < 86400; i += 9) {
+        mono = Duration(seconds: i);
+        wall = mono + const Duration(milliseconds: 500);
+        expect(o.observe(), within);
+      }
+      mono = const Duration(hours: 24) - const Duration(milliseconds: 500);
+      wall = const Duration(hours: 24);
+      expect(o.observe(), expired);
+    });
+  });
 }

@@ -141,9 +141,9 @@ void main() {
   test('B-TIME actual metadata is unpublished while pending and expires at 24h', () async {
     final response = Completer<http.Response>();
     var elapsed = Duration.zero;
-    final auth = AuthService(
+    final auth = AuthService.forTesting(
       httpClient: MockClient((_) => response.future),
-      timeObservationForTesting: () => OfflineTimeObservation(() => elapsed),
+      timeObservation: () => OfflineTimeObservation(() => elapsed),
     );
     addTearDown(auth.dispose);
     await auth.initialize();
@@ -215,5 +215,26 @@ void main() {
     auth.didChangeAppLifecycleState(AppLifecycleState.hidden);
     auth.didChangeAppLifecycleState(AppLifecycleState.resumed);
     expect(auth.nativeAdmissionFreshness, unknown);
+  });
+
+  test('B-TIME lifecycle loss sends retirement signal without changing identity generation', () async {
+    final auth = AuthService(httpClient: MockClient((_) async => login(a)));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    await auth.signInWithEmail('a@example.invalid', 'fixture');
+    final generation = auth.verifiedNativeAdmissionGeneration;
+    var notifications = 0;
+    void retired() { notifications++; }
+    auth.addAdmissionTransitionListener(retired);
+    addTearDown(() => auth.removeAdmissionTransitionListener(retired));
+    auth.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    expect(notifications, 1);
+    expect(auth.verifiedNativeAdmissionGeneration, generation);
+    expect(auth.nativeAdmissionFreshness, unknown);
+    auth.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(notifications, 1);
+    await auth.signInWithEmail('a@example.invalid', 'fixture');
+    expect(notifications, 2);
+    expect(auth.nativeAdmissionFreshness, within);
   });
 }

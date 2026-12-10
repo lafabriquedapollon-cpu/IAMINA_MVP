@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:amina/services/auth_service.dart';
+import 'package:amina/services/offline_freshness.dart';
+import 'package:amina/services/offline_time_observer.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -208,5 +210,25 @@ void main() {
     response.complete(_response(900001));
     await rejected;
     await _expectEmpty(auth);
+  });
+
+  test('B-TIME storage delay counts from request and cannot renew expired time', () async {
+    final storage = _GatedStorage();
+    var elapsed = Duration.zero;
+    final auth = AuthService.forTesting(
+      httpClient: MockClient((_) async => _response(900001)),
+      storage: storage,
+      timeObservation: () => OfflineTimeObservation(() => elapsed),
+    );
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    final pending = auth.signInWithEmail('a@example.invalid', 'fixture');
+    await storage.entered.future;
+    expect(auth.nativeAdmissionFreshness, OfflineFreshness.unknown);
+    elapsed = const Duration(hours: 24);
+    storage.release.complete();
+    await pending;
+    expect(auth.verifiedNativeAdmissionGeneration, isNotNull);
+    expect(auth.nativeAdmissionFreshness, OfflineFreshness.expired);
   });
 }
