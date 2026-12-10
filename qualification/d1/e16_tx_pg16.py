@@ -50,7 +50,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE f qa_w.fence%ROWTYPE;
 BEGIN
  SELECT * INTO f FROM qa_w.fence WHERE subject=s FOR UPDATE;
- IF NOT FOUND OR f.pending OR f.epoch<>e OR f.version<>v OR f.op<>p OR o IS NULL OR o='' OR o='birth' OR EXISTS(SELECT 1 FROM qa_w.ops WHERE subject=s AND op=o) THEN RETURN false; END IF;
+ IF NOT FOUND OR s IS NULL OR e IS NULL OR v IS NULL OR p IS NULL OR f.pending OR f.epoch<>e OR f.version<>v OR f.op<>p OR o IS NULL OR o='' OR o='birth' OR EXISTS(SELECT 1 FROM qa_w.ops WHERE subject=s AND op=o) THEN RETURN false; END IF;
  INSERT INTO qa_w.ops VALUES(s,o);
  UPDATE qa_w.fence SET version=v+1,previous=p,op=o,pending=true WHERE subject=s;
  RETURN true;
@@ -84,6 +84,10 @@ def matches(uid):
     s,e,v,o=source(uid)
     f=witness(s)
     return bool(f and f[:3]==(e,v,o) and not f[4])
+def confirm_from_source(uid, op):
+    s,e,v,o=source(uid)
+    if o!=op: return False
+    return confirm(s,e,v,o)
 class SimulatedCrash(Exception): pass
 def apply(uid, op, crash=False):
     # QA-only sidecar, not a product authority. Real Django revocation inside same transaction.
@@ -142,6 +146,10 @@ def run():
     check("reader_ledger_read_denied",denied("qa_reader","SELECT * FROM qa_w.ops"))
     check("writer_ddl_denied",denied("qa_writer","DROP TABLE qa_w.fence"))
     check("writer_owner_role_denied",denied("qa_writer","SET ROLE qa_owner"))
+    check("null_epoch_refused",not reserve("A#1",None,va,"birth","null-e"))
+    check("null_version_refused",not reserve("A#1",1,None,"birth","null-v"))
+    check("null_predecessor_refused",not reserve("A#1",1,va,None,"null-p"))
+    check("null_operation_refused",not reserve("A#1",1,va,"birth",None))
     check("wrong_epoch_refused",not reserve("A#1",2,va,"birth","bad"))
     check("wrong_incarnation_refused",not reserve("A#2",1,va,"birth","bad"))
     check("wrong_predecessor_refused",not reserve("A#1",1,va,"wrong","bad"))
@@ -151,6 +159,7 @@ def run():
     check("durable_pending_after_new_connection",witness("A#1")== (1,va+1,op,"birth",True))
     check("pending_mismatch_refuses_metadata",not matches(a) and matches(b))
     check("second_reservation_refused",not reserve("A#1",1,va+1,op,"op3"))
+    check("premature_qa_confirmation_refused",not confirm_from_source(a,op))
     check("wrong_confirmation_refused",not confirm("A#1",1,va+1,"wrong"))
     try:
         apply(a,op,crash=True)
@@ -165,7 +174,7 @@ def run():
     connections.close_all()
     check("restart_no_duplicate_native_effect",not apply(a,op) and source(a)[2]==va+1)
     check("wrong_version_confirm_refused",not confirm("A#1",1,va,op))
-    result=parallel(lambda:confirm("A#1",1,va+1,op),lambda:confirm("A#1",1,va+1,op))
+    result=parallel(lambda:confirm_from_source(a,op),lambda:confirm_from_source(a,op))
     check("concurrent_confirm_once",sorted(result)==[False,True])
     check("confirmed_metadata_only",matches(a))
     check("used_op_refused_at_new_version",not reserve("A#1",1,va+1,op,op))
@@ -176,7 +185,7 @@ def run():
     print("LIMITATION: source fixture uses administrative setup; source runtime role and all producers not qualified")
     print("LIMITATION: rollback simulated by exception and reconnect; no host crash or independent disaster domain")
     print("LIMITATION: shared witness writer/reader roles are service roles, not per-patient isolation")
-    assert len(CHECKS)==37, len(CHECKS)
+    assert len(CHECKS)==42, len(CHECKS)
     print(f"E16_TX_QA_PASS {len(CHECKS)}/{len(CHECKS)}",flush=True)
 if __name__=="__main__":
     run()

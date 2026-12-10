@@ -59,14 +59,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest exact isolated delta
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = 'qualification/e16-tx-pg16-20261210'
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '845f24b67273673e5bd824936504734f99d51642'
-          diff -u <(printf '%s\n' .github/workflows/e16-tx-pg16.yml qualification/d1/e16_tx_pg16.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '937a30b77a3fa9b357758d7f4673400d94442f59'
+          test "$(git rev-parse HEAD^^)" = '845f24b67273673e5bd824936504734f99d51642'
+          diff -u <(printf '%s\n' .github/workflows/e16-tx-pg16.yml qualification/d1/e16_tx_pg16.py) <(git diff --name-only HEAD^^ HEAD | LC_ALL=C sort)
           test "$(git rev-parse HEAD:backend/core/native_auth.py)" = cd32d3fd8e5a9ef00e0df93192d6649c78c85a4c
           test ! -e .env
           test ! -e backend/.env
@@ -93,4 +94,4 @@ jobs:
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
           pg_dump --version | grep -E 'PostgreSQL\) 16\.'
           python -c "import runpy; runpy.run_path('../qualification/d1/e16_tx_pg16.py', run_name='__main__')" | tee "$RUNNER_TEMP/e16-freshness.log"
-          grep -E '^E16_TX_QA_PASS [0-9]+/[0-9]+$' "$RUNNER_TEMP/e16-freshness.log"
+          grep -x 'E16_TX_QA_PASS 42/42' "$RUNNER_TEMP/e16-freshness.log"
