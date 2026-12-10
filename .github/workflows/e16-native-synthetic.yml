@@ -64,16 +64,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 6
+          fetch-depth: 7
       - name: Attest source
         env:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = "44d87625677212df3c38f9c9e4d344f66d439e3e"
+          test "$(git rev-parse HEAD^)" = "ebc73dcf82a68cafc737dba85e746022bc994177"
           test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_native_django_browser_probe.cjs frontend/tool/d1_native_receipt_interop_probe.mjs)"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_native_django_browser_probe.cjs)"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_webauthn_http.py)"
           test ! -e ../.env
           test ! -e .env
           echo "PRODUCT_SOURCE_SHA=110c2ea646b7fbad56535c6c516745e95f1e0ace"

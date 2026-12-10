@@ -134,6 +134,7 @@ def test_browser_native_routes_two_owners_without_admission(identity):
     """Chromium virtual WebAuthn -> exact Django middleware and PG16.
     Browser HTTPS is intercepted; no TLS deployment or physical PRF is proved.
     """
+    import base64
     import json
     import os
     import selectors
@@ -154,6 +155,9 @@ def test_browser_native_routes_two_owners_without_admission(identity):
     allowed = {EB, EF, AB, AF, "/api/v1/auth/login", "/api/v1/auth/logout"}
     logins = {}
     counts = {}
+    statuses = {}
+    signed_counts = {identity.email: [], other.email: []}
+    signed_ids = {}
     done = False
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, bufsize=1) as proc:
@@ -193,6 +197,29 @@ def test_browser_native_routes_two_owners_without_admission(identity):
                         payload = response.json()
                         logins[json.loads(body)["email"]] = payload["access_token"]
                     counts[path] = counts.get(path, 0) + 1
+                    statuses.setdefault(path, []).append(response.status_code)
+                    if path in (EF, AF):
+                        assert response.status_code == 200
+                        assert response.json() == {"proofVerified": True, "admissionAuthorized": False}
+                        email = next(email for email, token in logins.items()
+                                     if auth == "Bearer " + token)
+                        def decode_b64(value):
+                            return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+                        packet = json.loads(decode_b64(json.loads(body)["assertion"]))
+                        auth_data = decode_b64(packet["response"]["authenticatorData"])
+                        assert len(auth_data) >= 37
+                        counter = int.from_bytes(auth_data[33:37], "big")
+                        assert counter > (signed_counts[email][-1] if signed_counts[email] else 0)
+                        signed_counts[email].append(counter)
+                        cid = decode_b64(packet["rawId"])
+                        assert signed_ids.setdefault(email, cid) == cid
+                        owner = identity if email == identity.email else other
+                        stored = D1WebAuthnCredential.objects.get(owner=owner)
+                        assert stored.sign_count == counter and bytes(stored.credential_id) == cid
+                        # A logout must not modify or advance the other account's proof.
+                        previous = other if owner == identity else identity
+                        if signed_counts[previous.email]:
+                            assert D1WebAuthnCredential.objects.get(owner=previous).sign_count == signed_counts[previous.email][-1]
                     proc.stdin.write(json.dumps({"status": response.status_code,
                         "body": response.content.decode("utf8"),
                         "contentType": response["Content-Type"],
@@ -207,7 +234,14 @@ def test_browser_native_routes_two_owners_without_admission(identity):
                       AB: 4, AF: 3, "/api/v1/auth/logout": 1}
     a, b = [D1WebAuthnCredential.objects.get(owner=u) for u in (identity, other)]
     assert bytes(a.credential_id) != bytes(b.credential_id)
-    assert a.sign_count == 2 and b.sign_count == 3
+    assert statuses == {"/api/v1/auth/login": [200, 200], EB: [200, 200],
+                        EF: [200, 200], AB: [200, 403, 200, 200],
+                        AF: [200, 200, 200], "/api/v1/auth/logout": [200]}
+    # WebAuthn counters may be authenticator-wide, not per credential.
+    assert len(signed_counts[identity.email]) == 2
+    assert len(signed_counts[other.email]) == 3
+    assert a.sign_count == signed_counts[identity.email][-1]
+    assert b.sign_count == signed_counts[other.email][-1]
     with pytest.raises(NativeTokenError):
         verify_native_token(logins[identity.email])
     assert verify_native_token(logins[other.email]).pk == other.pk
