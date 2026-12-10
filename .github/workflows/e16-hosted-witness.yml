@@ -59,14 +59,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Attest exact source, no release credentials
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '7ffc3a457c17927a66c6361c2d1a5a680b9ed91a'
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml frontend/vercel_build.sh)"
-          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml frontend/vercel_build.sh)"
+          test "$(git rev-parse HEAD^)" = '137fb0ec2a4a9e6ba2f68a7148d3c9fa9cb612c5'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py)"
+          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py frontend/vercel_build.sh)"
           git diff --check 4705807274521407cd3228c6ca24c6de675da606 HEAD
           test ! -e ../.env
           test ! -e .env
@@ -104,6 +104,8 @@ jobs:
       - name: Prove Django uses local PostgreSQL 16 over TLS
         run: |
           python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_build'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; c = connection.cursor(); c.execute('SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'); assert c.fetchone() == (True,); print('DJANGO_PG16_TLS_PASS')"
+      - name: Verify Vercel production target fail-closed settings
+        run: python -m pytest -q amina/test_w01b_vercel_runtime_preflight.py core/tests/test_vercel_deployment_contract.py --tb=short
       - name: Verify existing HTTP quarantine and no alternate admission
         run: python -m pytest -q core/tests/test_d1_http_quarantine.py --tb=short
   web:
@@ -119,14 +121,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Build existing Flutter Web release with canonical backend origin
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '7ffc3a457c17927a66c6361c2d1a5a680b9ed91a'
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml frontend/vercel_build.sh)"
-          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml frontend/vercel_build.sh)"
+          test "$(git rev-parse HEAD^)" = '137fb0ec2a4a9e6ba2f68a7148d3c9fa9cb612c5'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py)"
+          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py frontend/vercel_build.sh)"
           git diff --check 4705807274521407cd3228c6ca24c6de675da606 HEAD
           bash vercel_build.sh
           test -s build/web/index.html
