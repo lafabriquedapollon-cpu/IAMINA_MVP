@@ -84,7 +84,7 @@ def setup():
     GRANT SELECT ON qa_e16.committed TO qa_source_writer,qa_commit_read;
     GRANT EXECUTE ON FUNCTION qa_e16.record(bigint,text,bigint,bigint,text,text) TO qa_source_writer;
     CREATE FUNCTION qa_e16.check_profile() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
     BEGIN
     IF NEW.auth_token_version IS DISTINCT FROM OLD.auth_token_version THEN
       IF NEW.auth_token_version<>OLD.auth_token_version+1 OR NOT EXISTS(
@@ -93,9 +93,9 @@ def setup():
       ) THEN RAISE EXCEPTION 'QA version requires atomic receipt' USING ERRCODE='23514'; END IF;
     END IF;
     RETURN NEW;
-    END $;
+    END $$;
     CREATE FUNCTION qa_e16.check_password() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
     BEGIN
     IF NEW.password IS DISTINCT FROM OLD.password AND NOT EXISTS(
       SELECT 1 FROM qa_e16.receipt r JOIN public.{p} p ON p.id=r.profile_id AND p.patient_id=r.uid AND p.auth_token_version=r.version
@@ -103,7 +103,7 @@ def setup():
        AND (r.op LIKE 'password:%' OR r.op LIKE 'reset:%')
     ) THEN RAISE EXCEPTION 'QA password requires atomic receipt' USING ERRCODE='23514'; END IF;
     RETURN NEW;
-    END $;
+    END $$;
     REVOKE ALL ON FUNCTION qa_e16.check_profile(),qa_e16.check_password() FROM PUBLIC;
     RESET ROLE;
     CREATE CONSTRAINT TRIGGER qa_e16_version_receipt AFTER UPDATE ON {p} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION qa_e16.check_profile();
