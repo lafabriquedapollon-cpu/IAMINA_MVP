@@ -6,6 +6,7 @@ import 'package:amina/services/offline_freshness.dart';
 import 'package:amina/services/offline_time_observer.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -135,5 +136,84 @@ void main() {
     await pending;
     expect(auth.verifiedNativeAdmissionGeneration, isNull);
     expect(observation.observe(), unknown);
+  });
+
+  test('B-TIME actual metadata is unpublished while pending and expires at 24h', () async {
+    final response = Completer<http.Response>();
+    var elapsed = Duration.zero;
+    final auth = AuthService(
+      httpClient: MockClient((_) => response.future),
+      timeObservationForTesting: () => OfflineTimeObservation(() => elapsed),
+    );
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    expect(auth.nativeAdmissionFreshness, unknown);
+    final pending = auth.signInWithEmail('a@example.invalid', 'fixture');
+    elapsed = const Duration(hours: 23, minutes: 59, seconds: 59);
+    expect(auth.nativeAdmissionFreshness, unknown);
+    response.complete(login(a));
+    await pending;
+    expect(auth.nativeAdmissionFreshness, within);
+    elapsed = const Duration(hours: 24);
+    expect(auth.nativeAdmissionFreshness, expired);
+    elapsed = Duration.zero;
+    expect(auth.nativeAdmissionFreshness, expired);
+  });
+
+  test('B-TIME cached identity cannot restore temporal metadata', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      tokenKey: token(a),
+      bindingKey: jsonEncode({'token': token(a), 'user_id': a}),
+    });
+    final auth = AuthService(httpClient: MockClient((_) async {
+      fail('unexpected HTTP');
+    }));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    expect(auth.boundNativeAccountId, a);
+    expect(auth.nativeAdmissionFreshness, unknown);
+  });
+
+  test('B-TIME a failed replacement and logout remove actual metadata', () async {
+    var calls = 0;
+    final auth = AuthService(httpClient: MockClient((request) async {
+      if (request.url.path.endsWith('/logout')) return http.Response('{}', 200);
+      calls++;
+      return calls == 2 ? http.Response('{}', 503) : login(calls == 1 ? a : b);
+    }));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    await auth.signInWithEmail('a@example.invalid', 'fixture');
+    expect(auth.nativeAdmissionFreshness, within);
+    final attempt = auth.signInWithEmail('b@example.invalid', 'fixture');
+    expect(auth.nativeAdmissionFreshness, unknown);
+    await expectLater(attempt, throwsA(isA<AuthSignInServiceUnavailable>()));
+    expect(auth.nativeAdmissionFreshness, unknown);
+    await auth.signInWithEmail('b@example.invalid', 'fixture');
+    expect(auth.boundNativeAccountId, b);
+    expect(auth.nativeAdmissionFreshness, within);
+    final logout = auth.signOut();
+    expect(auth.nativeAdmissionFreshness, unknown);
+    await logout;
+    expect(auth.nativeAdmissionFreshness, unknown);
+  });
+
+  test('B-TIME visibility loss during validation cannot be renewed by its response', () async {
+    final response = Completer<http.Response>();
+    final auth = AuthService(httpClient: MockClient((_) => response.future));
+    addTearDown(auth.dispose);
+    await auth.initialize();
+    final pending = auth.signInWithEmail('a@example.invalid', 'fixture');
+    auth.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    auth.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    response.complete(login(a));
+    await pending;
+    expect(auth.verifiedNativeAdmissionGeneration, isNotNull);
+    expect(auth.nativeAdmissionFreshness, unknown);
+    await auth.signInWithEmail('a@example.invalid', 'fixture');
+    expect(auth.nativeAdmissionFreshness, within);
+    auth.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    auth.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(auth.nativeAdmissionFreshness, unknown);
   });
 }

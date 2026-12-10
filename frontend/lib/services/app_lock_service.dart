@@ -8,6 +8,7 @@ import 'app_lock_authenticator.dart';
 import 'app_lock_authenticator_factory.dart';
 import 'auth_service.dart';
 import 'd1_prf_possession.dart';
+import 'offline_freshness.dart';
 
 typedef ProtectedLocalStateProbe = Future<bool> Function();
 
@@ -511,7 +512,8 @@ class AppLockService extends ChangeNotifier {
         _backgroundedAt == null && auth != null &&
         auth.boundNativeAccountId == owner &&
         auth.verifiedNativeAdmissionGeneration == generation &&
-        AuthService.authEpoch == epoch;
+        AuthService.authEpoch == epoch &&
+        auth.nativeAdmissionFreshness == OfflineFreshness.withinCeiling;
   }
 
   /// Requires a new platform assertion, even when UI lock is already open.

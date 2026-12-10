@@ -9,6 +9,7 @@ import 'package:amina/services/app_lock_authenticator.dart';
 import 'package:amina/services/app_lock_service.dart';
 import 'package:amina/services/d1_admission_guard_adapter.dart';
 import 'package:amina/services/auth_service.dart';
+import 'package:amina/services/offline_time_observer.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
@@ -102,11 +103,15 @@ class _Fixture {
   late final AppLockService lock;
   final authenticator = _Authenticator();
   Duration elapsed = Duration.zero;
+  Duration timeElapsed = Duration.zero;
   Completer<http.Response>? pendingLogin;
 
   Future<void> start({bool signIn = true, FlutterSecureStorage? lockStorage,
       D1PrfAcquirer? prf}) async {
-    auth = AuthService(httpClient: MockClient((request) async {
+    auth = AuthService(timeObservationForTesting: () {
+      final start = timeElapsed;
+      return OfflineTimeObservation(() => timeElapsed - start);
+    }, httpClient: MockClient((request) async {
       if (request.url.path.endsWith('/logout')) return http.Response('{}', 200);
       final email = jsonDecode(request.body)['email'];
       if (pendingLogin != null) return await pendingLogin!.future;
@@ -1218,4 +1223,65 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+
+  test('B-TIME 24h ceiling refuses before assertion or backend acquisition', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    f.timeElapsed = const Duration(hours: 24);
+    await expectLater(D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit(),
+        _refusal);
+    expect(f.authenticator.calls, 0);
+    expect(backend.calls, 0);
+  });
+
+  test('B-TIME missing continuity refuses even with verified identity', () async {
+    final f = _Fixture();
+    await f.start();
+    f.auth.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    f.auth.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(f.auth.verifiedNativeAdmissionGeneration, isNotNull);
+    final backend = _RuntimeBackend();
+    await expectLater(D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit(),
+        _refusal);
+    expect(f.authenticator.calls, 0);
+    expect(backend.calls, 0);
+  });
+
+  test('B-TIME expiry during acquisition retires rather than publishes', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend()..delayed = Completer<D1DurableRuntimeLease>();
+    f.timeElapsed = const Duration(hours: 23, minutes: 59, seconds: 59);
+    final pending = D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit();
+    final refused = expectLater(pending, throwsA(isA<D1RuntimeAdmissionException>()));
+    final acquisition = await backend.entered.future;
+    f.timeElapsed = const Duration(hours: 24);
+    expect(acquisition.isPending, isFalse);
+    final lease = _RuntimeLease(acquisition.identity, acquisition.acquisitionId);
+    backend.delayed!.complete(lease);
+    await refused;
+    expect(lease.retireCalls, 1);
+    expect(lease.reads, 0);
+  });
+
+  test('B-TIME existing session and display cannot deliver after ceiling', () async {
+    final f = _Fixture();
+    await f.start();
+    final backend = _RuntimeBackend();
+    f.timeElapsed = const Duration(hours: 23, minutes: 59, seconds: 59);
+    final session = await D1RuntimeAdmission.legacyFixture(f.auth, f.lock, backend).admit();
+    final view = D1ReadOnlyPresentation(session: session, uuid: _runtimeUuid, onChange: () {});
+    addTearDown(view.close);
+    await view.read(GlucoseSourceUnit.mgDl);
+    expect(view.display, isNotNull);
+    f.timeElapsed = const Duration(hours: 24);
+    expect(session.isActive, isFalse);
+    expect(view.display, isNull);
+    await view.confirmCurrent();
+    await session.retire();
+    expect(view.active, isFalse);
+    expect(backend.last!.reads, 1);
+    expect(backend.last!.retireCalls, 1);
+  });
 }

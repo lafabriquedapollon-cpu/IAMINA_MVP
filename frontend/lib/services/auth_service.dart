@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -11,6 +12,8 @@ import '../data/drift/patient_vault_scope.dart';
 
 import 'auth_epoch.dart';
 import 'firebase_migration_policy.dart';
+import 'offline_freshness.dart';
+import 'offline_time_observer.dart';
 
 const String kAuthBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
@@ -144,7 +147,7 @@ RegistrationFailure registrationFailureForStatus(int statusCode) {
   );
 }
 
-class AuthService extends ChangeNotifier {
+class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   static const _tokenKey = 'iamina_native_access_token';
   // Authenticated native ID and exact bearer must match. Legacy bearer: unknown ID.
   static const _nativeIdentityKey = 'iamina_native_account_binding_v1';
@@ -166,6 +169,44 @@ class AuthService extends ChangeNotifier {
   bool _auditSession = false;
   bool _remoteCredentialVerified = false;
   int _identityGeneration = 0;
+  final OfflineTimeObservation Function() _startTimeObservation;
+  OfflineTimeObservation? _nativeTimeObservation;
+  bool _observingWebLifecycle = false;
+
+  // Process-local metadata only. It cannot grant identity or vault access.
+  OfflineFreshness get nativeAdmissionFreshness =>
+      verifiedNativeAdmissionGeneration == null
+          ? OfflineFreshness.unknown
+          : _nativeTimeObservation?.observe() ?? OfflineFreshness.unknown;
+
+  void _discardTimeObservation() {
+    _nativeTimeObservation?.invalidateContinuity();
+    _nativeTimeObservation = null;
+  }
+
+  void _startNativeTimeObservation(int generation) {
+    _requireIdentityTransition(generation);
+    final observation = _startTimeObservation();
+    _nativeTimeObservation = observation;
+    if (kIsWeb) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (!_observingWebLifecycle ||
+          (state != AppLifecycleState.resumed &&
+              state != AppLifecycleState.inactive)) {
+        observation.invalidateContinuity();
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _discardTimeObservation();
+    }
+  }
+
   final ValueNotifier<int> _admissionTransitions = ValueNotifier<int>(0);
 
   // Dedicated invalidation signal, not a publication of a new auth session.
@@ -179,6 +220,7 @@ class AuthService extends ChangeNotifier {
 
   int _beginIdentityTransition() {
     if (_disposed) throw const AuthTransitionRetired();
+    _discardTimeObservation();
     final generation = ++_identityGeneration;
     _admissionTransitions.value = generation;
     return generation;
@@ -215,7 +257,10 @@ class AuthService extends ChangeNotifier {
     FlutterSecureStorage? storage,
     http.Client? httpClient,
     AuthFailureLogger? failureLogger,
-  })  : _firebaseAuth = _getAuthInstance(
+    OfflineTimeObservation Function()? timeObservationForTesting,
+  })  : _startTimeObservation =
+            timeObservationForTesting ?? startProcessTimeObservation,
+        _firebaseAuth = _getAuthInstance(
           auth,
           failureLogger ?? _defaultFailureLogger,
         ),
@@ -328,6 +373,10 @@ class AuthService extends ChangeNotifier {
 
   Future<void> initialize() async {
     final generation = _beginIdentityTransition();
+    if (kIsWeb && !_observingWebLifecycle) {
+      WidgetsBinding.instance.addObserver(this);
+      _observingWebLifecycle = true;
+    }
     await _serializeIdentityStorage(() async {
       _requireIdentityTransition(generation);
       var enrolled = false;
@@ -443,6 +492,7 @@ class AuthService extends ChangeNotifier {
   Future<void> signInWithEmail(String email, String password) async {
     final generation = _beginIdentityTransition();
     final normalized = email.trim().toLowerCase();
+    _startNativeTimeObservation(generation);
     final nativeResponse = await _postJson(
       '/api/v1/auth/login',
       {'email': normalized, 'password': password},
@@ -485,6 +535,7 @@ class AuthService extends ChangeNotifier {
       throw StateError('Remote account enrollment is disabled');
     }
     final generation = _beginIdentityTransition();
+    _startNativeTimeObservation(generation);
     final response = await _postJson(
       '/api/v1/auth/register',
       {'email': email.trim().toLowerCase(), 'password': password},
@@ -651,6 +702,11 @@ class AuthService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _discardTimeObservation();
+    if (_observingWebLifecycle) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingWebLifecycle = false;
+    }
     _identityGeneration++;
     _admissionTransitions.value = _identityGeneration;
     _admissionTransitions.dispose();
