@@ -1,4 +1,4 @@
-name: IAMINA native synthetic qualification (no release)
+name: IAMINA native WebAuthn and provisioning qualification (no release)
 on:
   push:
     branches: [qualification/e16-native-synthetic-20261210]
@@ -64,14 +64,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest source
         env:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = "110c2ea646b7fbad56535c6c516745e95f1e0ace"
+          test "$(git rev-parse HEAD^)" = "d7203ddd0f35d1f2d518b943fde99c23ea36dbc0"
+          test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = ".github/workflows/e16-native-synthetic.yml"
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/e16-native-synthetic.yml"
           test ! -e ../.env
           test ! -e .env
@@ -94,9 +95,5 @@ jobs:
           python manage.py migrate --noinput
           python manage.py migrate --check
           python manage.py makemigrations --check --dry-run
-      - name: Native account birth and HTTP session proof (existing isolated fixtures)
-        run: |
-          set -euo pipefail
-          IAMINA_D1_REAL_REDIS_CI=1 python -m pytest -q -rs core/tests/test_d1_account_birth.py core/tests/test_d1_session_http.py
-      - name: Native logout and credential race regression (existing isolated fixtures)
-        run: python -m pytest -q -rs core/tests/test_native_logout_concurrency.py
+      - name: Existing native WebAuthn and provisioning contracts on isolated PG16
+        run: python -m pytest -q -rs core/tests/test_d1_webauthn_verifier.py core/tests/test_d1_webauthn_identity.py core/tests/test_d1_webauthn_http.py core/tests/test_d1_provision_authority.py
