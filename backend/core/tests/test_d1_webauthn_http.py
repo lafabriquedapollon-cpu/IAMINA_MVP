@@ -128,3 +128,90 @@ def test_http_rate_limit_shared_and_no_mutation(identity):
         response = post(EB, {"password":PASSWORD}, token)
         assert response.status_code == 429 and int(response["Retry-After"]) > 0
     assert not D1WebAuthnCeremony.objects.exists()
+
+
+def test_browser_native_routes_two_owners_without_admission(identity):
+    """Chromium virtual WebAuthn -> exact Django middleware and PG16.
+    Browser HTTPS is intercepted; no TLS deployment or physical PRF is proved.
+    """
+    import json
+    import os
+    import selectors
+    import subprocess
+    import time
+    from pathlib import Path
+    from core.models import D1VaultInventory
+    from core.native_auth import NativeTokenError, verify_native_token
+
+    if os.environ.get("IAMINA_D1_NATIVE_BROWSER_CI") != "1":
+        pytest.skip("explicit isolated browser CI only")
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert os.environ.get("DATABASE_URL") == (
+        "postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci")
+    other = wire.account("d1-wa-http-b")
+    root = Path(__file__).resolve().parents[3]
+    cmd = ["node", str(root / "frontend/tool/d1_native_django_browser_probe.cjs")]
+    allowed = {EB, EF, AB, AF, "/api/v1/auth/login", "/api/v1/auth/logout"}
+    logins = {}
+    counts = {}
+    done = False
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, bufsize=1) as proc:
+        try:
+            proc.stdin.write(json.dumps({"origin": ORIGIN, "password": PASSWORD,
+                "emailA": identity.email, "emailB": other.email}) + "\n")
+            proc.stdin.flush()
+            deadline = time.monotonic() + 110
+            with selectors.DefaultSelector() as sel:
+                sel.register(proc.stdout, selectors.EVENT_READ)
+                for _ in range(24):
+                    left = deadline - time.monotonic()
+                    assert left > 0 and sel.select(left), "browser relay timed out"
+                    line = proc.stdout.readline(200000)
+                    assert line and line.endswith("\n"), "browser relay terminated"
+                    msg = json.loads(line)
+                    if msg == {"done": True}:
+                        done = True
+                        break
+                    assert set(msg) == {"path", "origin", "authorization", "body"}
+                    path = msg["path"]
+                    assert path in allowed and msg["origin"] == ORIGIN
+                    body = msg["body"]
+                    assert isinstance(body, str) and len(body.encode("utf8")) <= 98304
+                    auth = msg["authorization"]
+                    headers = {"HTTP_ORIGIN": ORIGIN}
+                    if path == "/api/v1/auth/login":
+                        assert auth is None
+                        assert json.loads(body)["email"] in (identity.email, other.email)
+                    else:
+                        assert auth in ("Bearer " + token for token in logins.values())
+                        headers["HTTP_AUTHORIZATION"] = auth
+                    response = Client().post(path, secure=True, data=body,
+                        content_type="application/json", **headers)
+                    if path == "/api/v1/auth/login":
+                        assert response.status_code == 200
+                        payload = response.json()
+                        logins[json.loads(body)["email"]] = payload["access_token"]
+                    counts[path] = counts.get(path, 0) + 1
+                    proc.stdin.write(json.dumps({"status": response.status_code,
+                        "body": response.content.decode("utf8"),
+                        "contentType": response["Content-Type"],
+                        "cacheControl": response.get("Cache-Control", "")}) + "\n")
+                    proc.stdin.flush()
+            assert done and proc.wait(timeout=10) == 0, "browser composition refused"
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+    assert counts == {"/api/v1/auth/login": 2, EB: 2, EF: 2,
+                      AB: 4, AF: 3, "/api/v1/auth/logout": 1}
+    a, b = [D1WebAuthnCredential.objects.get(owner=u) for u in (identity, other)]
+    assert bytes(a.credential_id) != bytes(b.credential_id)
+    assert a.sign_count == 2 and b.sign_count == 3
+    with pytest.raises(NativeTokenError):
+        verify_native_token(logins[identity.email])
+    assert verify_native_token(logins[other.email]).pk == other.pk
+    assert not D1WebAuthnCeremony.objects.exists()
+    assert not D1ProvisionOperation.objects.exists()
+    assert not D1VaultInventory.objects.exists()
+    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission")
