@@ -22,7 +22,7 @@ def wconn(role="postgres"):
 def wsql(role,query,args=()):
     with closing(wconn(role)) as db:
         with db, db.cursor() as c:
-            c.execute(query,args)
+            c.execute(query,args or None)
             return c.fetchone() if c.description else None
 
 def denied(role, query):
@@ -32,7 +32,7 @@ def denied(role, query):
 
 def src_sql(query,args=()):
     with connection.cursor() as c:
-        c.execute(query,args)
+        c.execute(query,args or None)
         return c.fetchone() if c.description else None
 
 DDL="""
