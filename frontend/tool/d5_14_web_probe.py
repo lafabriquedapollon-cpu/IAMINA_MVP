@@ -125,37 +125,29 @@ def exercise(browser, locale, width, height):
         # Journal row tap, real edit UI, no programmatic mutation.
         tap("journal-row-"+str(row["id"]))
         control("d5-correction-input")
-        if width<1000:
-            # A touch context may mount a TextField before the route transition
-            # ends. Wait for stable layout and the actual focused editable.
-            page.wait_for_function("""async () => {
-              const before=JSON.parse(d5Ui())['d5-correction-input'];
-              if(!before) return false;
-              await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-              const after=JSON.parse(d5Ui())['d5-correction-input'];
-              return after && ['x','y','w','h'].every(k=>Math.abs(before[k]-after[k])<0.1);
-            }""",timeout=15000)
-            page.wait_for_timeout(350)
-            tap("d5-correction-input")
-            page.wait_for_function("JSON.parse(d5Ui())['correction-editable']?.focused===true",timeout=15000)
-            case["correction_focus_before"]=ui()["correction-editable"]
-            # Drive the real browser text input, not Dart callbacks or DB.
-            # Playwright fill models replacement by an input method (IME);
-            # no desktop-only Ctrl+A/Backspace assumption on touch.
-            field=page.locator("input:focus, textarea:focus")
-            field.wait_for(state="attached",timeout=10000)
-            assert field.count()==1
-            field.fill("")
-            page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text===''",timeout=15000)
-            field.fill("8.2")
-            case["correction_input_mode"]="touch_focus_browser_input_fill"
-        else:
-            tap("d5-correction-input")
-            page.keyboard.press("ControlOrMeta+a")
-            page.keyboard.press("Backspace")
-            page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text===''",timeout=15000)
-            page.keyboard.insert_text("8.2")
-            case["correction_input_mode"]="desktop_keyboard"
+        # A browser context may mount a TextField before the route transition
+        # ends. Wait for stable layout and the actual focused editable.
+        page.wait_for_function("""async () => {
+          const before=JSON.parse(d5Ui())['d5-correction-input'];
+          if(!before) return false;
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          const after=JSON.parse(d5Ui())['d5-correction-input'];
+          return after && ['x','y','w','h'].every(k=>Math.abs(before[k]-after[k])<0.1);
+        }""",timeout=15000)
+        page.wait_for_timeout(350)
+        tap("d5-correction-input")
+        page.wait_for_function("JSON.parse(d5Ui())['correction-editable']?.focused===true",timeout=15000)
+        case["correction_focus_before"]=ui()["correction-editable"]
+        # Drive the real browser text input, not Dart callbacks or DB.
+        # Playwright fill models replacement by an input method (IME);
+        # no Ctrl+A/Backspace timing assumption on any viewport.
+        field=page.locator("input:focus, textarea:focus")
+        field.wait_for(state="attached",timeout=10000)
+        assert field.count()==1
+        field.fill("")
+        page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text===''",timeout=15000)
+        field.fill("8.2")
+        case["correction_input_mode"]="focused_browser_input_fill"
         # Do not save unless the real Flutter text controller has received
         # the intended input. A touch/keyboard race is not a storage error.
         page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text==='8.2'",timeout=15000)

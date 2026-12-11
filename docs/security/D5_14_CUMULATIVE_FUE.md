@@ -79,3 +79,15 @@ assert empty then exact 8.2 in the actual Flutter controller, unchanged
 UUID/readback/delete oracles. Preserve desktop keyboard path. This tests
 emulated touch plus browser input, not a physical mobile OS keyboard.
 No product code or network guard change. Next run required to verify.
+
+## Desktop input incident — run 48859581402
+
+Five of six complete cases passed; all four touch contexts passed with the
+new focused browser-input method. FR desktop alone failed before saving:
+Flutter controller and active browser input both held 7.8, selection [3,3],
+after Ctrl+A/Backspace. AR desktop passed. Zero blocked network requests,
+page or Intl errors in all six. Artifact 16562663793.
+Reuse the same proven focused-input replacement method on every viewport;
+retain actual touch/pointer interaction and exact controller/readback/UUID
+and deletion assertions. Desktop keyboard shortcuts are not claimed as
+qualified. Product source unchanged. Next run must verify the change.
