@@ -6,6 +6,7 @@ import '../../../core/localization/dashboard_kpi_localized_copy.dart';
 import '../../../core/theme/amina_visual_language.dart';
 import '../../../data/drift/dashboard_trend_queries.dart';
 import '../../../data/drift/database.dart';
+import '../../../data/drift/d5_reading_set.dart';
 
 class DashboardAdaptiveKpiSection extends StatelessWidget {
   final String unit;
@@ -45,8 +46,8 @@ class DashboardAdaptiveKpiSection extends StatelessWidget {
     // A naked numeric pair is not an authorized patient target.
     final targetConfigured = _d22HasVerifiedTargetAuthority;
 
-    return StreamBuilder<List<LogEntryData>>(
-      stream: db.watchDashboardTrendLogs(start, now),
+    return StreamBuilder<D5ReadingSet>(
+      stream: db.watchDashboardTrendLogs(start, now).asyncMap((rows) => D5ReadingSet.load(db,rows)),
       builder: (context, snapshot) {
         final l10n = AppLocalizations.of(context)!;
         if (snapshot.hasError) {
@@ -59,7 +60,7 @@ class DashboardAdaptiveKpiSection extends StatelessWidget {
         }
 
         final logs = List<LogEntryData>.from(
-          snapshot.data ?? const <LogEntryData>[],
+          snapshot.data?.logs ?? const <LogEntryData>[],
         )..sort((a, b) => _recordedAt(a).compareTo(_recordedAt(b)));
 
         if (snapshot.connectionState == ConnectionState.waiting && logs.isEmpty) {
@@ -146,7 +147,7 @@ class DashboardAdaptiveKpiSection extends StatelessWidget {
                     _MetricTile(
                       icon: Icons.calculate_outlined,
                       label: l10n.dashboardKpiRecordedAverage,
-                      value: '${_displayValue(average)} $unit',
+                      value: '${snapshot.data?.averageDisplay(unit) ?? _displayValue(average)} $unit',
                     ),
                     _MetricTile(
                       icon: targetConfigured

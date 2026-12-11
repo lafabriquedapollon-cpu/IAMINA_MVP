@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:drift/drift.dart' show Value;
+import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import '../../core/domain/glucose_boundary_candidate.dart';
 import '../../core/domain/glucose_quantity_evidence.dart';
@@ -61,6 +63,64 @@ final class D5DevCapture {
     if (!matches(db)) throw StateError('Synthetic session mismatch');
     boundary(evidence); // exact storage bound; legacy D4 permits wider input
     await _store.saveManualOnceSynthetic(snapshot, evidence);
+  }
+
+  Future<GlucoseQuantityEvidence> read(AppDatabase db, LogEntryData expected) async {
+    if (!matches(db)) throw StateError('Synthetic session mismatch');
+    return db.transaction(() async {
+      if (expected.syncStatus != 'd5_candidate_local' ||
+          await db.getLogById(expected.id) != expected) {
+        throw StateError('Stale or unversioned measurement');
+      }
+      final evidence = await _store.read(expected.clientUuid);
+      if (evidence == null || !evidence.hasExplicitSourceUnit) {
+        throw StateError('Missing versioned evidence');
+      }
+      boundary(evidence);
+      return evidence;
+    });
+  }
+
+  /// Explicit correction of a local-only immutable measurement. A new UUID
+  /// and the old tombstone commit atomically; the old UUID never resurrects.
+  Future<String> replace(AppDatabase db, LogEntryData expected,
+      GlucoseQuantityEvidence evidence) async {
+    if (!matches(db)) throw StateError('Synthetic session mismatch');
+    return db.transaction(() async {
+      final previous = await read(db, expected);
+      if (previous.originalUnit == evidence.originalUnit &&
+          previous.originalRawValue == evidence.originalRawValue) {
+        return expected.clientUuid;
+      }
+      if (expected.insulinUnits != null || expected.loggedAt == null ||
+          expected.ramadanMode || expected.isTired) {
+        throw StateError('Unsupported context for correction');
+      }
+      final uuid = const Uuid().v4();
+      await save(db, LogEntriesCompanion.insert(
+        clientUuid: uuid, createdAt: expected.createdAt,
+        loggedAt: Value(expected.loggedAt),
+        bloodSugar: evidence.canonicalMgDl!,
+        glycemicContext: Value(expected.glycemicContext),
+        mealType: Value(expected.mealType),
+        mealDescription: Value(expected.mealDescription),
+        mealItemsJson: Value(expected.mealItemsJson),
+        mealPortionsJson: Value(expected.mealPortionsJson),
+        fatigueLevel: Value(expected.fatigueLevel),
+        isSick: Value(expected.isSick), isStressed: Value(expected.isStressed),
+        isActive: Value(expected.isActive), sleepQuality: Value(expected.sleepQuality),
+      ), evidence);
+      await _store.delete(expected.clientUuid);
+      return uuid;
+    });
+  }
+
+  Future<void> erase(AppDatabase db, LogEntryData expected) async {
+    if (!matches(db)) throw StateError('Synthetic session mismatch');
+    await db.transaction(() async {
+      await read(db, expected);
+      await _store.delete(expected.clientUuid);
+    });
   }
 
   /// Serialize a validated readback, not a pending legacy float row.

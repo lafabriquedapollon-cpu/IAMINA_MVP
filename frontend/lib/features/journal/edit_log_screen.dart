@@ -10,6 +10,8 @@ import '../../core/data/ramadan_context.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/mobile_page_header.dart';
 import '../../data/drift/database.dart';
+import '../../data/drift/d5_dev_capture.dart';
+import '../../core/domain/glucose_quantity_evidence.dart';
 import '../../l10n/app_localizations.dart';
 import '../dashboard/widgets/add_log_sheet.dart';
 import '../dashboard/widgets/add_log_view.dart';
@@ -43,6 +45,9 @@ class _EditLogScreenState extends State<EditLogScreen> {
   bool _mealExpanded = false;
   bool _loading = true;
   bool _versionedReadOnly = false;
+  D5DevCapture? _devPort;
+  LogEntryData? _versionedRow;
+  GlucoseQuantityEvidence? _versionedEvidence;
   bool _saving = false;
   bool _deleting = false;
   bool _isSick = false;
@@ -74,7 +79,18 @@ class _EditLogScreenState extends State<EditLogScreen> {
       return;
     }
     if (log.syncStatus == 'd5_candidate_local') {
-      setState(() { _versionedReadOnly = true; _loading = false; });
+      try {
+        final port = await D5DevCapture.open(db);
+        final evidence = await port.read(db,log);
+        if (!mounted || !identical(context.read<AppDatabase>(),db)) return;
+        _devPort=port;
+        _versionedRow=log;
+        _versionedEvidence=evidence;
+        _glucoseController.text=evidence.originalRawValue.toString();
+      } catch (_) {
+        // No legacy fallback for unavailable/corrupt evidence.
+      }
+      if (mounted) setState(() { _versionedReadOnly = true; _loading = false; });
       return;
     }
     final unit = profile?.unitPreference ?? 'mg/dL';
@@ -136,14 +152,7 @@ class _EditLogScreenState extends State<EditLogScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _versionedReadOnly ? Center(child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(switch (Localizations.localeOf(context).languageCode) {
-                'fr' => 'Mesure versionnée : modification et suppression non disponibles dans cette recette DEV.',
-                'ar' => 'قياس بإصدار محدد: التعديل والحذف غير متاحين في هذا الاختبار.',
-                _ => 'Versioned reading: editing and deletion are unavailable in this DEV test.',
-              }),
-            )) : SafeArea(
+          : _versionedReadOnly ? _versionedEditor(l10n) : SafeArea(
               child: SingleChildScrollView(
                 padding: EdgeInsetsDirectional.fromSTEB(
                   20,
@@ -482,6 +491,72 @@ class _EditLogScreenState extends State<EditLogScreen> {
       ),
     );
     return proceed == true;
+  }
+
+  Widget _versionedEditor(AppLocalizations l10n) {
+    final evidence = _versionedEvidence;
+    final ready = _devPort != null && _versionedRow != null && evidence != null;
+    final busy = _saving || _deleting;
+    return Center(child: Padding(padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(switch (Localizations.localeOf(context).languageCode) {
+          'fr' => 'Correction locale DEV · nouvelle mesure, ancien UUID supprimé',
+          'ar' => 'تصحيح محلي تجريبي · قياس جديد وإلغاء القياس السابق',
+          _ => 'Local DEV correction · new reading, previous identity removed',
+        }),
+        if (ready) ...[
+          TextField(key: const Key('d5-correction-input'),controller:_glucoseController,
+            enabled:!busy,keyboardType:const TextInputType.numberWithOptions(decimal:true),
+            decoration:InputDecoration(suffixText:evidence!.originalUnit!.ucumCode)),
+          FilledButton(key: const Key('d5-correction-save'),onPressed:busy?null:()=>_mutateVersioned(false,l10n),
+            child:Text(l10n.journalUpdated)),
+          TextButton(key: const Key('d5-correction-delete'),onPressed:busy?null:()=>_mutateVersioned(true,l10n),
+            child:Text(l10n.delete)),
+        ],
+      ])));
+  }
+
+  Future<void> _mutateVersioned(bool erase,AppLocalizations l10n) async {
+    if (_saving || _deleting) return;
+    final port=_devPort;
+    final row=_versionedRow;
+    final original=_versionedEvidence;
+    final db=context.read<AppDatabase>();
+    if (port==null || row==null || original==null || !port.matches(db)) return;
+    final next=erase?null:D5DevCapture.capture(_glucoseController.text,original.originalUnit!.ucumCode);
+    if (!erase && next==null) { _message(l10n.journalInvalidGlucose); return; }
+    setState(() { _saving=!erase; _deleting=erase; });
+    try {
+      if (erase) {
+        final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+          title:Text(l10n.deleteEntryTitle),content:Text(l10n.actionIrreversible),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(l10n.cancel)),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(l10n.delete))]));
+        if (confirm!=true || !mounted || !identical(context.read<AppDatabase>(),db)) return;
+        await port.erase(db,row);
+      } else {
+        final band=D5DevCapture.boundary(next!).band;
+        if (band=='L1'||band=='L2') {
+          final confirmed=await showDialog<bool>(context:context,barrierDismissible:false,builder:(ctx)=>AlertDialog(
+            title:Text(band=='L2'?l10n.journalVeryLowTitle:l10n.journalLowTitle),
+            content:Text(band=='L2'?l10n.journalVeryLowSafety:l10n.journalLowSafety),
+            actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(l10n.journalBackToEntry)),
+              FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(l10n.journalSaveAnyway))]));
+          if (confirmed!=true || !mounted) return;
+        }
+        if (!mounted || !identical(context.read<AppDatabase>(),db)) return;
+        await port.replace(db,row,next);
+      }
+      if (!mounted) return;
+      _message(erase?l10n.entryDeleted:l10n.journalUpdated);
+      _leavePage();
+    } catch (_) {
+      if (mounted) _message(switch (Localizations.localeOf(context).languageCode) {
+        'fr'=>'Modification non confirmée','ar'=>'لم يتم تأكيد التعديل',_=>'Change not confirmed',
+      });
+    } finally {
+      if (mounted) setState(() { _saving=false; _deleting=false; });
+    }
   }
 
   Future<void> _saveChanges(String unit, AppLocalizations l10n) async {
