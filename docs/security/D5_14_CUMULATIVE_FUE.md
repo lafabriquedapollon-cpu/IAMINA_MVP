@@ -136,3 +136,11 @@ Read-only observations and network guard unchanged. No patient data,
 external font requests, product route/admission, or persistent DB.
 All three slices report independently even if a prior slice fails.
 WebKit is engine evidence, not physical iOS Safari certification.
+
+## Fixture compile correction — CI 48867538846
+
+The scope check passed; Dart analysis stopped before Web build/browser execution
+because generated PatientProfilesCompanion.insert requires Value<int> for
+userId. Confirmed the generated signature; wrap synthetic ID 900001 in
+const Value(900001). No product, test assertions or guard changes. Prior
+Chromium 6/6 + 6/6 evidence remains valid. New CI must verify all three slices.

@@ -188,7 +188,7 @@ Future<void> mount(bool arabic, bool legacy, bool mmolReport) async {
   }
   if (mmolReport) {
     await db.into(db.patientProfiles).insert(PatientProfilesCompanion.insert(
-      userId:900001,updatedAt:DateTime.now(),
+      userId:const Value(900001),updatedAt:DateTime.now(),
       unitPreference:const Value('mmol/L')));
   }
   final unit = ValueNotifier('mg/dL');
