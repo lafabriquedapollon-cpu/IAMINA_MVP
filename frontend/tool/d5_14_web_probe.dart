@@ -44,6 +44,7 @@ const watched = {
   'd5-correction-delete','d5-trend-exact-average','fixture-add',
   'fixture-journal','fixture-reports','fixture-unit',
   'journal-range-7','journal-range-30','journal-range-0',
+  'level1-low-dialog','level2-low-dialog',
 };
 
 Map<String,Object?> uiState() {
@@ -82,10 +83,15 @@ Map<String,Object?> uiState() {
       result['selectedUnit'] = widget.unit;
     }
     // Observe only; the browser must wait for the intended current route.
-    if (widget is JournalScreen || widget is EditLogScreen || widget is AlertDialog) {
+    if (widget is JournalScreen || widget is EditLogScreen || widget is AlertDialog ||
+        widget is AddLogScreen || widget is ReportsScreen ||
+        widget is DashboardAdaptiveKpiSection) {
       final route = ModalRoute.of(element);
       final routeKey = widget is JournalScreen ? 'journalRoute' :
-        widget is EditLogScreen ? 'editRoute' : 'dialogRoute';
+        widget is EditLogScreen ? 'editRoute' :
+        widget is AddLogScreen ? 'addRoute' :
+        widget is ReportsScreen ? 'reportRoute' :
+        widget is DashboardAdaptiveKpiSection ? 'dashboardRoute' : 'dialogRoute';
       result[routeKey] = {
         'current':route?.isCurrent ?? false,
         'settled':route?.animation?.status == AnimationStatus.completed &&
@@ -93,7 +99,7 @@ Map<String,Object?> uiState() {
         if (widget is EditLogScreen) 'id':widget.logId,
       };
     }
-    if (widget is AlertDialog) name = 'dialog';
+    if (widget is AlertDialog && name == null) name = 'dialog';
     if (widget is FilledButton && element.findAncestorWidgetOfExactType<AlertDialog>() != null) {
       name = 'dialog-confirm';
     }
@@ -156,6 +162,7 @@ Map<String,Object?> uiState() {
           result[name] = {
             'x':p.dx,'y':p.dy,'w':box.size.width,'h':box.size.height,
             if(widget is FilledButton) 'enabled':widget.onPressed != null,
+            if(widget is ChoiceChip) 'selected':widget.selected,
             if(widget is TextField) 'text':widget.controller?.text,
             if(widget is Text) 'text':widget.data,
           };
@@ -182,7 +189,7 @@ Future<JSString> readState() => db.transaction(() async {
   return jsonEncode({'rows':observed,'pending':(await db.getPendingLogs()).length}).toJS;
 });
 
-Future<void> mount(bool arabic, bool legacy, bool mmolReport) async {
+Future<void> mount(bool arabic, bool legacy, bool mmolReport, bool gaps) async {
   if (!kDebugMode) throw StateError('D5 synthetic debug fixture only');
   semanticsHandle ??= SemanticsBinding.instance.ensureSemantics();
   final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
@@ -192,6 +199,16 @@ Future<void> mount(bool arabic, bool legacy, bool mmolReport) async {
     PatientVaultScope.nativeDjango(900001));
   port = await D5DevCapture.open(db,initialize:true);
   // Fixed synthetic setup only; no mutation API is exposed to the runner.
+  if (gaps) {
+    for (final days in [12,40]) {
+      final at = DateTime.now().subtract(Duration(days:days));
+      final evidence = D5DevCapture.capture(days == 12 ? '110' : '120','mg/dL')!;
+      await port.save(db,LogEntriesCompanion.insert(
+        clientUuid:days == 12 ? '12345678-1234-4234-9234-123456789abc' :
+          '12345678-1234-4234-9234-123456789abd',
+        createdAt:at,loggedAt:Value(at),bloodSugar:evidence.canonicalMgDl!),evidence);
+    }
+  }
   if (legacy) {
     final at = DateTime.now().subtract(const Duration(minutes: 2));
     await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
@@ -244,8 +261,8 @@ void main() {
     errors.add(details.exceptionAsString());
     FlutterError.presentError(details);
   };
-  _mount = ((JSBoolean ar, JSBoolean legacy, JSBoolean mmolReport)=>
-    mount(ar.toDart,legacy.toDart,mmolReport.toDart).then((_)=>true.toJS).toJS).toJS;
+  _mount = ((JSBoolean ar, JSBoolean legacy, JSBoolean mmolReport, JSBoolean gaps)=>
+    mount(ar.toDart,legacy.toDart,mmolReport.toDart,gaps.toDart).then((_)=>true.toJS).toJS).toJS;
   _read = (()=>readState().toJS).toJS;
   _ui = (()=>jsonEncode(uiState()).toJS).toJS;
 }

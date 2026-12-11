@@ -165,3 +165,29 @@ full snapshot on cancellation, empty snapshot after confirmed deletion.
 Record last route and DB state on failure. Re-run only WebKit initial;
 no changes to product, network guard or business assertions. Prior red
 readback remains a possible defect until proved otherwise.
+
+## WebKit initial recovered — CI 48878589478
+
+At 1fa3e81dd80e78ab0a4a1feeb70e5914158cd790, 6/6 PASS with committed
+atomic readback, new UUID, cancellation and deletion. Artifact 16570932000,
+ZIP SHA256 64e12ddcc23e5e2b4bf3dbdfdf730ecd4af6b8a6adb2f8baec397865046c1afb.
+Five functional slices now total 30/30 PASS across product-unchanged heads.
+The four downloaded ZIP digests match CI. All 192 passing-slice frame
+hashes and dimensions match the reports. Twelve WebKit 01-before frames
+are entirely white (6 initial, 6 consumers); 180 are nonuniform. Visual
+spot-check shows some WebKit journal/report captures during transitions.
+These are evidence defects; do not treat as clean visual certification.
+The original baseline/target comparison, full accessibility and product
+shell remain unproved. No retained score or FUE_PASS.
+
+## Targeted gaps (candidate)
+
+Preserve the 30 passing journeys. Test only new coverage on Chromium and
+WebKit, FR/AR three viewports: fixed synthetic versioned rows at 12/40 days;
+29/601 mg/dL disabled, 30/54 trigger exact L2/L1 confirmation and cancel
+without persistence; 600 enabled, recovery to 100 real save; journal 7/30/all
+filters with distinct exact IDs and return, unchanged edit retains UUID and
+full DB state. Capture settled empty entry, low dialogs and range states;
+reject blank or wrong-size PNG. No patient data, no product edits. This is
+not a mockup/target comparison or complete accessibility audit. Additional
+applicable cases and visual review remain gating; no certification claim.

@@ -3,18 +3,20 @@ No API/network writes or direct widget callbacks. Read-only UI/DB probes.
 Not full FUE: fixture routing is not product admission or persistence.
 """
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import traceback
 
 from playwright.sync_api import sync_playwright
+from PIL import Image
 
 ORIGIN = "http://127.0.0.1:7385"
 HEAD = os.environ["GITHUB_SHA"]
 SLICE = os.environ.get("D5_WEB_SLICE", "initial")
 ENGINE = os.environ.get("D5_WEB_ENGINE", "chromium")
-assert SLICE in ("initial","consumers","mixed")
+assert SLICE in ("initial","consumers","mixed","gaps")
 assert ENGINE in ("chromium","webkit")
 MMOL_REPORT = ENGINE=="webkit" and SLICE=="consumers"
 OUT = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web-proof" / (ENGINE+"-"+SLICE)
@@ -103,7 +105,15 @@ def exercise(browser, locale, width, height):
         else: page.mouse.click(x,y)
     def shot(name):
         f=OUT/f"{locale}-{width}x{height}-{name}.png"
-        page.screenshot(path=str(f),animations="disabled")
+        if SLICE=="gaps":
+            # Let a settled route paint; reject white or wrong-size evidence.
+            page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+            page.wait_for_timeout(400)
+            data=page.screenshot(path=str(f),animations="disabled")
+            with Image.open(io.BytesIO(data)) as im:
+                assert im.size==(width,height) and any(a!=b for a,b in im.convert("RGB").getextrema()),name
+        else:
+            page.screenshot(path=str(f),animations="disabled")
         case["frames"].append({"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest()})
     try:
         page.goto(ORIGIN+"/",wait_until="domcontentloaded",timeout=60000)
@@ -112,7 +122,79 @@ def exercise(browser, locale, width, height):
         page.wait_for_function("typeof window.d5Mount==='function' || (window.d5IntlFailures || []).length > 0",timeout=60000)
         assert page.evaluate("typeof window.d5Mount==='function'"),page.evaluate("window.d5IntlFailures")
         case["checks"].append("BROWSER_BOOT_PASS")
-        page.evaluate("args=>d5Mount(...args)",[locale=="ar",SLICE=="mixed",MMOL_REPORT])
+        page.evaluate("args=>d5Mount(...args)",[locale=="ar",SLICE=="mixed",MMOL_REPORT,SLICE=="gaps"])
+        if SLICE=="gaps":
+            route_ready("addRoute")
+            control("glucose-input")
+            assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
+            baseline=db()
+            assert baseline["pending"]==0 and len(baseline["rows"])==2,baseline
+            shot("01-empty-capture")
+            def fill_field(key, editable, text):
+                tap(key)
+                page.wait_for_function("key=>JSON.parse(d5Ui())[key]?.focused===true",arg=editable,timeout=15000)
+                field=page.locator("input:focus, textarea:focus")
+                field.wait_for(state="attached",timeout=10000)
+                assert field.count()==1
+                field.fill(text)
+                page.wait_for_function("([key,text])=>JSON.parse(d5Ui())[key]?.text===text",arg=[key,text],timeout=15000)
+            def save_enabled(expected):
+                page.wait_for_function("expected=>JSON.parse(d5Ui())['save-log-button']?.enabled===expected",arg=expected,timeout=15000)
+            for value in ("29","601"):
+                fill_field("glucose-input","capture-editable",value)
+                save_enabled(False)
+                assert db()==baseline
+            for value,dialog in (("30","level2-low-dialog"),("54","level1-low-dialog")):
+                fill_field("glucose-input","capture-editable",value)
+                save_enabled(True)
+                tap("save-log-button")
+                route_ready("dialogRoute")
+                control(dialog)
+                shot("02-low-"+value)
+                tap("dialog-cancel")
+                route_ready("addRoute")
+                save_enabled(True)
+                assert db()==baseline
+            fill_field("glucose-input","capture-editable","600")
+            save_enabled(True)
+            assert db()==baseline
+            case["checks"].append("BOUNDARY_DISABLED_AND_LOW_CANCEL_PASS")
+            fill_field("glucose-input","capture-editable","100")
+            save_enabled(True)
+            tap("save-log-button")
+            control("post-save-receipt")
+            saved=db()
+            assert len(saved["rows"])==3 and saved["pending"]==0,saved
+            assert all(r in saved["rows"] for r in baseline["rows"]),saved
+            fresh=next(r for r in saved["rows"] if r not in baseline["rows"])
+            assert fresh["envelope"]["original_value"]=="100" and fresh["envelope"]["original_unit"]=="mg/dL",fresh
+            tap("post-save-view-journal")
+            route_ready("journalRoute")
+            id12=next(r["id"] for r in baseline["rows"] if r["envelope"]["original_value"]=="110")
+            id40=next(r["id"] for r in baseline["rows"] if r["envelope"]["original_value"]=="120")
+            def check_range(days,expected):
+                keys=["journal-row-"+str(i) for i in expected]
+                page.wait_for_function("""([days,keys])=>{
+                  const s=JSON.parse(d5Ui());
+                  const present=Object.keys(s).filter(k=>k.startsWith('journal-row-'));
+                  return s['journal-range-'+days]?.selected===true &&
+                    present.length===keys.length && keys.every(k=>present.includes(k));
+                }""",arg=[days,keys],timeout=30000)
+                shot("03-range-"+str(days))
+            for days,expected in ((7,[fresh["id"]]),(30,[fresh["id"],id12]),(0,[fresh["id"],id12,id40]),(7,[fresh["id"]])):
+                tap("journal-range-"+str(days))
+                check_range(days,expected)
+            case["checks"].append("JOURNAL_TEMPORAL_FILTER_PASS")
+            tap("journal-row-"+str(fresh["id"]))
+            route_ready("editRoute",fresh["id"])
+            page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text==='100'",timeout=15000)
+            tap("d5-correction-save")
+            route_ready("journalRoute")
+            assert db()==saved
+            case["checks"].append("UNCHANGED_EDIT_UUID_PASS")
+            assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
+            case["status"]="PASS"
+            return
         if SLICE=="mixed":
             page.wait_for_function("""()=>{
               const s=JSON.parse(d5Ui());
