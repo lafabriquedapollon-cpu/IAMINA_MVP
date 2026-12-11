@@ -33,9 +33,10 @@ from core.models import BasePatientProfile
 from core.native_auth import (
     NativeTokenError,
     issue_native_token,
-    revoke_native_tokens,
     verify_native_token,
 )
+from core.native_revocation import apply_native_revocation
+from core.d1_revocation_coordinator import CoordinationRefused, confirmed_producer, qa_requested
 from core.observability import EVT_SESSION_START, track
 
 logger = logging.getLogger(__name__)
@@ -242,20 +243,71 @@ def _logout_principal(request):
     return bearer_user
 
 
+def _qa_native_bearer(request, principal):
+    # Preserve existing principal resolution and reject session-only/legacy
+    # requests in the native-only qualification branch.
+    resolved = _logout_principal(request)
+    headers = getattr(request, "headers", None)
+    value = headers.get("Authorization") if headers is not None else None
+    if resolved is None or resolved.pk != principal.pk or value is None:
+        raise HttpError(401, "Authentication required")
+    return value.partition(" ")[2]
+
+
+def _confirmed_qa_producer(uid, kind, **kwargs):
+    try:
+        return confirmed_producer(uid, kind, **kwargs)
+    except CoordinationRefused as exc:
+        raise HttpError(503, "Revocation confirmation unavailable") from exc
+
+
 @router.post("/auth/logout")
 def logout_native(request):
     user = _logout_principal(request)
-    if user is not None:
-        revoke_native_tokens(user)
-    logout(request)
+    if user is not None and qa_requested():
+        try:
+            _confirmed_qa_producer(user.pk, "logout", bearer=_qa_native_bearer(request, user))
+        finally:
+            logout(request)
+    else:
+        if user is not None:
+            apply_native_revocation(user)
+        logout(request)
     return {"detail": "Signed out"}
 
 
 @router.post("/auth/password")
-@transaction.atomic
 def set_native_password(request, data: SetPasswordRequest):
+    if qa_requested():
+        principal = _require_authenticated(request)
+        bearer = _qa_native_bearer(request, principal)
+        return _confirmed_qa_producer(
+            principal.pk, "password", bearer=bearer,
+            current_password=data.current_password, new_password=data.new_password,
+            finish=lambda user: _password_success(request, user),
+        )
+    return _set_native_password_existing(request, data)
+
+
+def _password_success(request, user):
+    update_session_auth_hash(request, user)
+    return {
+        "detail": "Django password established",
+        "access_token": issue_native_token(user),
+        "token_type": "Bearer",
+    }
+
+
+@transaction.atomic
+def _set_native_password_existing(request, data: SetPasswordRequest):
     """Establish or rotate the native credential without weakening ownership."""
-    user = _require_authenticated(request)
+    principal = _require_authenticated(request)
+    # Serialize credential changes on the current User row before validating
+    # the password. request.user may have been loaded before a concurrent write.
+    try:
+        user = User.objects.select_for_update().get(pk=principal.pk, is_active=True)
+    except User.DoesNotExist as exc:
+        raise HttpError(401, "Authentication required") from exc
     if user.has_usable_password():
         if not data.current_password or not user.check_password(data.current_password):
             raise HttpError(401, "Current password is invalid")
@@ -265,15 +317,8 @@ def set_native_password(request, data: SetPasswordRequest):
     except ValidationError as exc:
         raise HttpError(400, "Password does not meet security requirements") from exc
 
-    user.set_password(data.new_password)
-    user.save(update_fields=["password"])
-    revoke_native_tokens(user)
-    update_session_auth_hash(request, user)
-    return {
-        "detail": "Django password established",
-        "access_token": issue_native_token(user),
-        "token_type": "Bearer",
-    }
+    apply_native_revocation(user, new_password=data.new_password)
+    return _password_success(request, user)
 
 
 @router.post("/auth/password/reset/request")
@@ -318,12 +363,28 @@ def request_password_reset(request, data: PasswordResetRequest):
 
 
 @router.post("/auth/password/reset/confirm")
-@transaction.atomic
 def confirm_password_reset(request, data: PasswordResetConfirmRequest):
+    if qa_requested():
+        try:
+            user_id = int(force_str(urlsafe_base64_decode(data.uid)))
+            if user_id <= 0:
+                raise ValueError("invalid identity")
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise HttpError(400, "Invalid or expired recovery credential") from exc
+        _confirmed_qa_producer(user_id, "reset", reset_proof=data.token,
+                               new_password=data.new_password)
+        return {"detail": "Password reset completed"}
+    return _confirm_password_reset_existing(request, data)
+
+
+@transaction.atomic
+def _confirm_password_reset_existing(request, data: PasswordResetConfirmRequest):
     """Consume a one-time Django recovery token and revoke prior IAMINA tokens."""
     try:
         user_id = force_str(urlsafe_base64_decode(data.uid))
-        user = User.objects.get(pk=user_id, is_active=True)
+        # The one-time recovery credential must be checked against the locked,
+        # current password hash, not a snapshot preceding another reset.
+        user = User.objects.select_for_update().get(pk=user_id, is_active=True)
     except (ValueError, TypeError, OverflowError, User.DoesNotExist) as exc:
         raise HttpError(400, "Invalid or expired recovery credential") from exc
 
@@ -334,9 +395,7 @@ def confirm_password_reset(request, data: PasswordResetConfirmRequest):
     except ValidationError as exc:
         raise HttpError(400, "Password does not meet security requirements") from exc
 
-    user.set_password(data.new_password)
-    user.save(update_fields=["password"])
-    revoke_native_tokens(user)
+    apply_native_revocation(user, new_password=data.new_password)
     return {"detail": "Password reset completed"}
 
 

@@ -1,0 +1,174 @@
+name: D12-CONV-BASE isolated cumulative qualification
+on:
+  push:
+    branches: [qualification/d12-conv-base-20261211]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest single parent, exact donor blobs, and no other delta
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = 'qualification/d12-conv-base-20261211'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 70acad0fb12b83d4563a101311c4d04cbfeee89a"
+          git diff --check HEAD^ HEAD
+          python3 - <<'PY'
+          import subprocess, json
+          manifest = "b4e44751353af63114c424f12d3c6e8c843fafee .github/workflows/e16-coordinator-hardening.yml\nc69f9478fcefb9a0038fe09b5b5a3b70b88e84e7 .github/workflows/e16-coordinator.yml\n451944a3f19305ad81df12506a84311080869049 .github/workflows/e16-direct-wiring.yml\n50dde7e053bda44d89a767dd93577033c2b0c328 .github/workflows/e16-django-lock-fix.yml\n2a45a4c4cf399f2fdb0787d68124e63add46ff2c .github/workflows/e16-django-races.yml\ncb85c7d3cb56e11479faae5521cecef0d9e20bbf .github/workflows/e16-freshness-pg16.yml\ncd136fb802826596a2fa2c88417dadc762daef18 .github/workflows/e16-hosted-witness.yml\nad9731bdcb8246dda9e387dd9088c9b24a60678c .github/workflows/e16-logout-races.yml\ncd1dc70c2ecbf2928fbfa436174dabf4710d2019 .github/workflows/e16-producer-binding.yml\nc4554e0e8b035460ed8418d0e9f35ec528451446 .github/workflows/e16-reconcile.yml\n0fab9d53a9046643d66da4658c38f95d7f4aeae4 .github/workflows/e16-tx-pg16.yml\n03c7fb018768fae09303dd3be7a2653ef59294e8 backend/amina/test_w01b_vercel_runtime_preflight.py\nd8ae6b67fab828aa76eb52cabfdb6b79eb8ab71f backend/amina/vercel_settings.py\n040652e00d7717907631cdf10bded2d0061f0191 backend/core/api/v1/auth.py\n05794cd96e7fa50edbcd48816bf64b4df0425e7b backend/core/d1_hosted_confirmer.py\n2ee1ffe568feabffe258c02b1247e8acf00a17bd backend/core/d1_hosted_witness.py\n64a03ac5620cc359d3fe44b9a38eadc50a183b11 backend/core/d1_revocation_coordinator.py\n2f462bccf6aaf32d1eb59daba03387d75a45b122 backend/core/native_revocation.py\n33bdbe9ac615a409a7e299c11719a0e335d35fcf backend/core/sql/e16_source/001_initial.sql\n50c1685a5cbdbae44914df69a20ce4ff9b338256 backend/core/sql/e16_source/002_record.sql\n4200a0e06541f5554716a5f13fc1035f0f94bfe7 backend/core/sql/e16_witness/001_initial.sql\n59d3bc1a340c75d9a36c7b5cc7b9d57c65ebf187 backend/core/sql/e16_witness/002_routines.sql\nbb5a4ed5e4652da51a1b657d3c723f2daa676ff9 backend/core/tests/test_native_logout_concurrency.py\n8d1178b774f9694f6d23c8b3caacd8461dcd3170 backend/core/tests/test_native_password_concurrency.py\ne39bfa12acb5aff5873ede013fb727aee304b59c frontend/vercel_build.sh\n9aac85ec403442080b4de1e46c32234165504d55 qualification/d1/e16_confirm_worker.py\n5b15ba30ded3790c8ba86058428edc0938a05bc8 qualification/d1/e16_coordinator_pg16.py\nb3c596a83accb6729e198eb08e9025fcf31072f1 qualification/d1/e16_django_races.py\n18a778fa9a4804ded29aef31dd5d3314b65f9b76 qualification/d1/e16_freshness_pg16.py\n8b5db9d245bf4a1e771dddb1a910e819834226e5 qualification/d1/e16_producer_binding_pg16.py\ne3b7bf1aa84c16744240dacfcbda9e5ddf04f797 qualification/d1/e16_reconcile_pg16.py\n083459038f140df999bcd0c216f2dace86d973c8 qualification/d1/e16_source_record_hosted_checks.sql\n5b67482861d0addaa8030664d8abbdb8b6f6f9d2 qualification/d1/e16_tx_pg16.py\n6678996e78f310c44e01e7e98c4eae91d54e8702 qualification/d1/test_e16_hosted_confirmer.py\n0caa424d925af75dbdc8cba86cf29b9be62ef995 qualification/d1/test_e16_hosted_witness.py\nb279c127aa513afeff8bcef7c2c01e9cb4e3df36 .github/workflows/d2-guest-ui-convergence.yml\n32affdcc2216aecf702174b9e493775febeaf328 frontend/lib/features/navigation/d2_guest_entry.dart\na26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b frontend/lib/features/navigation/d2_guest_shell.dart\n770dcf00cdf0ec2fe37c09df8a28eb6b497404e5 frontend/test/features/navigation/d2_guest_guide_test.dart\n3ed6a01b7574d68a013d3b6d6edba154885d988f frontend/test/features/navigation/d2_guest_language_test.dart\n1576aae3c06c5df651252edca83c518cb11ca884 frontend/tool/d2_guest_ui_fue.py"
+          expected = dict((line.split(" ", 1)[1], line.split(" ", 1)[0]) for line in manifest.splitlines())
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          assert set(git("diff", "--name-only", "HEAD^", "HEAD").splitlines()) == set(expected) | {".github/workflows/d12-conv-base.yml"}
+          for path, sha in expected.items():
+              assert git("rev-parse", "HEAD:" + path) == sha, path
+          for path in ["vercel.json", "frontend/vercel.json", "backend/vercel.json"]:
+              assert json.load(open(path))["git"]["deploymentEnabled"] is False
+          print("D12_EXACT_DONOR_BLOBS_PASS", len(expected))
+          PY
+  backend:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: iamina_build
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d iamina_build"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DJANGO_SETTINGS_MODULE: amina.vercel_settings
+      VERCEL: "1"
+      VERCEL_ENV: production
+      IAMINA_ENV: development
+      IAMINA_D1_HTTP_MODE: quarantine
+      SECRET_KEY: ci-build-synthetic-not-for-deployment
+      DEBUG: "False"
+      ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+      CORS_ALLOWED_ORIGINS: https://iamina-review.vercel.app
+      CSRF_TRUSTED_ORIGINS: https://iamina-review.vercel.app
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/iamina_build?sslmode=require
+      IAMINA_EXPECTED_DB_HOST: 127.0.0.1
+      IAMINA_EXPECTED_DB_NAME: iamina_build
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - name: Attest common candidate and quarantine inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = '70acad0fb12b83d4563a101311c4d04cbfeee89a'
+          test ! -e ../.env
+          test ! -e .env
+          test -z "${IAMINA_E16_COORDINATOR_QA+x}"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Enable TLS on isolated PostgreSQL 16 service
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          certdir="$(mktemp -d "$RUNNER_TEMP/iamina-pg-tls.XXXXXX")"
+          trap 'rm -rf "$certdir"' EXIT
+          openssl req -new -x509 -nodes -days 1 -newkey rsa:2048 -subj /CN=localhost -keyout "$certdir/server.key" -out "$certdir/server.crt"
+          docker cp "$certdir/server.key" "$PG_CONTAINER:/var/lib/postgresql/data/server.key"
+          docker cp "$certdir/server.crt" "$PG_CONTAINER:/var/lib/postgresql/data/server.crt"
+          docker exec --user root "$PG_CONTAINER" sh -ec 'chown postgres:postgres "$PGDATA/server.key" "$PGDATA/server.crt"; chmod 600 "$PGDATA/server.key"; chmod 644 "$PGDATA/server.crt"'
+          docker exec --user postgres "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U ci -d iamina_build -c "ALTER SYSTEM SET ssl = 'on'"
+          docker exec --user postgres "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U ci -d iamina_build -c 'SELECT pg_reload_conf()'
+          for attempt in $(seq 1 20); do
+            if docker exec "$PG_CONTAINER" sh -ec 'PGPASSWORD=ci psql "host=127.0.0.1 dbname=iamina_build user=ci sslmode=require" -Atc "SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"' | grep -qx t; then
+              echo PG16_TLS_READY
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Django build and production-target development settings
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m compileall -q amina core diabetes api
+          python manage.py check
+          python -c "import amina.wsgi; from django.conf import settings; assert settings.IAMINA_D1_HTTP_MODE == 'quarantine'; assert settings.DATABASES['default']['HOST'] == '127.0.0.1'; assert not settings.DEBUG; print('VERCEL_WSGI_QUARANTINE_PASS')"
+      - name: Prove Django uses local PostgreSQL 16 over TLS
+        run: |
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_build'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; c = connection.cursor(); c.execute('SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'); assert c.fetchone() == (True,); print('DJANGO_PG16_TLS_PASS')"
+      - name: Verify every Vercel development target fail-closed settings
+        run: python -m pytest -q amina/test_w01b_vercel_runtime_preflight.py core/tests/test_vercel_deployment_contract.py --tb=short
+      - name: Guard and check isolated cumulative schema
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://ci:ci@127.0.0.1:5432/iamina_build?sslmode=require'
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+      - name: Direct native mutation regression, no real HTTP or QA activation
+        env:
+          DJANGO_SETTINGS_MODULE: amina.settings
+        run: |
+          set -euo pipefail
+          python -m pytest -q -rs core/tests/test_native_password_concurrency.py core/tests/test_native_logout_concurrency.py
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Pin SDK and isolated guest build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Targeted guest and existing cumulative compilation
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart
+          flutter build web --release --no-pub --no-web-resources-cdn --target=lib/main.dart --dart-define=IAMINA_D2_GUEST_CANDIDATE=true --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=false --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false --dart-define=API_BASE_URL=https://d12-isolated.invalid --output="$RUNNER_TEMP/d12-guest"
+          test -s "$RUNNER_TEMP/d12-guest/main.dart.js"
+          git diff --exit-code -- pubspec.lock

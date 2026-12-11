@@ -34,6 +34,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
   final _cancelFocus = FocusNode(debugLabel: 'd2-native-cancel');
   final _submitFocus = FocusNode(debugLabel: 'd2-native-submit');
   bool get _useNativeFields => kIsWeb && widget.nativeWebFields;
+  Locale? _guestLocale;
   String? _pending;
   bool _register = false;
   bool _busy = false;
@@ -41,7 +42,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
   bool _failed = false;
 
   String _t(String fr, String ar, String en) =>
-      switch (Localizations.localeOf(context).languageCode) {
+      switch ((_guestLocale ?? Localizations.localeOf(context)).languageCode) {
         'ar' => ar,
         'en' => en,
         _ => fr,
@@ -111,8 +112,17 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_pending == null) return D2GuestShell(onRequireIdentity: _request);
+  Widget build(BuildContext context) => Localizations.override(
+    context: context,
+    locale: _guestLocale ?? Localizations.localeOf(context),
+    child: Builder(builder: _buildLocalized),
+  );
+
+  Widget _buildLocalized(BuildContext context) {
+    if (_pending == null) return D2GuestShell(
+      onRequireIdentity: _request,
+      onLocaleChanged: (locale) => setState(() => _guestLocale = locale),
+    );
     final unavailable = widget.authenticate == null;
     final colors = Theme.of(context).colorScheme;
     ButtonStyle focusRing(Color color) => ButtonStyle(

@@ -38,6 +38,7 @@ PROBE = (
     "assert s.DATABASES['default']['NAME'] == 'w01_synthetic'; "
     "assert s.DEBUG is False; "
     "assert s.SECURE_SSL_REDIRECT is True; "
+    "print('D1_HTTP_MODE=' + s.IAMINA_D1_HTTP_MODE); "
     "print('W01-B Vercel settings import OK')"
 )
 
@@ -46,7 +47,7 @@ def _check_settings(overrides: dict[str, str] | None = None) -> subprocess.Compl
     env = os.environ.copy()
     # Do not inherit sensitive runtime or SMTP config into preflight.
     for key in [
-        "IAMINA_ENV", "IAMINA_EXPECTED_DB_HOST", "IAMINA_EXPECTED_DB_NAME",
+        "IAMINA_ENV", "IAMINA_D1_HTTP_MODE", "IAMINA_EXPECTED_DB_HOST", "IAMINA_EXPECTED_DB_NAME",
         "IAMINA_EXPECTED_DB_ROLE",
         "VERCEL_ENV", "VERCEL", "DATABASE_URL",
         "DEBUG", "SECRET_KEY", "ALLOWED_HOSTS", "CORS_ALLOWED_ORIGINS",
@@ -277,3 +278,24 @@ def test_db_url_rejects_authentication_override_parameters(override: str):
 def test_development_production_target_does_not_require_preview_role_marker():
     result = _check_settings({"IAMINA_EXPECTED_DB_ROLE": ""})
     assert result.returncode == 0, result.stderr
+
+
+# Vercel target is not authorization: Preview must not reopen a legacy
+# path merely because its database role and identity pass preflight.
+@pytest.mark.parametrize("target", ["production", "preview", "development"])
+@pytest.mark.parametrize("mode", [None, "quarantine"])
+def test_all_hosted_dev_targets_default_to_quarantine(target, mode):
+    overrides = {"VERCEL_ENV": target}
+    if mode is not None:
+        overrides["IAMINA_D1_HTTP_MODE"] = mode
+    result = _check_settings(overrides)
+    assert result.returncode == 0, result.stderr
+    assert "D1_HTTP_MODE=quarantine" in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("target", ["production", "preview", "development"])
+@pytest.mark.parametrize("mode", ["legacy", "admission", "", "QUARANTINE", "unknown"])
+def test_all_hosted_dev_targets_reject_unsafe_http_mode(target, mode):
+    result = _check_settings({"VERCEL_ENV": target, "IAMINA_D1_HTTP_MODE": mode})
+    assert result.returncode != 0
+    assert "development target requires D1 HTTP quarantine" in result.stderr
