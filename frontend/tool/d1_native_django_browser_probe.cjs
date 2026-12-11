@@ -18,7 +18,8 @@ async function receive(){const r=await next.next();assert(!r.done);return JSON.p
 async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return receive();}
 (async()=>{
   const fixture=await receive();
-  const {origin,viaProxy,viaFlutter,password,emailA,emailB}=fixture;
+  const {origin,viaProxy,viaFlutter,password,emailA,emailB,bootOnly=false,control=false}=fixture;
+  if(bootOnly)assert(viaFlutter&&viaProxy&&password===undefined&&emailA===undefined&&emailB===undefined);
   assert.equal(origin,viaProxy?'https://iamina-review-qa0000001.vercel.app':'https://iamina-web.example.invalid');
   // These are syntax-valid fixture strings only. fetchImpl never contacts them.
   const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_AYaUi32KTDHak8I7dmdQpDrqd8SI',
@@ -62,7 +63,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
   // A real static HTTPS listener replaces asset interception in the Flutter
   // case. Pin only the ephemeral test certificate's SPKI; do not disable
   // certificate checks globally or connect to the public fixture hostname.
-  const root=viaFlutter?fs.realpathSync(path.resolve(__dirname,'../build/web')):null;
+  const root=viaFlutter?fs.realpathSync(path.resolve(__dirname,control?'../build/d1-boot-control':'../build/web')):null;
   const seen=new Set();
   let server=null,certdir=null,browser=null;
   const host=new URL(origin).hostname;
@@ -120,6 +121,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
   try{
     const ctx=await browser.newContext({serviceWorkers:'block'});
     let unexpected=0;
+    const bootErrors=[];
     const paths=new Set(['/api/v1/auth/login','/api/v1/auth/logout',
       ...['enroll/begin','enroll/finish','assert/begin','assert/finish'].map(s=>'/api/v1/d1/webauthn/'+s)]);
     await ctx.route('**/*',async route=>{
@@ -135,6 +137,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         if(viaFlutter)console.error('D1_FLUTTER_BLOCKED_RESOURCE '+(u.origin===origin?'same_origin':'foreign_origin')+' '+(u.pathname.endsWith('.wasm')?'wasm':u.pathname.endsWith('.js')?'js':u.pathname.endsWith('.ttf')?'font':'other'));
         return route.abort();
       }
+      if(bootOnly){unexpected++;return route.abort();}
       const h=req.headers();
       assert.equal(h.origin,origin);assert.equal(h.cookie,undefined);
       if(u.pathname!=='/api/v1/auth/logout')assert.equal(h['content-type'],'application/json');
@@ -146,21 +149,33 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
     const page=await ctx.newPage(),cdp=await ctx.newCDPSession(page);
     if(viaFlutter){
       page.on('pageerror',e=>{
+        if(bootOnly){
+          // No accounts, tokens or API requests exist in this mode.
+          bootErrors.push(String(e.message));
+          console.error('D1_FLUTTER_BOOT_EXCEPTION '+String(e.stack||e.message).slice(0,2500));
+          return;
+        }
         const m=String(e.message).toLowerCase();
         console.error('D1_FLUTTER_PAGEERROR '+(['wasm','canvas','webgl','fetch','network','null','script','syntax'].find(k=>m.includes(k))||'other'));
       });
-      page.on('console',m=>{if(m.type()==='error')console.error('D1_FLUTTER_CONSOLE_ERROR');});
+      page.on('console',m=>{if(m.type()==='error')console.error('D1_FLUTTER_CONSOLE_ERROR'+(bootOnly?' '+m.text().slice(0,700):''));});
+      if(bootOnly){
+        page.on('response',r=>{if(r.status()>=400)console.error('D1_BOOT_HTTP '+r.status()+' '+new URL(r.url()).pathname.slice(0,180));});
+        page.on('requestfailed',r=>console.error('D1_BOOT_FETCH_FAILED '+new URL(r.url()).pathname.slice(0,180)+' '+r.failure()?.errorText));
+      }
     }
+    if(!bootOnly){
     await cdp.send('WebAuthn.enable');
     await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',
       transport:'internal',hasResidentKey:true,hasUserVerification:true,
       isUserVerified:true,automaticPresenceSimulation:true,hasPrf:true}});
+    }
     phase='navigate';
     await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
     if(viaFlutter){
       phase='flutter_boot';
       try{
-        await page.waitForFunction(()=>typeof window.d1RunNativeFlutter==='function',{},{timeout:60000});
+        await page.waitForFunction(c=>c?window.d1FlutterControl==='ready':typeof window.d1RunNativeFlutter==='function',control,{timeout:bootOnly?25000:60000});
       }catch(e){
         const stage=await page.evaluate(()=>typeof window.d1FlutterStage==='string'?window.d1FlutterStage:'not_started');
         console.error('D1_FLUTTER_STATIC_OBSERVED '+JSON.stringify({root:seen.has('/'),bootstrap:seen.has('/flutter_bootstrap.js'),main:seen.has('/main.dart.js'),count:seen.size}));
@@ -170,6 +185,13 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
       assert(seen.has('/')&&seen.has('/flutter_bootstrap.js')&&seen.has('/main.dart.js'));
       console.error('D1_FLUTTER_STATIC_HTTPS_PASS '+seen.size+' local assets');
       console.error('D1_FLUTTER_BOOT_READY');
+      if(bootOnly){
+        assert.equal(bootErrors.length,0,'uncaught bootstrap exception');
+        assert.equal(unexpected,0,'unexpected request');
+        await page.waitForSelector('flutter-view, flt-glass-pane',{timeout:10000});
+        console.log('D1_FLUTTER_BOOT_ONLY_PASS '+(control?'control':'native_entry'));
+        return;
+      }
       await page.evaluate(async()=>{
         const {createNativeWebAuthnProof}=await import('/d1_webauthn_http.mjs');
         window.d1FlutterNativeProof=async(action,token,password,pending)=>{
