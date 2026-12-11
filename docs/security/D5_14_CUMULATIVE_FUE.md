@@ -191,3 +191,30 @@ full DB state. Capture settled empty entry, low dialogs and range states;
 reject blank or wrong-size PNG. No patient data, no product edits. This is
 not a mockup/target comparison or complete accessibility audit. Additional
 applicable cases and visual review remain gating; no certification claim.
+
+## Boundary/journal coverage — CI 48880631243
+
+At b19d81881f2403f5a7575541c5cbd7b3d8928449, Chromium gaps 6/6 and
+WebKit gaps 6/6 PASS. 42/42 functional journeys cumulatively on unchanged
+product files. Artifact 16571712849, ZIP SHA256
+920908e286902b47607a47ca20a13189953c6ad676682b27f90084149cdccdf5.
+Downloaded inspection: 84 frame records but 72 unique files; the range-7
+state was captured twice to the same name per case. Five older WebKit
+records disagree with final file hash; all 72 final unique files match the
+last recorded digest, dimensions and nonuniformity. Do not count overwritten
+records as distinct valid visual proof. Zero blocked/page/Intl errors.
+Mobile visual spot-check: stable low dialogs and journal range states;
+WebKit empty capture logo initially blank (other UI visible), not full
+visual acceptance. No product changes. Preserve functional proof.
+
+## Keyboard and visual evidence (candidate)
+
+Unique ordinal screenshot filenames and final digest/uniqueness verification
+prevent overwrite. Exercise actual Tab focus traversal, keyboard text entry
+and Enter save, then real receipt/journal/edit navigation and edit field
+keyboard focus, on both engines FR/AR three viewports. Capture nonblank
+settled screens and observe DOM semantics; no programmatic focus or mutation.
+This is targeted keyboard evidence, not a full screen-reader/contrast audit,
+not a same-state historical BEFORE/reference/AFTER comparison. Do not claim
+FUE_PASS or score until missing gates are addressed. Existing functional
+proofs retained; no product edits.

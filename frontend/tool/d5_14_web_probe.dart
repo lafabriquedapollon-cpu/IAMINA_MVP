@@ -49,6 +49,20 @@ const watched = {
 
 Map<String,Object?> uiState() {
   final result = <String,Object?>{'errors': List<String>.of(errors)};
+  final focus = FocusManager.instance.primaryFocus?.context;
+  if (focus != null && focus.mounted) {
+    final keys = <String>[];
+    void addKey(Widget w) {
+      final k = w.key;
+      if (k is ValueKey<String>) keys.add(k.value);
+    }
+    addKey(focus.widget);
+    focus.visitAncestorElements((ancestor) {
+      addKey(ancestor.widget);
+      return true;
+    });
+    result['focusedKeys'] = keys;
+  }
   final texts = <String>[];
   result['texts'] = texts;
   final kpiTexts = <String>[];

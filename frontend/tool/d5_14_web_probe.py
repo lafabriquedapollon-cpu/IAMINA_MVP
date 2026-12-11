@@ -16,7 +16,7 @@ ORIGIN = "http://127.0.0.1:7385"
 HEAD = os.environ["GITHUB_SHA"]
 SLICE = os.environ.get("D5_WEB_SLICE", "initial")
 ENGINE = os.environ.get("D5_WEB_ENGINE", "chromium")
-assert SLICE in ("initial","consumers","mixed","gaps")
+assert SLICE in ("initial","consumers","mixed","gaps","accessibility")
 assert ENGINE in ("chromium","webkit")
 MMOL_REPORT = ENGINE=="webkit" and SLICE=="consumers"
 OUT = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web-proof" / (ENGINE+"-"+SLICE)
@@ -104,8 +104,9 @@ def exercise(browser, locale, width, height):
         if width<1000: page.touchscreen.tap(x,y)
         else: page.mouse.click(x,y)
     def shot(name):
-        f=OUT/f"{locale}-{width}x{height}-{name}.png"
-        if SLICE=="gaps":
+        f=OUT/f"{locale}-{width}x{height}-{len(case['frames']):02d}-{name}.png"
+        assert not f.exists(),f
+        if SLICE in ("gaps","accessibility"):
             # Let a settled route paint; reject white or wrong-size evidence.
             page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
             page.wait_for_timeout(400)
@@ -123,6 +124,58 @@ def exercise(browser, locale, width, height):
         assert page.evaluate("typeof window.d5Mount==='function'"),page.evaluate("window.d5IntlFailures")
         case["checks"].append("BROWSER_BOOT_PASS")
         page.evaluate("args=>d5Mount(...args)",[locale=="ar",SLICE=="mixed",MMOL_REPORT,SLICE=="gaps"])
+        if SLICE=="accessibility":
+            route_ready("addRoute")
+            control("glucose-input")
+            assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
+            assert db()=={"rows":[],"pending":0}
+            shot("empty-capture")
+            def keyboard_to(key):
+                history=[]
+                for i in range(80):
+                    s=ui()
+                    focus=s.get("focusedKeys",[])
+                    history.append(focus)
+                    if key in focus or (key=="glucose-input" and s.get("capture-editable",{}).get("focused")):
+                        case.setdefault("keyboard_paths",{})[key]=history
+                        return
+                    page.keyboard.press("Tab")
+                    page.wait_for_timeout(80)
+                raise AssertionError((key,history))
+            # Start from the actual browser focus, no focus() or widget callbacks.
+            keyboard_to("glucose-input")
+            assert ui()["capture-editable"]["focused"]
+            page.keyboard.insert_text("100")
+            page.wait_for_function("JSON.parse(d5Ui())['glucose-input']?.text==='100'",timeout=15000)
+            shot("keyboard-entry")
+            keyboard_to("save-log-button")
+            shot("keyboard-save-focus")
+            page.keyboard.press("Enter")
+            control("post-save-receipt")
+            saved=db()
+            assert saved["pending"]==0 and len(saved["rows"])==1,saved
+            assert saved["rows"][0]["envelope"]["original_value"]=="100" and saved["rows"][0]["envelope"]["original_unit"]=="mg/dL",saved
+            shot("receipt")
+            case["checks"].append("KEYBOARD_CAPTURE_AND_SAVE_PASS")
+            tap("post-save-view-journal")
+            route_ready("journalRoute")
+            control("journal-row-"+str(saved["rows"][0]["id"]))
+            shot("journal")
+            tap("journal-row-"+str(saved["rows"][0]["id"]))
+            route_ready("editRoute",saved["rows"][0]["id"])
+            keyboard_to("d5-correction-input")
+            shot("correction-focus")
+            case["checks"].append("KEYBOARD_EDIT_FOCUS_PASS")
+            # Record rendered accessibility-tree metadata for manual audit;
+            # do not label this a screen reader certification.
+            case["accessibility_nodes"]=page.locator("flt-semantics").evaluate_all("""els=>els.map(e=>({
+              role:e.getAttribute('role'),label:e.getAttribute('aria-label'),
+              value:e.getAttribute('aria-valuetext'),tabindex:e.getAttribute('tabindex')
+            })).filter(x=>x.role||x.label).slice(0,250)""")
+            assert db()==saved
+            assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
+            case["status"]="PASS"
+            return
         if SLICE=="gaps":
             route_ready("addRoute")
             control("glucose-input")
@@ -442,6 +495,13 @@ with sync_playwright() as p:
                     "checks":[],"frames":[],"status":"NOT_RUN",
                     "reason":"Mobile bootstrap gate not met"})
     browser.close()
+# Validate each final on-disk frame, not only bytes at capture time.
+for c in cases:
+    seen=set()
+    for f in c["frames"]:
+        assert f["file"] not in seen,f
+        seen.add(f["file"])
+        assert hashlib.sha256((OUT/f["file"]).read_bytes()).hexdigest()==f["sha256"],f
 (OUT/"report.json").write_text(json.dumps({"head":HEAD,"engine":ENGINE,"scope":SLICE+" synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
 assert len(cases)==6 and all(c["status"]=="PASS" for c in cases),json.dumps(cases,ensure_ascii=False)
 print("D5_14_"+ENGINE.upper()+"_"+SLICE.upper()+"_WEB_SLICE_PASS 6/6 (not full FUE)")
