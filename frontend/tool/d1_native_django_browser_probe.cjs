@@ -6,6 +6,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const readline=require('node:readline');
 const {Readable}=require('node:stream');
+const https=require('node:https');
+const os=require('node:os');
+const {spawnSync}=require('node:child_process');
+const {X509Certificate,createHash}=require('node:crypto');
 const proxy=require('../api/index.js');
 const {chromium}=require(process.env.D1_PLAYWRIGHT_MODULE||'playwright');
 const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -55,9 +59,63 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
     return {status:output.statusCode,body:output.body,contentType:output.headers['content-type'],cacheControl:output.headers['cache-control']};
   }
   const mod=fs.readFileSync(path.join(__dirname,'../web/d1_webauthn_http.mjs'),'utf8');
-  const browser=await chromium.launch({headless:true,args:[
-    '--disable-background-networking','--disable-sync','--no-first-run',
-    '--no-default-browser-check','--host-resolver-rules=MAP * ~NOTFOUND']});
+  // A real static HTTPS listener replaces asset interception in the Flutter
+  // case. Pin only the ephemeral test certificate's SPKI; do not disable
+  // certificate checks globally or connect to the public fixture hostname.
+  const root=viaFlutter?fs.realpathSync(path.resolve(__dirname,'../build/web')):null;
+  const seen=new Set();
+  let server=null,certdir=null,browser=null;
+  const host=new URL(origin).hostname;
+  const args=['--disable-background-networking','--disable-sync','--no-first-run',
+    '--no-default-browser-check','--no-proxy-server'];
+  if(viaFlutter){
+    assert.equal(host,'iamina-review-qa0000001.vercel.app');
+    assert.equal(process.env.GITHUB_ACTIONS,'true');
+    certdir=fs.mkdtempSync(path.join(os.tmpdir(),'d1-static-'));
+    const keyfile=path.join(certdir,'key.pem'),certfile=path.join(certdir,'cert.pem');
+    const made=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+      '-subj','/CN='+host,'-addext','subjectAltName=DNS:'+host,
+      '-keyout',keyfile,'-out',certfile],{stdio:'ignore',timeout:10000});
+    assert.equal(made.status,0,'ephemeral static certificate');
+    const cert=fs.readFileSync(certfile);
+    const pin=createHash('sha256').update(new X509Certificate(cert).publicKey.export({type:'spki',format:'der'})).digest('base64');
+    const mime={'.js':'application/javascript','.mjs':'application/javascript',
+      '.wasm':'application/wasm','.json':'application/json','.html':'text/html',
+      '.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.svg':'image/svg+xml'};
+    server=https.createServer({key:fs.readFileSync(keyfile),cert,minVersion:'TLSv1.2'},(req,res)=>{
+      try{
+        const u=new URL(req.url,origin);
+        if(req.method!=='GET'||req.headers.host!==host||u.origin!==origin||
+            u.pathname.startsWith('/api/')){res.writeHead(403);return res.end();}
+        let body,type;
+        if(u.pathname==='/'){
+          type='text/html';
+          body=Buffer.from('<!doctype html><html><head><base href="/"><meta charset="utf-8"><title>Native qualification</title></head><body><script src="/flutter_bootstrap.js" async></script></body></html>');
+        }else if(u.pathname==='/d1_webauthn_http.mjs'){
+          type='application/javascript';body=Buffer.from(mod);
+        }else{
+          const f=path.resolve(root,'.'+decodeURIComponent(u.pathname));
+          if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){
+            res.writeHead(404);return res.end();
+          }
+          const actual=fs.realpathSync(f);
+          assert(actual.startsWith(root+path.sep));
+          type=mime[path.extname(actual)]||'application/octet-stream';
+          body=fs.readFileSync(actual);
+        }
+        seen.add(u.pathname);
+        res.writeHead(200,{'Content-Type':type,'Content-Length':body.length,
+          'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+        res.end(body);
+      }catch(_){res.writeHead(403);res.end();}
+    });
+    server.requestTimeout=10000;server.headersTimeout=10000;
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    assert.equal(server.address().address,'127.0.0.1');
+    args.push('--host-resolver-rules=MAP '+host+' 127.0.0.1:'+server.address().port+', MAP * ~NOTFOUND',
+      '--ignore-certificate-errors-spki-list='+pin);
+  }else args.push('--host-resolver-rules=MAP * ~NOTFOUND');
+  browser=await chromium.launch({headless:true,args});
   let phase='browser_context';
   try{
     const ctx=await browser.newContext({serviceWorkers:'block'});
@@ -66,28 +124,11 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
       ...['enroll/begin','enroll/finish','assert/begin','assert/finish'].map(s=>'/api/v1/d1/webauthn/'+s)]);
     await ctx.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url());
-      if(req.url()===origin+'/'){
-        if(viaFlutter)return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><base href="/"><meta charset="utf-8"><title>Flutter native qualification</title></head><body><script src="/flutter_bootstrap.js" async></script></body></html>'});
-        return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Native route qualification</title>'});
-      }
       if(viaFlutter&&u.origin===origin&&req.method()==='GET'&&!u.pathname.startsWith('/api/')){
-        const root=path.resolve(__dirname,'../build/web');
-        const f=path.resolve(root,'.'+u.pathname);
-        if(f.startsWith(root+path.sep)&&fs.existsSync(f)&&fs.statSync(f).isFile()){
-          if(u.pathname==='/flutter_bootstrap.js'){
-            const original=fs.readFileSync(f,'utf8');
-            const start=original.indexOf('_flutter.loader.load();');
-            assert(start>=0,'expected existing bootstrap invocation');
-            // Keep generated engine/build config, use only local CanvasKit.
-            const body=original.slice(0,start)+
-              '_flutter.loader.load({config:{renderer:"canvaskit",canvasKitBaseUrl:"/canvaskit/"}});';
-            return route.fulfill({contentType:'application/javascript',body});
-          }
-          const type=u.pathname.endsWith('.wasm')?'application/wasm':
-            /\.(mjs|js)$/.test(u.pathname)?'application/javascript':undefined;
-          return route.fulfill({path:f,...(type?{contentType:type}:{})});
-        }
+        // Static assets now traverse Chromium's normal HTTP stack.
+        return route.continue();
       }
+      if(req.url()===origin+'/')return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Native route qualification</title>'});
       if(req.url()===origin+'/d1_webauthn_http.mjs')return route.fulfill({contentType:'text/javascript',body:mod});
       if(u.origin!==origin||u.search||!paths.has(u.pathname)||req.method()!=='POST'){
         unexpected++;
@@ -122,9 +163,12 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         await page.waitForFunction(()=>typeof window.d1RunNativeFlutter==='function',{},{timeout:60000});
       }catch(e){
         const stage=await page.evaluate(()=>typeof window.d1FlutterStage==='string'?window.d1FlutterStage:'not_started');
+        console.error('D1_FLUTTER_STATIC_OBSERVED '+JSON.stringify({root:seen.has('/'),bootstrap:seen.has('/flutter_bootstrap.js'),main:seen.has('/main.dart.js'),count:seen.size}));
         console.error('D1_FLUTTER_BOOT_STAGE '+(['not_started','entered','binding_ready','gate_refused','gate_pass','ready'].includes(stage)?stage:'unknown'));
         throw e;
       }
+      assert(seen.has('/')&&seen.has('/flutter_bootstrap.js')&&seen.has('/main.dart.js'));
+      console.error('D1_FLUTTER_STATIC_HTTPS_PASS '+seen.size+' local assets');
       console.error('D1_FLUTTER_BOOT_READY');
       await page.evaluate(async()=>{
         const {createNativeWebAuthnProof}=await import('/d1_webauthn_http.mjs');
@@ -179,5 +223,5 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
     assert.equal(unexpected,0);
     process.stdout.write(JSON.stringify({done:true})+'\n');
   }catch(e){console.error('D1_NATIVE_BROWSER_FAILED_PHASE '+phase+' '+(e.name==='TimeoutError'?'timeout':'refused'));throw e;}
-  finally{await browser.close();lines.close();}
+  finally{await browser.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}if(certdir)fs.rmSync(certdir,{recursive:true,force:true});lines.close();}
 })().catch(()=>{lines.close();process.exitCode=1;});
