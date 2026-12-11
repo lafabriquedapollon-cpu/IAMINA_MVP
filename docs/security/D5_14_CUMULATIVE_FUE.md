@@ -259,3 +259,16 @@ product path remains incomplete; D6 export UI and D12 admission/sync remain
 separate decisions, not waived by green synthetic fixtures. No Vercel/merge.
 Full FUE and certification remain NO_GO pending the applicable exact gates;
 no claim of a patient-facing deployment or clinical validation.
+
+## Editor control geometry — CI 48884456647
+
+At 75e3e81d, both engines built and reached the editor in all 12 contexts;
+keyboard capture/save and edit focus passed, width and label assertions passed.
+Both action controls measured 40px instead of the required 48px. The
+minimumSize style alone inherited compact visual density, which can reduce
+layout height. Explicitly use standard visual density and padded tap targets
+for these two DEV editor controls only. Keep minimumSize 48px, allowing
+larger text to expand naturally. Do not lower the geometry assertion.
+No numeric, storage, routing, or other theme change. Correction/deletion
+assertions after the height check were NOT_RUN; next CI must exercise them.
+Artifact 16574062694, SHA256 692f65f740169b4081073fff74be060ebae10c13b136ed506b415851689d44f7.

@@ -530,14 +530,22 @@ class _EditLogScreenState extends State<EditLogScreen> {
                 FilledButton(
                   key: const Key('d5-correction-save'),
                   onPressed: busy ? null : () => _mutateVersioned(false, l10n),
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
                   child: Text(_saving ? l10n.journalSaving : l10n.save),
                 ),
                 const SizedBox(height: 8),
                 TextButton(
                   key: const Key('d5-correction-delete'),
                   onPressed: busy ? null : () => _mutateVersioned(true, l10n),
-                  style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
                   child: Text(l10n.delete),
                 ),
               ],
