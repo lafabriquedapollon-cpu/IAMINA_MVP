@@ -1,0 +1,40 @@
+name: D5-07 numeric unification preparation
+on:
+  push:
+    branches: [qualification/d5-unification-20261211]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Attest preparation-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          base=f1360d56ecd348de1f96e5f5a69f45731c530c30
+          git merge-base --is-ancestor "$base" HEAD
+          python3 - <<'PY'
+          import subprocess
+          expected = {
+              ".github/workflows/d5-07-unification-preparation.yml",
+              "backend/diabetes/contracts/glucose_quantity_candidate.py",
+              "scripts/tests/test_d5_07_unification_preparation.py",
+              "docs/security/D5_07_UNIFICATION_PREPARATION.md",
+          }
+          actual = set(subprocess.check_output(
+              ["git", "diff", "--name-only", "f1360d56ecd348de1f96e5f5a69f45731c530c30", "HEAD"],
+              text=True).splitlines())
+          assert actual == expected, actual
+          print("D5_07_PREPARATION_ONLY_DELTA=PASS")
+          PY
+      - name: Existing independent Decimal oracles
+        run: |
+          python3 scripts/d5_01_verify_oracles.py
+          python3 scripts/d5_05_verify_display_oracles.py
+      - name: Candidate parity and adversarial boundaries
+        run: python3 scripts/tests/test_d5_07_unification_preparation.py
