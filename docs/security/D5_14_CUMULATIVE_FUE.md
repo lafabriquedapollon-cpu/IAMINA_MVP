@@ -65,3 +65,17 @@ font digests and h4-font-requirements.txt; only generated fixture bootstrap
 is patched. No external font fetch or network allowlist change. Observe empty
 and exact 8.2 Flutter text controller before saving; log exact readback without
 weakening the oracle. Correction cause is still unconfirmed until next run.
+
+## Touch-input incident — run 48856585015
+
+Bootstrap/capture/journal 6/6, local engine fonts 2/2, no blocked requests
+or page/Intl errors. Both desktop FR/AR cases passed, including exact 8.2
+mmol/L correction and deletion. Four touch contexts failed waiting for
+an empty Flutter controller after Ctrl+A/Backspace, before mutation.
+Artifact 16562471068. Change interaction strategy: stable route layout,
+read-only EditableText focus and selection observation, real touch focus,
+Playwright fill on the focused browser input (IME-style replacement),
+assert empty then exact 8.2 in the actual Flutter controller, unchanged
+UUID/readback/delete oracles. Preserve desktop keyboard path. This tests
+emulated touch plus browser input, not a physical mobile OS keyboard.
+No product code or network guard change. Next run required to verify.

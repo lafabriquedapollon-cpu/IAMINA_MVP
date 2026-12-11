@@ -64,6 +64,22 @@ Map<String,Object?> uiState() {
       name = 'dialog-cancel';
     }
     if (widget is Dismissible && key is ValueKey<int>) name = 'journal-row-${key.value}';
+    if (widget is EditableText) {
+      String? field;
+      element.visitAncestorElements((ancestor) {
+        final k = ancestor.widget.key;
+        if (k == const Key('d5-correction-input')) field = 'correction-editable';
+        return field == null;
+      });
+      if (field != null) {
+        result[field!] = {
+          'focused':widget.focusNode.hasFocus,
+          'text':widget.controller.text,
+          'selection':[widget.controller.selection.baseOffset,
+            widget.controller.selection.extentOffset],
+        };
+      }
+    }
     if (widget is Text && widget.data != null) texts.add(widget.data!);
     if (widget is AddLogScreen || widget is JournalScreen || widget is ReportsScreen) {
       result['direction'] = Directionality.of(element).name;
