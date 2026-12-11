@@ -1,0 +1,48 @@
+name: D5-08 synthetic quantity binding
+on:
+  push:
+    branches: [qualification/d5-08-synthetic-binding-20261211]
+permissions:
+  contents: read
+jobs:
+  synthetic-binding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Attest scope and pin Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'PY'
+          import subprocess
+          expected = {
+              "frontend/lib/data/drift/glucose_quantity_candidate_store.dart",
+              "frontend/test/data/drift/d5_08_synthetic_binding_test.dart",
+              "scripts/d5_08_verify_drift_wire.py",
+              ".github/workflows/d5-08-synthetic-binding.yml",
+          }
+          actual = set(subprocess.check_output(["git", "diff", "--name-only", "3e60ad8c0d201196effb2b1f7223b077d88defd1", "HEAD"], text=True).splitlines())
+          assert actual == expected, actual
+          print("D5_08_SCOPE_PASS")
+          PY
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Real Drift and unchanged D4/D5 regression
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          export D5_08_WIRE_PATH="$RUNNER_TEMP/d5-08-wire.json"
+          flutter test --no-pub --reporter expanded test/data/drift/d5_08_synthetic_binding_test.dart test/data/drift/d5_06_glucose_quantity_candidate_store_test.dart test/features/d4_a_save_once_test.dart
+          test -s "$D5_08_WIRE_PATH"
+      - name: Independent backend consumer and unchanged Django input bounds
+        run: |
+          set -euo pipefail
+          python3 -m pip install 'Django==6.1.4'
+          PYTHONPATH=backend python3 scripts/d5_08_verify_drift_wire.py "$RUNNER_TEMP/d5-08-wire.json"
