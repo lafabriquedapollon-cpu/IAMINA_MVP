@@ -63,7 +63,7 @@ Map<String,Object?> uiState() {
     if (widget is TextButton && element.findAncestorWidgetOfExactType<AlertDialog>() != null) {
       name = 'dialog-cancel';
     }
-    if (widget is InkWell && key is ValueKey<int>) name = 'journal-row-${key.value}';
+    if (widget is Dismissible && key is ValueKey<int>) name = 'journal-row-${key.value}';
     if (widget is Text && widget.data != null) texts.add(widget.data!);
     if (widget is AddLogScreen || widget is JournalScreen || widget is ReportsScreen) {
       result['direction'] = Directionality.of(element).name;
