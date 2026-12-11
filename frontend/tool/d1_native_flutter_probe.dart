@@ -8,6 +8,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:amina/services/auth_service.dart';
 import 'package:amina/services/firebase_migration_policy.dart';
 
+@JS('d1FlutterStage')
+external set _stage(JSString value);
+
 @JS('d1RunNativeFlutter')
 external set _runFn(JSFunction fn);
 @JS('d1FlutterNativeProof')
@@ -49,15 +52,19 @@ bool verified(Map<String, dynamic> p) =>
     p['credentialId'] is String && (p['credentialId'] as String).isNotEmpty;
 
 void main() {
+  _stage = 'entered'.toJS;
   WidgetsFlutterBinding.ensureInitialized();
+  _stage = 'binding_ready'.toJS;
   // This is a dedicated artifact, not a supported hosted build mode.
   if (!const bool.fromEnvironment('IAMINA_NATIVE_FLUTTER_CI') ||
       kFirebaseMigrationEnabled || kRemoteAccountEnrollmentEnabled ||
       !kRemoteAccountSignInEnabled ||
       Uri.base.origin != 'https://iamina-review-qa0000001.vercel.app') {
+    _stage = 'gate_refused'.toJS;
     return;
   }
-  runApp(const MaterialApp(home: Scaffold(body: Text('Qualification native'))));
+  _stage = 'gate_pass'.toJS;
+  runApp(const SizedBox.shrink());
   var started = false;
   Future<String> run(String emailA, String emailB, String password) async {
     if (started || emailA != 'd1-wa-http@example.invalid' ||
@@ -113,4 +120,5 @@ void main() {
   }
   _runFn = ((JSString a, JSString b, JSString password) =>
       run(a.toDart, b.toDart, password.toDart).then((v) => v.toJS).toJS).toJS;
+  _stage = 'ready'.toJS;
 }

@@ -243,9 +243,8 @@ def native_transport(use_tls, tmp_path):
                     return Reply(conn.getresponse())
                 finally:
                     conn.close()
+            post_tls.observed = observed
             yield post_tls
-            assert len(observed) == 14
-            print("D1_NATIVE_LOOPBACK_TLS_PASS: 14 WSGI requests, verified certificate, untrusted issuer and wrong hostname rejected")
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -287,7 +286,7 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     signed_ids = {}
     done = False
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, text=True, bufsize=1) as proc:
+                          stderr=None, text=True, bufsize=1) as proc:
         try:
             proc.stdin.write(json.dumps({"origin": origin, "viaProxy": via_proxy, "viaFlutter": via_flutter, "password": PASSWORD,
                 "emailA": identity.email, "emailB": other.email}) + "\n")
@@ -376,4 +375,7 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     assert not D1WebAuthnCeremony.objects.exists()
     assert not D1ProvisionOperation.objects.exists()
     assert not D1VaultInventory.objects.exists()
+    if use_tls:
+        assert len(native_transport.observed) == 14
+        print("D1_NATIVE_LOOPBACK_TLS_PASS: 14 WSGI requests, verified certificate, untrusted issuer and wrong hostname rejected")
     print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy) + "; tls=" + str(use_tls) + "; flutter=" + str(via_flutter))

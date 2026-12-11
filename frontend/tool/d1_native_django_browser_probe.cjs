@@ -58,6 +58,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
   const browser=await chromium.launch({headless:true,args:[
     '--disable-background-networking','--disable-sync','--no-first-run',
     '--no-default-browser-check','--host-resolver-rules=MAP * ~NOTFOUND']});
+  let phase='browser_context';
   try{
     const ctx=await browser.newContext({serviceWorkers:'block'});
     let unexpected=0;
@@ -69,16 +70,29 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         if(viaFlutter)return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><base href="/"><meta charset="utf-8"><title>Flutter native qualification</title></head><body><script src="/flutter_bootstrap.js" async></script></body></html>'});
         return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Native route qualification</title>'});
       }
-      if(viaFlutter&&u.origin===origin&&req.method()==='GET'&&!u.search&&!u.pathname.startsWith('/api/')){
+      if(viaFlutter&&u.origin===origin&&req.method()==='GET'&&!u.pathname.startsWith('/api/')){
         const root=path.resolve(__dirname,'../build/web');
         const f=path.resolve(root,'.'+u.pathname);
         if(f.startsWith(root+path.sep)&&fs.existsSync(f)&&fs.statSync(f).isFile()){
-          return route.fulfill({path:f});
+          if(u.pathname==='/flutter_bootstrap.js'){
+            const original=fs.readFileSync(f,'utf8');
+            const start=original.indexOf('_flutter.loader.load();');
+            assert(start>=0,'expected existing bootstrap invocation');
+            // Keep generated engine/build config, use only local CanvasKit.
+            const body=original.slice(0,start)+
+              '_flutter.loader.load({config:{renderer:"canvaskit",canvasKitBaseUrl:"/canvaskit/"}});';
+            return route.fulfill({contentType:'application/javascript',body});
+          }
+          const type=u.pathname.endsWith('.wasm')?'application/wasm':
+            /\.(mjs|js)$/.test(u.pathname)?'application/javascript':undefined;
+          return route.fulfill({path:f,...(type?{contentType:type}:{})});
         }
       }
       if(req.url()===origin+'/d1_webauthn_http.mjs')return route.fulfill({contentType:'text/javascript',body:mod});
       if(u.origin!==origin||u.search||!paths.has(u.pathname)||req.method()!=='POST'){
-        unexpected++;return route.abort();
+        unexpected++;
+        if(viaFlutter)console.error('D1_FLUTTER_BLOCKED_RESOURCE '+(u.origin===origin?'same_origin':'foreign_origin')+' '+(u.pathname.endsWith('.wasm')?'wasm':u.pathname.endsWith('.js')?'js':u.pathname.endsWith('.ttf')?'font':'other'));
+        return route.abort();
       }
       const h=req.headers();
       assert.equal(h.origin,origin);assert.equal(h.cookie,undefined);
@@ -89,13 +103,29 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         headers:{'Cache-Control':r.cacheControl},body:r.body});
     });
     const page=await ctx.newPage(),cdp=await ctx.newCDPSession(page);
+    if(viaFlutter){
+      page.on('pageerror',e=>{
+        const m=String(e.message).toLowerCase();
+        console.error('D1_FLUTTER_PAGEERROR '+(['wasm','canvas','webgl','fetch','network','null','script','syntax'].find(k=>m.includes(k))||'other'));
+      });
+      page.on('console',m=>{if(m.type()==='error')console.error('D1_FLUTTER_CONSOLE_ERROR');});
+    }
     await cdp.send('WebAuthn.enable');
     await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',
       transport:'internal',hasResidentKey:true,hasUserVerification:true,
       isUserVerified:true,automaticPresenceSimulation:true,hasPrf:true}});
-    await page.goto(origin+'/');
+    phase='navigate';
+    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
     if(viaFlutter){
-      await page.waitForFunction(()=>typeof window.d1RunNativeFlutter==='function',{},{timeout:90000});
+      phase='flutter_boot';
+      try{
+        await page.waitForFunction(()=>typeof window.d1RunNativeFlutter==='function',{},{timeout:60000});
+      }catch(e){
+        const stage=await page.evaluate(()=>typeof window.d1FlutterStage==='string'?window.d1FlutterStage:'not_started');
+        console.error('D1_FLUTTER_BOOT_STAGE '+(['not_started','entered','binding_ready','gate_refused','gate_pass','ready'].includes(stage)?stage:'unknown'));
+        throw e;
+      }
+      console.error('D1_FLUTTER_BOOT_READY');
       await page.evaluate(async()=>{
         const {createNativeWebAuthnProof}=await import('/d1_webauthn_http.mjs');
         window.d1FlutterNativeProof=async(action,token,password,pending)=>{
@@ -107,7 +137,9 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
           }catch(_){return JSON.stringify({refused:true});}
         };
       });
+      phase='flutter_auth_proof';
       const result=await page.evaluate(async f=>JSON.parse(await window.d1RunNativeFlutter(f.emailA,f.emailB,f.password)),fixture);
+      console.error('D1_FLUTTER_RESULT_KEYS '+Object.keys(result).filter(k=>/^[a-zA-Z]+$/.test(k)).join(','));
       assert.deepEqual(result,{distinct:true,sameA:true,sameB:true,proof:true,revoked:true,logout:true,
         identityBound:true,localRetired:true,staleRefused:true,noAdmission:true});
     }else{
@@ -146,5 +178,6 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
     }
     assert.equal(unexpected,0);
     process.stdout.write(JSON.stringify({done:true})+'\n');
-  }finally{await browser.close();lines.close();}
+  }catch(e){console.error('D1_NATIVE_BROWSER_FAILED_PHASE '+phase+' '+(e.name==='TimeoutError'?'timeout':'refused'));throw e;}
+  finally{await browser.close();lines.close();}
 })().catch(()=>{lines.close();process.exitCode=1;});
