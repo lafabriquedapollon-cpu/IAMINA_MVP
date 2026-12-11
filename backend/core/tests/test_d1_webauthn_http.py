@@ -251,10 +251,12 @@ def native_transport(use_tls, tmp_path):
             assert not thread.is_alive()
 
 
-@pytest.mark.parametrize("via_proxy,use_tls,via_flutter",
-                         [(False, False, False), (True, False, False), (True, True, False), (True, True, True)],
-                         ids=["direct", "preview_proxy", "preview_proxy_tls", "flutter_proxy_tls"])
-def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy, use_tls, via_flutter, native_transport):
+@pytest.mark.parametrize("via_proxy,use_tls,via_flutter,locale",
+                         [(False, False, False, "fr-MA"), (True, False, False, "fr-MA"),
+                          (True, True, False, "fr-MA"), (True, True, True, "fr-MA"),
+                          (True, True, True, "ar-MA")],
+                         ids=["direct", "preview_proxy", "preview_proxy_tls", "flutter_proxy_tls_fr", "flutter_proxy_tls_ar"])
+def test_browser_native_routes_two_owners_without_admission(identity, settings, via_proxy, use_tls, via_flutter, locale, native_transport):
     """Chromium virtual WebAuthn -> exact Django middleware and PG16.
     Browser HTTPS remains intercepted; optional upstream TLS is real loopback only.
     """
@@ -288,7 +290,7 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=None, text=True, bufsize=1) as proc:
         try:
-            proc.stdin.write(json.dumps({"origin": origin, "viaProxy": via_proxy, "viaFlutter": via_flutter, "password": PASSWORD,
+            proc.stdin.write(json.dumps({"origin": origin, "viaProxy": via_proxy, "viaFlutter": via_flutter, "locale": locale, "password": PASSWORD,
                 "emailA": identity.email, "emailB": other.email}) + "\n")
             proc.stdin.flush()
             deadline = time.monotonic() + 110
@@ -378,4 +380,4 @@ def test_browser_native_routes_two_owners_without_admission(identity, settings, 
     if use_tls:
         assert len(native_transport.observed) == 14
         print("D1_NATIVE_LOOPBACK_TLS_PASS: 14 WSGI requests, verified certificate, untrusted issuer and wrong hostname rejected")
-    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy) + "; tls=" + str(use_tls) + "; flutter=" + str(via_flutter))
+    print("D1_NATIVE_DJANGO_BROWSER_PASS: two native owners, virtual WebAuthn, logout A, B remains valid, no admission; proxy=" + str(via_proxy) + "; tls=" + str(use_tls) + "; flutter=" + str(via_flutter) + "; locale=" + locale)

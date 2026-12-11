@@ -1,4 +1,4 @@
-name: IAMINA Flutter isolated boot differential (no release)
+name: IAMINA native Flutter proof composition (no release)
 on:
   push:
     branches: [qualification/e16-native-synthetic-20261210]
@@ -8,25 +8,93 @@ jobs:
   native-synthetic:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-r2-synthetic-not-for-production
+      DEBUG: "True"
+      IAMINA_D1_HTTP_MODE: quarantine
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 14
+          fetch-depth: 15
       - name: Attest source
         env:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = "19b2b1c4fa1b04251c100d75f77f3775f2efa30d"
+          test "$(git rev-parse HEAD^)" = "4648b60dbd6f6ddeaf6780918ffd483d861e83d7"
           test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_flutter_boot_control.dart frontend/tool/d1_native_django_browser_probe.cjs frontend/tool/d1_native_flutter_probe.dart frontend/tool/d1_native_receipt_interop_probe.mjs)"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml frontend/tool/d1_native_django_browser_probe.cjs)"
-          test ! -e backend/.env
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_webauthn_http.py)"
+          test ! -e ../.env
           test ! -e .env
           echo "PRODUCT_SOURCE_SHA=110c2ea646b7fbad56535c6c516745e95f1e0ace"
           echo "SOURCE_SHA=$EXPECTED_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing requirements and report resolved versions
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Guard isolated database and validate schema
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci'
+          test ! -e ../.env
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_phase1_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('R2_PG16_ISOLATED_PASS')"
+          python manage.py check
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
       - name: Build dedicated Flutter Web qualification entry (no release)
         working-directory: frontend
         run: |
@@ -38,20 +106,12 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d1_native_flutter_probe.dart --dart-define=IAMINA_NATIVE_FLUTTER_CI=true --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false --dart-define=ENABLE_FIREBASE_MIGRATION=false
           test -s build/web/main.dart.js
-          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d1_flutter_boot_control.dart --output=build/d1-boot-control
-          test -s build/d1-boot-control/main.dart.js
           git diff --exit-code -- pubspec.lock
-      - name: Compare minimal Flutter control and native entry without authentication or database
+      - name: Run Flutter native proof FR-MA and AR-MA through proxy, loopback TLS and WSGI
+        working-directory: .
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/d1-browser" --no-audit --no-fund playwright@1.55.0
           "$RUNNER_TEMP/d1-browser/node_modules/.bin/playwright" install --with-deps chromium
-          export D1_PLAYWRIGHT_MODULE="$RUNNER_TEMP/d1-browser/node_modules/playwright"
-          failures=0
-          for locale in fr-MA ar-MA; do
-            for control in true false; do
-              printf '{"origin":"https://iamina-review-qa0000001.vercel.app","viaProxy":true,"viaFlutter":true,"bootOnly":true,"control":%s,"locale":"%s"}\n' "$control" "$locale" | node frontend/tool/d1_native_django_browser_probe.cjs || failures=$((failures+1))
-            done
-          done
-          echo "D1_BOOT_LOCALE_MATRIX failures=$failures total=4"
-          test "$failures" = 0
+          cd backend
+          IAMINA_D1_NATIVE_BROWSER_CI=1 D1_PLAYWRIGHT_MODULE="$RUNNER_TEMP/d1-browser/node_modules/playwright" python -m pytest -q -s core/tests/test_d1_webauthn_http.py -k 'browser_native_routes_two_owners_without_admission and flutter_proxy_tls'
