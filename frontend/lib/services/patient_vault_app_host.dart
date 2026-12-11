@@ -216,7 +216,6 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
         ]),
         canUse: () =>
             mounted &&
-            widget.api.canSyncClinicalData &&
             widget.auth.isInitialized &&
             widget.auth.isAuthenticated &&
             !widget.auth.isAnonymous &&
