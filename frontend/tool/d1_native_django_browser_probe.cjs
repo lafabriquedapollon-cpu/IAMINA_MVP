@@ -18,7 +18,8 @@ async function receive(){const r=await next.next();assert(!r.done);return JSON.p
 async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return receive();}
 (async()=>{
   const fixture=await receive();
-  const {origin,viaProxy,viaFlutter,password,emailA,emailB,bootOnly=false,control=false}=fixture;
+  const {origin,viaProxy,viaFlutter,password,emailA,emailB,bootOnly=false,control=false,locale='fr-MA'}=fixture;
+  assert(['fr-MA','ar-MA'].includes(locale),'explicit supported CI locale');
   if(bootOnly)assert(viaFlutter&&viaProxy&&password===undefined&&emailA===undefined&&emailB===undefined);
   assert.equal(origin,viaProxy?'https://iamina-review-qa0000001.vercel.app':'https://iamina-web.example.invalid');
   // These are syntax-valid fixture strings only. fetchImpl never contacts them.
@@ -119,7 +120,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
   browser=await chromium.launch({headless:true,args});
   let phase='browser_context';
   try{
-    const ctx=await browser.newContext({serviceWorkers:'block'});
+    const ctx=await browser.newContext({serviceWorkers:'block',locale});
     let unexpected=0;
     const bootErrors=[];
     const paths=new Set(['/api/v1/auth/login','/api/v1/auth/logout',
@@ -147,6 +148,15 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         headers:{'Cache-Control':r.cacheControl},body:r.body});
     });
     const page=await ctx.newPage(),cdp=await ctx.newCDPSession(page);
+    // Attest actual Chromium language tags before any application script.
+    const language=await page.evaluate(()=>({
+      primary:navigator.language,
+      languages:[...navigator.languages],
+      canonical:[...navigator.languages].map(x=>new Intl.Locale(x).toString())
+    }));
+    assert.equal(language.primary,locale);
+    assert(language.languages.length>0&&language.canonical.every(x=>typeof x==='string'));
+    console.error('D1_BROWSER_LOCALE_PASS '+JSON.stringify(language));
     if(viaFlutter){
       page.on('pageerror',e=>{
         if(bootOnly){
@@ -189,7 +199,7 @@ async function relay(v){process.stdout.write(JSON.stringify(v)+'\n');return rece
         assert.equal(bootErrors.length,0,'uncaught bootstrap exception');
         assert.equal(unexpected,0,'unexpected request');
         await page.waitForSelector('flutter-view, flt-glass-pane',{timeout:10000});
-        console.log('D1_FLUTTER_BOOT_ONLY_PASS '+(control?'control':'native_entry'));
+        console.log('D1_FLUTTER_BOOT_ONLY_PASS '+(control?'control':'native_entry')+' '+locale);
         return;
       }
       await page.evaluate(async()=>{
