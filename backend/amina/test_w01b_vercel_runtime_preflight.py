@@ -280,22 +280,22 @@ def test_development_production_target_does_not_require_preview_role_marker():
     assert result.returncode == 0, result.stderr
 
 
+# Vercel target is not authorization: Preview must not reopen a legacy
+# path merely because its database role and identity pass preflight.
+@pytest.mark.parametrize("target", ["production", "preview", "development"])
 @pytest.mark.parametrize("mode", [None, "quarantine"])
-def test_shared_dev_production_target_defaults_to_quarantine(mode):
-    overrides = {} if mode is None else {"IAMINA_D1_HTTP_MODE": mode}
+def test_all_hosted_dev_targets_default_to_quarantine(target, mode):
+    overrides = {"VERCEL_ENV": target}
+    if mode is not None:
+        overrides["IAMINA_D1_HTTP_MODE"] = mode
     result = _check_settings(overrides)
     assert result.returncode == 0, result.stderr
     assert "D1_HTTP_MODE=quarantine" in result.stdout.splitlines()
 
 
+@pytest.mark.parametrize("target", ["production", "preview", "development"])
 @pytest.mark.parametrize("mode", ["legacy", "admission", "", "QUARANTINE", "unknown"])
-def test_shared_dev_production_target_rejects_unsafe_http_mode(mode):
-    result = _check_settings({"IAMINA_D1_HTTP_MODE": mode})
+def test_all_hosted_dev_targets_reject_unsafe_http_mode(target, mode):
+    result = _check_settings({"VERCEL_ENV": target, "IAMINA_D1_HTTP_MODE": mode})
     assert result.returncode != 0
-    assert "development production target requires D1 HTTP quarantine" in result.stderr
-
-
-def test_preview_explicit_admission_contract_is_not_changed():
-    result = _check_settings({"VERCEL_ENV": "preview", "IAMINA_D1_HTTP_MODE": "admission"})
-    assert result.returncode == 0, result.stderr
-    assert "D1_HTTP_MODE=admission" in result.stdout.splitlines()
+    assert "development target requires D1 HTTP quarantine" in result.stderr

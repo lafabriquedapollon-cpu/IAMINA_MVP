@@ -23,14 +23,15 @@ if _database_scheme not in {"postgres", "postgresql"}:
 
 validate_vercel_database_identity(_database_url)
 
-# The shared development production alias must not fall back to legacy HTTP
-# access while D1 admission is on HOLD. Missing config is safe; explicit
-# incompatible config is a deployment error. Other targets are unchanged.
-if (os.environ.get("VERCEL_ENV", "").strip().lower() == "production"
-        and os.environ.get("IAMINA_ENV", "").strip().lower() == "development"):
+# Every IAMINA development target on Vercel must remain confined while
+# release authority is absent. Preview DB identity is necessary but is not
+# admission authority. The validated target names above include production,
+# preview and development. Missing mode defaults to quarantine; an explicit
+# incompatible mode is a boot error. Local laboratory settings are unchanged.
+if os.environ.get("IAMINA_ENV", "").strip().lower() == "development":
     IAMINA_D1_HTTP_MODE = os.environ.get("IAMINA_D1_HTTP_MODE", "quarantine")
     if IAMINA_D1_HTTP_MODE != "quarantine":
-        raise ValueError("IAMINA Vercel development production target requires D1 HTTP quarantine")
+        raise ValueError("IAMINA Vercel development target requires D1 HTTP quarantine")
 
 DATABASES = {  # noqa: F405
     "default": dj_database_url.parse(
