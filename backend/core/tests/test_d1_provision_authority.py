@@ -319,3 +319,112 @@ def test_native_receipt_webcrypto_interop_no_legacy_grant(authority, account):
     )
     assert run.returncode == 0, run.stderr[:1000]
     assert "D1_NATIVE_RECEIPT_INTEROP_PASS" in run.stdout
+
+
+def test_native_django_receipt_virtual_prf_journal(authority, settings):
+    """Internal qualification only: real Django issuer, virtual browser PRF.
+    The pipe is not a product HTTP endpoint or an admission authority.
+    """
+    import base64
+    import json
+    import os
+    import selectors
+    import subprocess
+    import time
+    from pathlib import Path
+    from cryptography.hazmat.primitives import serialization
+    from django.test import Client
+    from core.models import D1VaultInventory
+
+    if os.environ.get("IAMINA_D1_NATIVE_BROWSER_CI") != "1":
+        pytest.skip("explicit isolated CI only")
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert os.environ.get("DATABASE_URL") == (
+        "postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci")
+    settings.IAMINA_D1_WEBAUTHN_HTTP_ENABLED = True
+    settings.AUTH_ABUSE_LIMITS = {"d1_probe_ip": (100, 600), "d1_probe_account": (100, 600)}
+    user = birth.create()
+    token = login(user)
+    def b64(raw):
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    def decode(value):
+        assert isinstance(value, str) and 0 < len(value) <= 45000
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        assert b64(raw) == value
+        return raw
+    def options(o):
+        return {"ceremonyId": o.ceremony_id, "proofChallenge": b64(o.proof_challenge),
+                "credentialId": b64(o.credential_id)}
+    issuer = authority._key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    root = Path(__file__).resolve().parents[3]
+    actions = ["enroll/begin", "enroll/finish", "reserve/begin", "reserve/finish",
+               "redeem/begin", "redeem/finish"]
+    seen = []
+    envelope = None
+    done = False
+    with subprocess.Popen(["node", str(root / "frontend/tool/d1_native_receipt_journal_probe.cjs")],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None,
+                          text=True, bufsize=1) as proc:
+        try:
+            def send(value):
+                proc.stdin.write(json.dumps(value) + "\n")
+                proc.stdin.flush()
+            send({"origin": ORIGIN, "owner": user.pk, "token": token,
+                  "password": PASSWORD, "issuerSpki": b64(issuer)})
+            deadline = time.monotonic() + 90
+            with selectors.DefaultSelector() as sel:
+                sel.register(proc.stdout, selectors.EVENT_READ)
+                for _ in range(7):
+                    left = deadline - time.monotonic()
+                    assert left > 0 and sel.select(left), "qualification relay timeout"
+                    line = proc.stdout.readline(200000)
+                    assert line and line.endswith("\n")
+                    msg = json.loads(line)
+                    if msg == {"done": True}:
+                        done = True
+                        break
+                    assert set(msg) == {"action", "body"}
+                    action, body = msg["action"], msg["body"]
+                    assert len(seen) < len(actions) and action == actions[len(seen)]
+                    seen.append(action)
+                    assert type(body) is dict
+                    if action.startswith("enroll/"):
+                        response = Client().post("/api/v1/d1/webauthn/" + action,
+                            secure=True, HTTP_ORIGIN=ORIGIN, HTTP_AUTHORIZATION="Bearer " + token,
+                            data=json.dumps(body), content_type="application/json")
+                        assert response.status_code == 200
+                        answer = response.json()
+                        assert answer["admissionAuthorized"] is False
+                    elif action == "reserve/begin":
+                        assert body == {}
+                        answer = options(authority.begin_reserve(token, PASSWORD))
+                    elif action == "reserve/finish":
+                        assert set(body) == {"ceremonyId", "assertion"}
+                        envelope = authority.reserve(token, body["ceremonyId"], decode(body["assertion"]))
+                        answer = {**envelope, "signature": b64(envelope["signature"])}
+                    elif action == "redeem/begin":
+                        assert body == {}
+                        answer = options(authority.begin_redeem(token, PASSWORD))
+                    else:
+                        assert set(body) == {"ceremonyId", "assertion"}
+                        result = authority.redeem(token, body["ceremonyId"], decode(body["assertion"]),
+                            ticket=envelope["ticket"], signature=envelope["signature"])
+                        assert result["admissionAuthorized"] is False
+                        answer = {**result, "receiptSignature": b64(result["receiptSignature"]),
+                                  "signCount": D1WebAuthnCredential.objects.get(owner=user).sign_count}
+                    send(answer)
+            assert done and proc.wait(timeout=10) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+    assert seen == actions
+    assert D1ProvisionOperation.objects.get(owner=user).redeemed
+    assert D1AccountBirth.objects.get(owner=user).provision_started
+    assert not D1WebAuthnCeremony.objects.exists()
+    assert not D1VaultInventory.objects.exists()
+    for begin in (authority.begin_reserve, authority.begin_redeem):
+        with pytest.raises(WebAuthnRefused):
+            begin(token, PASSWORD)
+    print("D1_NATIVE_DJANGO_RECEIPT_JOURNAL_PASS: real issuer, virtual PRF, isolated journal, no product admission")
