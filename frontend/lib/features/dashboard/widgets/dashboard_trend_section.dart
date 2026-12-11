@@ -6,6 +6,7 @@ import '../../../core/localization/dashboard_trend_localized_copy.dart';
 import '../../../core/theme/amina_visual_language.dart';
 import '../../../data/drift/dashboard_trend_queries.dart';
 import '../../../data/drift/database.dart';
+import '../../../data/drift/d5_reading_set.dart';
 import 'dashboard_trend_view.dart';
 
 enum _TrendRange { hours24, days7, days14, days30 }
@@ -72,12 +73,12 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
     // Keep trend counts and observations, but never enable range classification.
     final hasTarget = _d22HasVerifiedTargetAuthority;
 
-    return StreamBuilder<List<LogEntryData>>(
-      stream: db.watchDashboardTrendLogs(start, now),
+    return StreamBuilder<D5ReadingSet>(
+      stream: db.watchDashboardTrendLogs(start, now).asyncMap((rows) => D5ReadingSet.load(db,rows)),
       builder: (context, snapshot) {
         final l10n = AppLocalizations.of(context)!;
         final logs = List<LogEntryData>.from(
-          snapshot.data ?? const <LogEntryData>[],
+          snapshot.data?.logs ?? const <LogEntryData>[],
         )..sort((a, b) => _recordedAt(a).compareTo(_recordedAt(b)));
 
         return _TrendShell(
@@ -111,6 +112,17 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
                     ),
                   ],
                 )
+              else if (snapshot.data!.hasVersioned)
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _RangeSelector(selected: _range,onChanged: _setRange),
+                  const SizedBox(height: 14),
+                  Text('${snapshot.data!.averageDisplay(widget.unit)} ${widget.unit}',key: const Key('d5-trend-exact-average')),
+                  Text(switch (Localizations.localeOf(context).languageCode) {
+                    'fr' => 'Graphique versionné non qualifié · moyenne descriptive uniquement',
+                    'ar' => 'الرسم البياني غير مؤهل بعد · المتوسط الوصفي فقط',
+                    _ => 'Versioned chart not qualified · descriptive average only',
+                  }),
+                ])
               else
                 _TrendContent(
                   logs: logs,
