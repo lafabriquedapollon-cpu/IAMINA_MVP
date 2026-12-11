@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/widgets/legacy_page_header_bridge.dart';
+import '../../data/drift/d5_dev_capture.dart';
 import '../../core/widgets/mobile_page_header.dart';
 import '../dashboard/widgets/add_log_sheet.dart';
 
@@ -13,8 +14,9 @@ String _addLogCopy(BuildContext context, String fr, String en, String ar) {
 
 class AddLogScreen extends StatefulWidget {
   final AddLogFocus focus;
+  final D5DevCapture? devCapture;
 
-  const AddLogScreen({super.key, this.focus = AddLogFocus.none});
+  const AddLogScreen({super.key, this.focus = AddLogFocus.none, this.devCapture});
 
   @override
   State<AddLogScreen> createState() => _AddLogScreenState();
@@ -70,6 +72,7 @@ class _AddLogScreenState extends State<AddLogScreen> {
                   key: _sheetKey,
                   isPage: true,
                   focus: effectiveFocus,
+                  devCapture: widget.devCapture,
                 ),
               ),
             ),
