@@ -16,7 +16,7 @@ ORIGIN = "http://127.0.0.1:7385"
 HEAD = os.environ["GITHUB_SHA"]
 SLICE = os.environ.get("D5_WEB_SLICE", "initial")
 ENGINE = os.environ.get("D5_WEB_ENGINE", "chromium")
-assert SLICE in ("initial","consumers","mixed","gaps","accessibility")
+assert SLICE in ("initial","consumers","mixed","gaps","accessibility","editor")
 assert ENGINE in ("chromium","webkit")
 MMOL_REPORT = ENGINE=="webkit" and SLICE=="consumers"
 OUT = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web-proof" / (ENGINE+"-"+SLICE)
@@ -106,7 +106,7 @@ def exercise(browser, locale, width, height):
     def shot(name):
         f=OUT/f"{locale}-{width}x{height}-{len(case['frames']):02d}-{name}.png"
         assert not f.exists(),f
-        if SLICE in ("gaps","accessibility"):
+        if SLICE in ("gaps","accessibility","editor"):
             # Let a settled route paint; reject white or wrong-size evidence.
             page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
             page.wait_for_timeout(400)
@@ -124,7 +124,7 @@ def exercise(browser, locale, width, height):
         assert page.evaluate("typeof window.d5Mount==='function'"),page.evaluate("window.d5IntlFailures")
         case["checks"].append("BROWSER_BOOT_PASS")
         page.evaluate("args=>d5Mount(...args)",[locale=="ar",SLICE=="mixed",MMOL_REPORT,SLICE=="gaps"])
-        if SLICE=="accessibility":
+        if SLICE in ("accessibility","editor"):
             route_ready("addRoute")
             control("glucose-input")
             assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
@@ -173,6 +173,44 @@ def exercise(browser, locale, width, height):
               value:e.getAttribute('aria-valuetext'),tabindex:e.getAttribute('tabindex')
             })).filter(x=>x.role||x.label).slice(0,250)""")
             assert db()==saved
+            if SLICE=="editor":
+                observed=ui()
+                field_box=observed["d5-correction-input"]
+                save_box=observed["d5-correction-save"]
+                delete_box=observed["d5-correction-delete"]
+                assert field_box["label"]=={"fr":"Glycémie","ar":"سكر الدم"}[locale],field_box
+                assert save_box["label"]=={"fr":"Sauvegarder","ar":"حفظ"}[locale],save_box
+                assert field_box["w"]<=480.5 and field_box["x"]>=0 and field_box["x"]+field_box["w"]<=width+0.5,field_box
+                assert save_box["h"]>=48 and delete_box["h"]>=48,(save_box,delete_box)
+                case["editor_geometry"]={"field":field_box,"save":save_box,"delete":delete_box}
+                field=page.locator("input:focus, textarea:focus")
+                field.wait_for(state="attached",timeout=10000)
+                assert field.count()==1
+                field.fill("105")
+                page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text==='105'",timeout=15000)
+                shot("editor-changed")
+                tap("d5-correction-save")
+                route_ready("journalRoute")
+                committed=db()
+                assert len(committed["rows"])==1 and committed["pending"]==0,committed
+                changed=committed["rows"][0]
+                assert changed["uuid"]!=saved["rows"][0]["uuid"] and changed["envelope"]["original_value"]=="105" and changed["envelope"]["original_unit"]=="mg/dL",committed
+                case["correction_snapshot"]=committed
+                shot("editor-saved")
+                tap("journal-row-"+str(changed["id"]))
+                route_ready("editRoute",changed["id"])
+                tap("d5-correction-delete")
+                route_ready("dialogRoute")
+                shot("editor-delete-confirmation")
+                tap("dialog-cancel")
+                route_ready("editRoute",changed["id"])
+                assert db()==committed
+                tap("d5-correction-delete")
+                route_ready("dialogRoute")
+                tap("dialog-confirm")
+                route_ready("journalRoute")
+                assert db()=={"rows":[],"pending":0}
+                case["checks"].append("EDITOR_LABEL_GEOMETRY_CORRECTION_DELETE_PASS")
             assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
             case["status"]="PASS"
             return

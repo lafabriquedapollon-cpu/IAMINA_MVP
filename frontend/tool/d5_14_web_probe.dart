@@ -178,6 +178,11 @@ Map<String,Object?> uiState() {
             if(widget is FilledButton) 'enabled':widget.onPressed != null,
             if(widget is ChoiceChip) 'selected':widget.selected,
             if(widget is TextField) 'text':widget.controller?.text,
+            if(widget is TextField) 'label':widget.decoration?.labelText,
+            if(widget is FilledButton && widget.child is Text)
+              'label':(widget.child as Text).data,
+            if(widget is TextButton && widget.child is Text)
+              'label':(widget.child as Text).data,
             if(widget is Text) 'text':widget.data,
           };
         }

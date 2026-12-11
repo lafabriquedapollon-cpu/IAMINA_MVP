@@ -1,4 +1,4 @@
-name: D5-14 keyboard and visual evidence
+name: D5-14 targeted editor visual remediation
 on:
   push:
     branches: [qualification/d5-14-convergence-20261211]
@@ -20,10 +20,10 @@ jobs:
           python3 - <<'PY'
           import subprocess
           base = "2657912a176c557a077f9870f1f62ab539072598"
-          expected = {"frontend/tool/d5_14_web_probe.dart", "frontend/tool/d5_14_web_probe.py", "docs/security/D5_14_CUMULATIVE_FUE.md", ".github/workflows/d5-14-convergence.yml"}
+          expected = {"frontend/tool/d5_14_web_probe.dart", "frontend/tool/d5_14_web_probe.py", "docs/security/D5_14_CUMULATIVE_FUE.md", ".github/workflows/d5-14-convergence.yml", "frontend/lib/features/journal/edit_log_screen.dart"}
           actual = set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
           assert actual == expected, actual
-          previous = "b19d81881f2403f5a7575541c5cbd7b3d8928449"
+          previous = "a3579f0139fa6246bfa9174ecfcf27beffe610ab"
           assert set(subprocess.check_output(["git","diff","--name-only",previous,"HEAD"],text=True).splitlines()) == expected
           PY
           git merge-base --is-ancestor f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD
@@ -38,13 +38,13 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub --no-fatal-infos tool/d5_14_web_probe.dart
+          flutter analyze --no-pub --no-fatal-infos tool/d5_14_web_probe.dart lib/features/journal/edit_log_screen.dart
           flutter build web --debug --no-pub --no-web-resources-cdn --target=tool/d5_14_web_probe.dart --output="$RUNNER_TEMP/d5-14-web"
           test -s "$RUNNER_TEMP/d5-14-web/sqlite3.wasm"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Keyboard and settled visual evidence on both engines
+      - name: Targeted editor remediation evidence on both engines
         run: |
           set -euo pipefail
           python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
@@ -55,13 +55,13 @@ jobs:
           server=$!
           trap 'kill "$server" || true' EXIT
           rc=0
-          D5_WEB_ENGINE=chromium D5_WEB_SLICE=accessibility python frontend/tool/d5_14_web_probe.py || rc=1
-          D5_WEB_ENGINE=webkit D5_WEB_SLICE=accessibility python frontend/tool/d5_14_web_probe.py || rc=1
+          D5_WEB_ENGINE=chromium D5_WEB_SLICE=editor python frontend/tool/d5_14_web_probe.py || rc=1
+          D5_WEB_ENGINE=webkit D5_WEB_SLICE=editor python frontend/tool/d5_14_web_probe.py || rc=1
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: d5-14-keyboard-visual-proof
+          name: d5-14-editor-remediation-proof
           path: ${{ runner.temp }}/d5-14-web-proof/
           if-no-files-found: warn
           retention-days: 14

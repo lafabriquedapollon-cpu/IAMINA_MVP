@@ -218,3 +218,44 @@ This is targeted keyboard evidence, not a full screen-reader/contrast audit,
 not a same-state historical BEFORE/reference/AFTER comparison. Do not claim
 FUE_PASS or score until missing gates are addressed. Existing functional
 proofs retained; no product edits.
+
+## Keyboard proof — CI 48882219067
+
+At a3579f0139fa6246bfa9174ecfcf27beffe610ab, Chromium and WebKit keyboard
+6/6 each: actual Tab, text entry, Enter save, edit focus; no blocked/page/Intl
+errors. 54/54 accumulated scenarios. Artifact 16572429263, ZIP SHA256
+5a5321e1e3d92087b85e46b59757eafb32927fddf056e6732915e2c539abb05f.
+Downloaded all 72 frame records; digest, size and nonuniformity match.
+This does not prove full assistive-technology access: the final editor
+DOM sample has only three button roles, no explicit aria-label attributes.
+Visual comparison of the two engines in identical states shows an
+intermittently absent WebKit logo in empty entry and some late paint of
+editor content. Do not equate PNG nonuniformity with full render fidelity.
+
+## Perfection pass: targeted DEV editor remediation (candidate)
+
+BEFORE: artifact 16572429263, 05-correction-focus, FR/AR at 390/768/1280
+both engines. Actual issue: unbounded field at tablet/desktop, action
+caption uses past-tense success copy before save, no glucose field label,
+cramped actions. Reference: docs/ux/UX_VISUAL_CONSTITUTION.md section 3
+(bounded readable desktop, explicit primary action and hierarchy), existing
+localized edit subtitle and save action. Target: scrollable bounded 480px
+column, labeled glucose input with explicit unchanged source unit, 48px
+minimum save/delete controls, localized action copy, correct no-op message.
+Change only _versionedEditor; no mutation, unit, consent, sync, routing,
+clinical authority or product admission change. Reuse the successful
+keyboard route to prepare a synthetic row and capture same-state AFTER,
+check geometry/copy, exact new UUID 105 mg/dL, cancel unchanged snapshot,
+confirm deletion; rerun affected editor only, both engines 6/6 each.
+Do not claim score or complete historical target comparison yet.
+
+## Consolidated remaining gate
+
+C01–C08/C10 have scoped functional evidence; C03/C04/C09 stale/replay/rollback
+and isolation have targeted prior VM/PG proofs, C11 synthetic export bytes
+only. C12 full persistent product entry/return and admission are not proved.
+Original D5 real source/storage/API/UI/export end-to-end on one admitted
+product path remains incomplete; D6 export UI and D12 admission/sync remain
+separate decisions, not waived by green synthetic fixtures. No Vercel/merge.
+Full FUE and certification remain NO_GO pending the applicable exact gates;
+no claim of a patient-facing deployment or clinical validation.
