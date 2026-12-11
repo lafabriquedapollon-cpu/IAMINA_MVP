@@ -29,9 +29,12 @@ SELECT session_user, current_user, current_database(),
        EXISTS (
          SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname='e16_w' AND c.relkind='r'
-         AND has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
        ),
-       EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
+       EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl),
+       EXISTS (SELECT 1 FROM pg_roles extra WHERE extra.rolname NOT IN (current_user, 'e16_reserver')
+               AND pg_has_role(current_user, extra.oid, 'MEMBER'))
 FROM pg_roles r WHERE r.rolname=current_user
 """
 
@@ -50,12 +53,12 @@ def _integer(v, lo, hi=_MAX):
 
 def _identity_ok(row):
     return (
-        type(row) is tuple and len(row) == 17
+        type(row) is tuple and len(row) == 18
         and row[:3] == (_ROLE, _ROLE, _DATABASE)
         and _integer(row[3], 160000, 169999)
         and all(a is b for a, b in zip(
             row[4:], (True, False, False, False, False, False,
-                      True, True, True, False, False, False, True)))
+                      True, True, True, False, False, False, True, False)))
     )
 
 

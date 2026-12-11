@@ -7,7 +7,7 @@ from core.d1_hosted_witness import HostedWitness, _HOST, _ROLE, _DATABASE
 S = "a" * 32
 OP = "logout:" + "b" * 32
 IDENTITY = (_ROLE,_ROLE,_DATABASE,160016,True,False,False,False,False,False,
-            True,True,True,False,False,False,True)
+            True,True,True,False,False,False,True,False)
 
 class Tests(unittest.TestCase):
     def setUp(self):
@@ -38,7 +38,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(cur.execute.call_args.args[1],(S,1,0,"birth",OP))
 
     def test_invalid_role_and_privileges(self):
-        for i,bad in [(0,"owner"),(1,"owner"),(2,"wrong"),(3,150000),(4,False),(5,True),(6,True),(7,True),(8,True),(9,True),(10,False),(11,False),(12,False),(13,True),(14,True),(15,True),(16,False)]:
+        for i,bad in [(0,"owner"),(1,"owner"),(2,"wrong"),(3,150000),(4,False),(5,True),(6,True),(7,True),(8,True),(9,True),(10,False),(11,False),(12,False),(13,True),(14,True),(15,True),(16,False),(17,True)]:
             identity=list(IDENTITY);identity[i]=bad
             db,cur=self.transport([(True,)],tuple(identity))
             with patch("core.d1_hosted_witness.psycopg2.connect",return_value=db):

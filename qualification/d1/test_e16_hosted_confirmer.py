@@ -58,8 +58,8 @@ class ConfirmationTests(unittest.TestCase):
 
     def test_identity_and_no_secret_repr(self):
         common=(True,False,False,False,False,False,True)
-        src=(_SOURCE_ROLE,_SOURCE_ROLE,"neondb",160016)+common+(True,True,False,False)
-        wit=(_CONFIRM_ROLE,_CONFIRM_ROLE,"iamina_witness",160016)+common+(True,True,True,False,False,False)
+        src=(_SOURCE_ROLE,_SOURCE_ROLE,"neondb",160016)+common+(True,True,False,False,False)
+        wit=(_CONFIRM_ROLE,_CONFIRM_ROLE,"iamina_witness",160016)+common+(True,True,True,False,False,False,False)
         for row,role,db,source in [(src,_SOURCE_ROLE,"neondb",True),(wit,_CONFIRM_ROLE,"iamina_witness",False)]:
             self.assertTrue(_identity(row,role,db,source))
             for i in range(4,len(row)):
@@ -71,7 +71,7 @@ class ConfirmationTests(unittest.TestCase):
     def test_source_tls_readonly_and_commit_failure(self):
         db=MagicMock()
         cur=db.cursor.return_value.__enter__.return_value
-        cur.fetchone.return_value=(_SOURCE_ROLE,_SOURCE_ROLE,"neondb",160016,True,False,False,False,False,False,True,True,True,False,False)
+        cur.fetchone.return_value=(_SOURCE_ROLE,_SOURCE_ROLE,"neondb",160016,True,False,False,False,False,False,True,True,True,False,False,False)
         cur.fetchmany.return_value=[R]
         with patch("core.d1_hosted_confirmer.psycopg2.connect",return_value=db) as connect:
             self.assertEqual(self.w._source(S),R)

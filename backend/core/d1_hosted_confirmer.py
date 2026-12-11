@@ -25,12 +25,16 @@ _SOURCE_ID = _BASE + """
  OR has_table_privilege(current_user,'public.auth_user','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
  OR has_table_privilege(current_user,'public.core_basepatientprofile','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
  OR has_table_privilege(current_user,'e16_source.committed','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ OR has_any_column_privilege(current_user,'e16_source.committed','INSERT,UPDATE,REFERENCES')
+ OR has_function_privilege(current_user,'e16_source.record(integer,text,bigint,bigint,text,text)','EXECUTE')
  OR EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
  JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE a.attnum>0 AND NOT a.attisdropped
  AND ((n.nspname='public' AND c.relname IN ('auth_user','core_basepatientprofile'))
  OR (n.nspname='e16_source' AND c.relname='receipt'))
- AND has_column_privilege(current_user,c.oid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES'))
+ AND has_column_privilege(current_user,c.oid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')),
+ EXISTS(SELECT 1 FROM pg_roles extra WHERE extra.rolname NOT IN (current_user,'e16_commit_reader')
+ AND pg_has_role(current_user,extra.oid,'MEMBER'))
  FROM pg_roles r WHERE r.rolname=current_user
 """
 _WITNESS_ID = _BASE + """
@@ -42,7 +46,9 @@ _WITNESS_ID = _BASE + """
  EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname='e16_w' AND c.relkind='r'
  AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
- OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+ OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))),
+ EXISTS(SELECT 1 FROM pg_roles extra WHERE extra.rolname NOT IN (current_user,'e16_confirmer')
+ AND pg_has_role(current_user,extra.oid,'MEMBER'))
  FROM pg_roles r WHERE r.rolname=current_user
 """
 
@@ -52,7 +58,7 @@ def _exact(row, expected):
 
 def _identity(row, role, database, source):
     flags=(True,False,False,False,False,False,True)
-    flags+= (True,True,False,False) if source else (True,True,True,False,False,False)
+    flags+= (True,True,False,False,False) if source else (True,True,True,False,False,False,False)
     return (type(row) is tuple and len(row)==4+len(flags)
             and row[:3]==(role,role,database)
             and _integer(row[3],160000,169999)

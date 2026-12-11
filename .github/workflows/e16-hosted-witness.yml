@@ -59,14 +59,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Attest exact source, no release credentials
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '110c2ea646b7fbad56535c6c516745e95f1e0ace'
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py)"
-          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py frontend/vercel_build.sh)"
+          test "$(git rev-parse HEAD^)" = '249328c6ab7942594cefdc9e9bba559d6d3c662c'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/core/d1_hosted_confirmer.py backend/core/d1_hosted_witness.py qualification/d1/test_e16_hosted_confirmer.py qualification/d1/test_e16_hosted_witness.py)"
+          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py backend/core/d1_hosted_confirmer.py backend/core/d1_hosted_witness.py frontend/vercel_build.sh qualification/d1/test_e16_hosted_confirmer.py qualification/d1/test_e16_hosted_witness.py)"
           git diff --check 4705807274521407cd3228c6ca24c6de675da606 HEAD
           test ! -e ../.env
           test ! -e .env
@@ -106,6 +106,8 @@ jobs:
           python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_build'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; c = connection.cursor(); c.execute('SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'); assert c.fetchone() == (True,); print('DJANGO_PG16_TLS_PASS')"
       - name: Verify every Vercel development target fail-closed settings
         run: python -m pytest -q amina/test_w01b_vercel_runtime_preflight.py core/tests/test_vercel_deployment_contract.py --tb=short
+      - name: Reuse witness and confirmer transport contracts
+        run: PYTHONPATH=. python -m pytest -q ../qualification/d1/test_e16_hosted_witness.py ../qualification/d1/test_e16_hosted_confirmer.py --tb=short
       - name: Verify existing HTTP quarantine and no alternate admission
         run: python -m pytest -q core/tests/test_d1_http_quarantine.py --tb=short
   web:
@@ -121,14 +123,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Build existing Flutter Web release with canonical backend origin
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '110c2ea646b7fbad56535c6c516745e95f1e0ace'
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py)"
-          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py frontend/vercel_build.sh)"
+          test "$(git rev-parse HEAD^)" = '249328c6ab7942594cefdc9e9bba559d6d3c662c'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/core/d1_hosted_confirmer.py backend/core/d1_hosted_witness.py qualification/d1/test_e16_hosted_confirmer.py qualification/d1/test_e16_hosted_witness.py)"
+          test "$(git diff --name-only 4705807274521407cd3228c6ca24c6de675da606 HEAD)" = "$(printf '%s\n' .github/workflows/e16-hosted-witness.yml backend/amina/test_w01b_vercel_runtime_preflight.py backend/amina/vercel_settings.py backend/core/d1_hosted_confirmer.py backend/core/d1_hosted_witness.py frontend/vercel_build.sh qualification/d1/test_e16_hosted_confirmer.py qualification/d1/test_e16_hosted_witness.py)"
           git diff --check 4705807274521407cd3228c6ca24c6de675da606 HEAD
           bash vercel_build.sh
           test -s build/web/index.html
