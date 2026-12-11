@@ -1,0 +1,158 @@
+// D5-14 isolated browser fixture, never a product entrypoint.
+// Only in-memory synthetic debug vault; no auth, API, sync or deployment.
+import 'dart:convert';
+import 'dart:js_interop';
+
+import 'package:amina/core/theme/amina_visual_language.dart';
+import 'package:amina/core/theme/app_theme.dart';
+import 'package:amina/data/drift/database.dart';
+import 'package:amina/data/drift/d5_dev_capture.dart';
+import 'package:amina/data/drift/patient_vault_scope.dart';
+import 'package:amina/features/dashboard/widgets/dashboard_trend_section.dart';
+import 'package:amina/features/dashboard/widgets/dashboard_trend_view.dart';
+import 'package:amina/features/dashboard/widgets/dashboard_adaptive_kpi_section.dart';
+import 'package:amina/features/journal/add_log_screen.dart';
+import 'package:amina/features/journal/edit_log_screen.dart';
+import 'package:amina/features/journal/journal_screen.dart';
+import 'package:amina/features/journal/reports_screen.dart';
+import 'package:amina/l10n/app_localizations.dart';
+import 'package:drift/wasm.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/semantics.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:sqlite3/wasm.dart';
+
+@JS('d5Mount')
+external set _mount(JSFunction f);
+@JS('d5Ui')
+external set _ui(JSFunction f);
+@JS('d5Read')
+external set _read(JSFunction f);
+
+late AppDatabase db;
+late D5DevCapture port;
+final errors = <String>[];
+SemanticsHandle? semanticsHandle;
+const watched = {
+  'glucose-input', 'glucose-half-dial-unit-toggle', 'save-log-button',
+  'post-save-receipt','post-save-view-journal','post-save-add-another',
+  'post-save-done','d5-correction-input','d5-correction-save',
+  'd5-correction-delete','d5-trend-exact-average','fixture-add',
+  'fixture-journal','fixture-reports','fixture-unit',
+  'journal-range-7','journal-range-30','journal-range-0',
+};
+
+Map<String,Object?> uiState() {
+  final result = <String,Object?>{'errors': List<String>.of(errors)};
+  final texts = <String>[];
+  result['texts'] = texts;
+  void visit(Element element) {
+    final widget = element.widget;
+    final key = widget.key;
+    String? name;
+    if (key is ValueKey<String> && watched.contains(key.value)) name = key.value;
+    if (widget is DashboardTrendPlot) name = 'trend-plot';
+    if (widget is DashboardTrendSelectionCard) name = 'trend-selection';
+    if (widget is AlertDialog) name = 'dialog';
+    if (widget is FilledButton && element.findAncestorWidgetOfExactType<AlertDialog>() != null) {
+      name = 'dialog-confirm';
+    }
+    if (widget is TextButton && element.findAncestorWidgetOfExactType<AlertDialog>() != null) {
+      name = 'dialog-cancel';
+    }
+    if (widget is InkWell && key is ValueKey<int>) name = 'journal-row-${key.value}';
+    if (widget is Text && widget.data != null) texts.add(widget.data!);
+    if (widget is AddLogScreen || widget is JournalScreen || widget is ReportsScreen) {
+      result['direction'] = Directionality.of(element).name;
+    }
+    if (name != null) {
+      final box = element.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize) {
+        final p = box.localToGlobal(Offset.zero);
+        if (p.dx.isFinite && p.dy.isFinite) {
+          result[name] = {
+            'x':p.dx,'y':p.dy,'w':box.size.width,'h':box.size.height,
+            if(widget is FilledButton) 'enabled':widget.onPressed != null,
+            if(widget is TextField) 'text':widget.controller?.text,
+            if(widget is Text) 'text':widget.data,
+          };
+        }
+      }
+    }
+    element.visitChildren(visit);
+  }
+  final root = WidgetsBinding.instance.rootElement;
+  if (root != null) visit(root);
+  return result;
+}
+
+Future<JSString> readState() async {
+  final rows = await db.select(db.logEntries).get();
+  final observed = <Map<String,Object?>>[];
+  for (final row in rows) {
+    observed.add({
+      'id':row.id,'uuid':row.clientUuid,'status':row.syncStatus,
+      if (row.syncStatus == 'd5_candidate_local')
+        'envelope':(await port.payload(db,row.clientUuid))['envelope'],
+    });
+  }
+  return jsonEncode({'rows':observed,'pending':(await db.getPendingLogs()).length}).toJS;
+}
+
+Future<void> mount(bool arabic) async {
+  if (!kDebugMode) throw StateError('D5 synthetic debug fixture only');
+  semanticsHandle ??= SemanticsBinding.instance.ensureSemantics();
+  final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
+  sqlite.registerVirtualFileSystem(InMemoryFileSystem(), makeDefault:true);
+  db = AppDatabase.testPatientVault(
+    WasmDatabase(sqlite3:sqlite,path:'/d5-14-synthetic.sqlite'),
+    PatientVaultScope.nativeDjango(900001));
+  port = await D5DevCapture.open(db,initialize:true);
+  final unit = ValueNotifier('mg/dL');
+  final router = GoRouter(initialLocation:'/ajouter',routes:[
+    GoRoute(path:'/ajouter',builder:(_,_)=>AddLogScreen(devCapture:port)),
+    GoRoute(path:'/journal',builder:(_,_)=>const JournalScreen()),
+    GoRoute(path:'/journal/:id/edit',builder:(_,state)=>EditLogScreen(
+      logId:int.parse(state.pathParameters['id']!))),
+    GoRoute(path:'/reports',builder:(_,_)=>const ReportsScreen()),
+    GoRoute(path:'/dashboard',builder:(context,_)=>Scaffold(body:SafeArea(
+      child:ValueListenableBuilder<String>(valueListenable:unit,builder:(context,value,_)=>ListView(
+        padding:const EdgeInsets.all(12),children:[
+          Wrap(children:[
+            TextButton(key:const Key('fixture-add'),onPressed:()=>context.go('/ajouter'),child:const Text('DEV Add')),
+            TextButton(key:const Key('fixture-journal'),onPressed:()=>context.go('/journal'),child:const Text('DEV Journal')),
+            TextButton(key:const Key('fixture-reports'),onPressed:()=>context.go('/reports'),child:const Text('DEV Reports')),
+            TextButton(key:const Key('fixture-unit'),onPressed:()=>unit.value=value=='mg/dL'?'mmol/L':'mg/dL',child:Text(value)),
+          ]),
+          DashboardAdaptiveKpiSection(unit:value,low:null,high:null),
+          DashboardTrendSection(unit:value,low:null,high:null),
+        ],
+      )),
+    ))),
+  ]);
+  final base = AminaVisualLanguage.harmonize(AminaTheme.light);
+  final family = arabic ? 'NotoSansArabic' : 'Inter';
+  runApp(MultiProvider(providers:[
+    Provider<AppDatabase>.value(value:db),
+    Provider<PatientProfileData?>.value(value:null),
+  ],child:MaterialApp.router(routerConfig:router,debugShowCheckedModeBanner:false,
+    theme:base.copyWith(textTheme:base.textTheme.apply(fontFamily:family,
+      fontFamilyFallback:kOfflineFontFallbacks)),
+    locale:Locale(arabic?'ar':'fr'),
+    localizationsDelegates:AppLocalizations.localizationsDelegates,
+    supportedLocales:AppLocalizations.supportedLocales)));
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (details) {
+    errors.add(details.exceptionAsString());
+    FlutterError.presentError(details);
+  };
+  _mount = ((JSBoolean ar)=>mount(ar.toDart).then((_)=>true.toJS).toJS).toJS;
+  _read = (()=>readState().toJS).toJS;
+  _ui = (()=>jsonEncode(uiState()).toJS).toJS;
+}

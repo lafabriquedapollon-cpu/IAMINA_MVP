@@ -1,0 +1,41 @@
+# D5-14 — cumulative synthetic Web FUE matrix
+
+Scope: D5 numeric unification, D4 binding, descriptive consumers; no real admission,
+real patient data, sync, clinical authority, external egress or Vercel. Previous
+candidate 2657912a176c557a077f9870f1f62ab539072598: CI 48845028272 SUCCESS,
+18 passed / 1 skipped; cumulative CI 48839135129 SUCCESS. Exact backend proofs
+reused only for unchanged files. The debug-only port must not be made available
+in release to enable testing.
+
+Use existing D4 browser pattern (WASM in-memory, read-only JS observations,
+actual pointer/touch and keyboard, external network blocked), with the real
+AddLogScreen, JournalScreen, EditLogScreen, ReportsScreen, and trend/KPI widgets.
+Fixture routing is not the product shell. The older country FUE concerns a
+different scope; do not count it as numerical FUE.
+
+Every applicable case on FR/AR RTL × 390x844 / 768x1024 / 1280x900; Chromium
+first, WebKit qualification and same-state BEFORE/reference/AFTER comparison
+remain required. Record exact HEAD, engine, viewport, direction, observations,
+artifact screenshot hashes, PASS/FAIL/NOT_RUN. No FUE_PASS until all applicable
+cases are observed. Initial runner exercises C01/C02/C03/C04 only.
+
+| ID | Journey / oracle | Initial disposition |
+|---|---|---|
+| C01 | Empty -> real manual capture 7,83 mmol/L, toggle 141 mg/dL then 7.8 mmol/L; original 7.83, one UUID, receipt, no pending sync | runner prepared |
+| C02 | Receipt -> journal real rendered 141; range 7/30/all and detail selection | runner partial (receipt/journal), ranges NOT_RUN |
+| C03 | Edit original 8.2 mmol/L, replace UUID atomically, journal updates; unchanged edit/no-op, invalid input, rollback/stale | runner partial (replacement), other cases QA only |
+| C04 | Cancel deletion preserves UUID, confirm removes row; no resurrection or sync | runner partial, replay QA only |
+| C05 | Dashboard latest/KPI/average in both units, real graph points/median/extrema, 24h/7/14/30d, temporal gaps and selection; no personal target | NOT_RUN Web; existing widget/geometry QA |
+| C06 | Reports recent/average, mixed and unknown provenance unavailable, no invented precision | NOT_RUN Web |
+| C07 | Invalid/low/boundary entry and error/recovery, exact source retained | NOT_RUN Web; numerical QA |
+| C08 | Real keyboard focus and touch/pointer, scroll, RTL, overflow, same-state visual comparison | partial interactions; visual/accessibility audit NOT_RUN |
+| C09 | Missing evidence and owner isolation, stale snapshot, correction and deletion replay; no pending sync | synthetic VM/PG proofs reused; Web NOT_RUN |
+| C10 | Legacy-only unaffected and mixed provenance no graph/aggregate | QA reused, Web NOT_RUN |
+| C11 | CSV/JSON byte-level synthetic export and refusal of mixed; UI/PDF/real sharing | bytes QA reused, UI/PDF not delivered; D6 real export gate |
+| C12 | Refresh/offline/re-entry | memory fixture reset only; persistent storage/admission/real sync D12 HOLD; do not infer persistence |
+
+The initial runner is only the first real-browser slice. It starts from empty
+memory on each fresh context, has no product authentication and does not
+pretend to exercise persistent storage or the production dashboard route.
+Real user route integration and remaining cases must be qualified before
+D5 closure. No release certification or score from this matrix.
