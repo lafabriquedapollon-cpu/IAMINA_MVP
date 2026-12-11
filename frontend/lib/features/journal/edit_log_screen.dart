@@ -507,7 +507,7 @@ class _EditLogScreenState extends State<EditLogScreen> {
         if (ready) ...[
           TextField(key: const Key('d5-correction-input'),controller:_glucoseController,
             enabled:!busy,keyboardType:const TextInputType.numberWithOptions(decimal:true),
-            decoration:InputDecoration(suffixText:evidence!.originalUnit!.ucumCode)),
+            decoration:InputDecoration(suffixText:evidence.originalUnit!.ucumCode)),
           FilledButton(key: const Key('d5-correction-save'),onPressed:busy?null:()=>_mutateVersioned(false,l10n),
             child:Text(l10n.journalUpdated)),
           TextButton(key: const Key('d5-correction-delete'),onPressed:busy?null:()=>_mutateVersioned(true,l10n),

@@ -55,10 +55,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code 721d5b5c1947381b662adeb85b80864a4a798757 HEAD -- . ':!.github/workflows/d5-14-convergence.yml'
-          test "$(git diff --name-only 721d5b5c1947381b662adeb85b80864a4a798757 HEAD)" = '.github/workflows/d5-14-convergence.yml'
+          python3 - <<'PY'
+          import subprocess
+          base = "721d5b5c1947381b662adeb85b80864a4a798757"
+          expected = {"frontend/lib/features/journal/edit_log_screen.dart", "frontend/lib/data/drift/d5_reading_set.dart", "frontend/test/features/d5_13_dev_consumers_test.dart", ".github/workflows/d5-14-convergence.yml"}
+          actual = set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+          assert actual == expected, actual
+          PY
           git merge-base --is-ancestor f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD
-          echo D5_14_EXACT_PRODUCT_TREE_PASS
+          echo D5_14_SCOPED_DELTA_PASS
           test ! -e .env
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7

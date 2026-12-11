@@ -38,6 +38,14 @@ void main(){
     expect(set.display(before[0],'mmol/L'),'7.8');
     expect(set.averageDisplay('mg/dL'),'121');
     expect(set.averageDisplay('mmol/L'),'6.7');
+    expect(set.canonicalPlotValues(), {before[0].id:'141.0620697',before[1].id:'100'});
+    expect(set.plotSummary([before[0].id,before[1].id]),
+        (min:'100',median:'120.53103485',max:'141.0620697'));
+    expect(set.plotSummary([before[0].id]),
+        (min:'141.0620697',median:'141.0620697',max:'141.0620697'));
+    expect(()=>set.plotSummary([]),throwsStateError);
+    expect(()=>set.plotSummary([before[0].id,before[0].id]),throwsStateError);
+    expect(()=>set.plotSummary([-1]),throwsStateError);
     final decoded=jsonDecode(utf8.decode(set.exportSynthetic(SyntheticReportFormat.json,DateTime.now().toUtc()))) as Map;
     expect(decoded['fixture_scope'],'synthetic_only');
     expect((decoded['lines'] as List).first['value'],'141.0620697');
@@ -67,11 +75,29 @@ void main(){
     await db.saveManualLogOnce(draft('12345678-1234-4234-9234-123456789abe',103.25));
     final mixed=await D5ReadingSet.load(db,await rows(db));
     expect(mixed.averageDisplay('mg/dL'),D5ReadingSet.unavailable);
+    expect(mixed.canonicalPlotValues,throwsStateError);
+    expect(()=>mixed.plotSummary([id2.hashCode]),throwsStateError);
     expect(mixed.display((await rows(db)).last,'mmol/L'),'5.7');
     expect(()=>mixed.exportSynthetic(SyntheticReportFormat.json,DateTime.now().toUtc()),throwsStateError);
     await db.customStatement('DELETE FROM d5_glucose_evidence_candidate_v1 WHERE client_uuid=?',[id2]);
     await expectLater(D5ReadingSet.load(db,await rows(db)),throwsStateError);
     print('D5_13_CORRECTION_EXPORT=PASS');
+  });
+  test('exact plot group odd median and close decimals',()async{
+    final db=dbFor(900001);addTearDown(db.close);
+    final p=await D5DevCapture.open(db,initialize:true);
+    for(final (uuid,raw) in [(id,'100.00000001'),(id2,'99.99999999'),
+      ('12345678-1234-4234-9234-123456789abe','100')]){
+      final evidence=D5DevCapture.capture(raw,'mg/dL')!;
+      await p.save(db,draft(uuid,evidence.canonicalMgDl!),evidence);
+    }
+    final readings=await rows(db);
+    final set=await D5ReadingSet.load(db,readings);
+    expect(set.plotSummary(readings.reversed.map((r)=>r.id)),
+        (min:'99.99999999',median:'100',max:'100.00000001'));
+    final pair=set.plotSummary([readings[0].id,readings[2].id]);
+    expect(pair.median,'100.000000005');
+    expect(readings.map((r)=>r.clientUuid),[id,id2,'12345678-1234-4234-9234-123456789abe']);
   });
   for(final locale in [const Locale('fr'),const Locale('ar')]){
     testWidgets('real descriptive consumers '+locale.languageCode,(tester)async{
