@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/test/p0_ux_8_mobile_navigation_test.dart' ':!frontend/test/p1_ux_12_progressive_profile_contract_test.dart' ':!frontend/test/rtl_screen_contract_test.dart' ':!frontend/test/p0_real_actions_contract_test.dart' ':!frontend/test/ux_6_unified_mobile_header_contract_test.dart' ':!frontend/test/ux11_action_parity_contract_test.dart' ':!frontend/test/ui_visual_language_contract_test.dart' ':!frontend/test/features/navigation/d11_main_shell_real_logout_test.dart' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart' ':!frontend/test/features/dashboard/glucose_half_dial_input_test.dart' ':!frontend/tool/d4_ac_browser_probe.dart' ':!frontend/tool/d22_ergonomics_probe.py'
+          git diff --exit-code e9ab811cddbede9a897d3c854401d6fc7085ecc5 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           python3 - <<'PY'
           import ast, subprocess
@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/test/p0_ux_8_mobile_navigation_test.dart' ':!frontend/test/p1_ux_12_progressive_profile_contract_test.dart' ':!frontend/test/rtl_screen_contract_test.dart' ':!frontend/test/p0_real_actions_contract_test.dart' ':!frontend/test/ux_6_unified_mobile_header_contract_test.dart' ':!frontend/test/ux11_action_parity_contract_test.dart' ':!frontend/test/ui_visual_language_contract_test.dart' ':!frontend/test/features/navigation/d11_main_shell_real_logout_test.dart' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart' ':!frontend/test/features/dashboard/glucose_half_dial_input_test.dart' ':!frontend/tool/d4_ac_browser_probe.dart' ':!frontend/tool/d22_ergonomics_probe.py'
+          git diff --exit-code e9ab811cddbede9a897d3c854401d6fc7085ecc5 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
@@ -449,7 +449,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/d10-b2-actual-proof"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 4779ec5bd07079263b1333683c3e9ea5125c18f8 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml' ':!frontend/lib/ui_browser_audit_main.dart' ':!frontend/test/tool/d9_b/meal_before.dart' ':!frontend/test/p0_ux_8_mobile_navigation_test.dart' ':!frontend/test/p1_ux_12_progressive_profile_contract_test.dart' ':!frontend/test/rtl_screen_contract_test.dart' ':!frontend/test/p0_real_actions_contract_test.dart' ':!frontend/test/ux_6_unified_mobile_header_contract_test.dart' ':!frontend/test/ux11_action_parity_contract_test.dart' ':!frontend/test/ui_visual_language_contract_test.dart' ':!frontend/test/features/navigation/d11_main_shell_real_logout_test.dart' ':!frontend/lib/features/navigation/main_shell.dart' ':!frontend/tool/d10_b2_actual_app_probe.py' ':!frontend/test/tool/d10_b2/actual_app_observer.dart' ':!frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart' ':!frontend/test/features/dashboard/glucose_half_dial_input_test.dart' ':!frontend/tool/d4_ac_browser_probe.dart' ':!frontend/tool/d22_ergonomics_probe.py'
+          git diff --exit-code e9ab811cddbede9a897d3c854401d6fc7085ecc5 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
           echo "SOURCE_SHA=$EXPECTED_SHA"
           python3 -m py_compile frontend/tool/d10_b2_actual_app_probe.py
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
