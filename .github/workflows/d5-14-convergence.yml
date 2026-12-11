@@ -1,0 +1,101 @@
+name: D5-14 cumulative exact DEV convergence
+on:
+  push:
+    branches: [qualification/d5-14-convergence-20261211]
+permissions:
+  contents: read
+jobs:
+  cumulative-dev:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d5_12_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d5_12_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-d5-12-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci
+      IAMINA_D1_HTTP_MODE: quarantine
+      ENABLE_FIREBASE_MIGRATION: "False"
+      D3_FEATURE_INTENTS_API_ENABLED: "false"
+      FIREBASE_CREDENTIALS_PATH: ""
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Attest scope and pin SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code 721d5b5c1947381b662adeb85b80864a4a798757 HEAD -- . ':!.github/workflows/d5-14-convergence.yml'
+          test "$(git diff --name-only 721d5b5c1947381b662adeb85b80864a4a798757 HEAD)" = '.github/workflows/d5-14-convergence.yml'
+          git merge-base --is-ancestor f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD
+          echo D5_14_EXACT_PRODUCT_TREE_PASS
+          test ! -e .env
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Cumulative numerical capture and consumer regressions
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub --no-fatal-infos
+          flutter test --no-pub --reporter expanded test/data/drift/d5_08_synthetic_binding_test.dart test/data/drift/d5_06_glucose_quantity_candidate_store_test.dart
+          fixtures="$(python3 -c 'import json; print(json.dumps(json.load(open("test/fixtures/d5_11_boundaries.json")), separators=(",",":")))')"
+          flutter test --no-pub --reporter expanded --dart-define="D5_11_FIXTURES=$fixtures" test/core/domain/d5_11_glucose_boundary_candidate_test.dart
+          export CHROME_EXECUTABLE="$(command -v google-chrome || command -v chromium)"
+          test -x "$CHROME_EXECUTABLE"
+          flutter test --no-pub --platform chrome --reporter expanded --dart-define="D5_11_FIXTURES=$fixtures" test/core/domain/d5_11_glucose_boundary_candidate_test.dart
+          D5_12_PAYLOAD_PATH="$RUNNER_TEMP/d5-12-payload.json" flutter test --no-pub --reporter expanded test/features/d5_12_dev_capture_test.dart
+          test -s "$RUNNER_TEMP/d5-12-payload.json"
+          flutter test --no-pub --reporter expanded test/features/d4_a_save_once_test.dart test/features/add_log_sheet_test.dart test/features/d5_13_dev_consumers_test.dart test/features/d5_03_dashboard_aggregate_oracle_test.dart test/features/journal/d22_f05_reports_fail_closed_web_test.dart
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Existing Django schema on ephemeral PG16
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci'
+          test ! -e ../.env
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_d5_12_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('D5_12_PG16_ISOLATED_PASS')"
+          python manage.py check
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+      - name: Actual DEV capture to Django and PG16
+        run: |
+          set -euo pipefail
+          PYTHONPATH=backend python scripts/d5_12_dev_binding.py "$RUNNER_TEMP/d5-12-payload.json"
