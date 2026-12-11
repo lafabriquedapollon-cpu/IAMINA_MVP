@@ -42,6 +42,7 @@ class _EditLogScreenState extends State<EditLogScreen> {
   DateTime _selectedTime = DateTime.now();
   bool _mealExpanded = false;
   bool _loading = true;
+  bool _versionedReadOnly = false;
   bool _saving = false;
   bool _deleting = false;
   bool _isSick = false;
@@ -70,6 +71,10 @@ class _EditLogScreenState extends State<EditLogScreen> {
     if (!mounted) return;
     if (log == null) {
       setState(() => _loading = false);
+      return;
+    }
+    if (log.syncStatus == 'd5_candidate_local') {
+      setState(() { _versionedReadOnly = true; _loading = false; });
       return;
     }
     final unit = profile?.unitPreference ?? 'mg/dL';
@@ -131,7 +136,14 @@ class _EditLogScreenState extends State<EditLogScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : SafeArea(
+          : _versionedReadOnly ? Center(child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(switch (Localizations.localeOf(context).languageCode) {
+                'fr' => 'Mesure versionnée : modification et suppression non disponibles dans cette recette DEV.',
+                'ar' => 'قياس بإصدار محدد: التعديل والحذف غير متاحين في هذا الاختبار.',
+                _ => 'Versioned reading: editing and deletion are unavailable in this DEV test.',
+              }),
+            )) : SafeArea(
               child: SingleChildScrollView(
                 padding: EdgeInsetsDirectional.fromSTEB(
                   20,

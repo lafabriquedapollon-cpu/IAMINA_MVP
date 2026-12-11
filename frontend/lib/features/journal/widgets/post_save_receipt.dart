@@ -5,6 +5,7 @@ import '../../../l10n/app_localizations.dart';
 
 class PostSaveReceiptData {
   final double glucose;
+  final String? glucoseText;
   final String unit;
   final String timeLabel;
   final String? measurementContextLabel;
@@ -14,6 +15,7 @@ class PostSaveReceiptData {
 
   const PostSaveReceiptData({
     required this.glucose,
+    this.glucoseText,
     required this.unit,
     required this.timeLabel,
     this.measurementContextLabel,
@@ -185,7 +187,7 @@ class PostSaveReceipt extends StatelessWidget {
                       Directionality(
                         textDirection: TextDirection.ltr,
                         child: Text(
-                          '${_number(data.glucose)} ${data.unit}',
+                          '${data.glucoseText ?? _number(data.glucose)} ${data.unit}',
                           style: TextStyle(
                             color: AminaTheme.textPrimary(context),
                             fontSize: 22,
