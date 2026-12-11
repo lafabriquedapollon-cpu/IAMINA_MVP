@@ -107,9 +107,49 @@ const modules=['d1_admission_store.mjs','d1_patient_journal_codec.mjs','d1_patie
       live=false;
       require(await refuse(fresh.read()));
       await fresh.retire();
-      return {receipt:true,virtualPrf:true,journal:true,replayRefused:true,retired:true,noAdmission:true};
+      // Keep only synthetic public fixture material in the test driver,
+      // never the PRF output or a lease. Reload destroys the JS used set.
+      return {receipt:true,virtualPrf:true,journal:true,replayRefused:true,retired:true,noAdmission:true,
+        reloadFixture:{credential,t,r,counter:last,owner:f.owner,issuerSpki:f.issuerSpki}};
     },f);
-    assert.deepEqual(result,{receipt:true,virtualPrf:true,journal:true,replayRefused:true,retired:true,noAdmission:true});
+    const {reloadFixture,...outcome}=result;
+    assert.deepEqual(outcome,{receipt:true,virtualPrf:true,journal:true,replayRefused:true,retired:true,noAdmission:true});
+    stage='reload_replay';
+    await page.reload({waitUntil:'domcontentloaded'});
+    const reload=await page.evaluate(async ({saved,token})=>{
+      const {createQualificationPrfJournal}=await import('/d1_qualification_prf_journal.mjs');
+      const {readPrfCounter}=await import('/d1_prf_counter_candidate.mjs');
+      const require=x=>{if(!x)throw Error('qualification refused');};
+      const refuse=async p=>{try{await p;return false;}catch(_){return true;}};
+      const raw=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));
+      const {credential,t,r,owner,issuerSpki,counter}=saved;
+      const key=await crypto.subtle.importKey('spki',raw(issuerSpki),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+      const journal=createQualificationPrfJournal({verificationKey:key});
+      const reservation={...t,signature:raw(t.signature)};
+      const redemption={operationId:r.operationId,qualificationRedeemed:r.qualificationRedeemed,
+        admissionAuthorized:r.admissionAuthorized,receipt:r.receipt,receiptSignature:raw(r.receiptSignature)};
+      const now=Date.now(),fields=JSON.parse(t.ticket);
+      // Refusal must not be attributable merely to expiry or a retired callback.
+      require(now>=JSON.parse(r.receipt)[11]&&now<fields[10]);
+      const before=await readPrfCounter(credential,()=>true);
+      require(before.revision===counter.revision&&before.signCount===counter.signCount);
+      const args={owner,credential,token,reservation,redemption,isPending:()=>true};
+      require(await refuse(journal.initialize(args)));
+      const after=await readPrfCounter(credential,()=>true);
+      require(JSON.stringify(after)===JSON.stringify(before));
+      require(Date.now()<fields[10]);
+      const open=()=>journal.open({owner,credential,operationId:r.operationId,isPending:()=>true,isSession:()=>true});
+      const lease=await open();
+      const rows=await lease.read();
+      require(rows.length===1&&rows[0].uuid==='01234567-1234-4abc-8def-000000000001'&&rows[0].originalValue===7.83&&rows[0].unit==='mmol/L');
+      await lease.retire();
+      require(await refuse(lease.read()));
+      const final=await readPrfCounter(credential,()=>true);
+      require(final.revision===before.revision+1&&final.signCount>before.signCount);
+      return {freshRealm:true,unexpiredReplayRefused:true,counterUnchanged:true,journalPreserved:true,retired:true};
+    },{saved:reloadFixture,token:f.token});
+    assert.deepEqual(reload,{freshRealm:true,unexpiredReplayRefused:true,counterUnchanged:true,journalPreserved:true,retired:true});
+    console.error('D1_NATIVE_RECEIPT_RELOAD_PASS: unexpired replay refused in fresh realm, journal and counter preserved');
     assert.equal(blocked,0);
     process.stdout.write(JSON.stringify({done:true})+'\n');
   }catch(_){console.error('D1_NATIVE_RECEIPT_JOURNAL_FAILED_STAGE '+stage);throw _;}

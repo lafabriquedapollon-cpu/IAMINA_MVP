@@ -64,14 +64,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 16
+          fetch-depth: 17
       - name: Attest source
         env:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = "d5df18fed7864d3783d664dd8caf8d660152d023"
+          test "$(git rev-parse HEAD^)" = "5216df2fa81e83c3fb7bc53e7b725ce3706918ca"
           test "$(git diff --name-only 110c2ea646b7fbad56535c6c516745e95f1e0ace HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py backend/core/tests/test_d1_webauthn_http.py frontend/tool/d1_flutter_boot_control.dart frontend/tool/d1_native_django_browser_probe.cjs frontend/tool/d1_native_flutter_probe.dart frontend/tool/d1_native_receipt_interop_probe.mjs frontend/tool/d1_native_receipt_journal_probe.cjs)"
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/e16-native-synthetic.yml backend/core/tests/test_d1_provision_authority.py frontend/tool/d1_native_receipt_journal_probe.cjs)"
           test ! -e ../.env
@@ -95,7 +95,7 @@ jobs:
           python manage.py migrate --noinput
           python manage.py migrate --check
           python manage.py makemigrations --check --dry-run
-      - name: Run real Django receipt to browser qualification journal
+      - name: Run real Django receipt and fresh-realm replay qualification
         working-directory: .
         run: |
           set -euo pipefail

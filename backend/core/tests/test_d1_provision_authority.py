@@ -427,4 +427,4 @@ def test_native_django_receipt_virtual_prf_journal(authority, settings):
     for begin in (authority.begin_reserve, authority.begin_redeem):
         with pytest.raises(WebAuthnRefused):
             begin(token, PASSWORD)
-    print("D1_NATIVE_DJANGO_RECEIPT_JOURNAL_PASS: real issuer, virtual PRF, isolated journal, no product admission")
+    print("D1_NATIVE_DJANGO_RECEIPT_JOURNAL_PASS: real issuer, virtual PRF, isolated journal, reload replay refused, no product admission")
