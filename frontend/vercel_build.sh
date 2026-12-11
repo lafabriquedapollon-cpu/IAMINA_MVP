@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-FLUTTER_VERSION="3.41.0"
+FLUTTER_VERSION="3.41.7"
+FLUTTER_COMMIT="cc0734ac716fbb8b90f3f9db8020958b1553afa7"
 FLUTTER_DIR="/tmp/flutter-$FLUTTER_VERSION"
 
 if [ ! -x "$FLUTTER_DIR/bin/flutter" ]; then
   git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$FLUTTER_DIR"
 fi
 
+test "$(git -C "$FLUTTER_DIR" rev-parse HEAD)" = "$FLUTTER_COMMIT"
 export PATH="$FLUTTER_DIR/bin:$PATH"
 flutter config --enable-web
-flutter pub get
+flutter pub get --enforce-lockfile
 
 # The public review frontend is a separate Vercel project from the certified
 # Django backend. Bind only that frontend project to the live backend so the
@@ -92,7 +94,7 @@ if [ -n "${API_BASE_URL:-}" ]; then
       test/services/w01_revocation_probe_test.dart
   fi
   echo "Building IAMINA web with configured backend: $API_BASE_URL"
-  flutter build web --release --no-web-resources-cdn \
+  flutter build web --release --no-pub --no-web-resources-cdn \
     --dart-define=API_BASE_URL="$API_BASE_URL" \
     --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT="${IAMINA_REMOTE_ACCOUNT_ENROLLMENT:-false}" \
     --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN="${IAMINA_REMOTE_ACCOUNT_SIGN_IN:-false}" \
@@ -100,5 +102,5 @@ if [ -n "${API_BASE_URL:-}" ]; then
     --dart-define=IAMINA_W01_SESSION_PROBE="${IAMINA_W01_SESSION_PROBE:-false}"
 else
   echo "Building IAMINA frontend-only demo: no API_BASE_URL configured"
-  flutter build web --release --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true
+  flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true
 fi
