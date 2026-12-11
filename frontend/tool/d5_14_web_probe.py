@@ -127,11 +127,18 @@ def exercise(browser, locale, width, height):
         control("d5-correction-input")
         tap("d5-correction-input")
         page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.press("Backspace")
+        page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text===''",timeout=15000)
         page.keyboard.insert_text("8.2")
+        # Do not save unless the real Flutter text controller has received
+        # the intended input. A touch/keyboard race is not a storage error.
+        page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text==='8.2'",timeout=15000)
+        case["correction_input"]=ui()["d5-correction-input"]["text"]
         tap("d5-correction-save")
         page.wait_for_function("d5Read().then(JSON.parse).then(s=>s.rows.length===1&&s.rows[0].uuid!=="+json.dumps(row["uuid"])+")",timeout=15000)
         changed=db()["rows"][0]
-        assert changed["envelope"]["original_value"]=="8.2" and changed["envelope"]["original_unit"]=="mmol/L"
+        case["correction_readback"]={"original_value":changed["envelope"]["original_value"],"original_unit":changed["envelope"]["original_unit"]}
+        assert changed["envelope"]["original_value"]=="8.2" and changed["envelope"]["original_unit"]=="mmol/L",case["correction_readback"]
         assert db()["pending"]==0
         shot("05-corrected")
         case["checks"].append("CORRECTION_NEW_UUID_PASS")

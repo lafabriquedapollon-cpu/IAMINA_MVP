@@ -45,6 +45,8 @@ jobs:
       - name: Real Chromium loopback only, FR AR three viewports
         run: |
           set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
+          python scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d5-14-web" frontend/assets/fonts
           python -m pip install playwright==1.55.0
           python -m playwright install --with-deps chromium
           python -m http.server 7385 --bind 127.0.0.1 --directory "$RUNNER_TEMP/d5-14-web" > "$RUNNER_TEMP/d5-14-http.log" 2>&1 &

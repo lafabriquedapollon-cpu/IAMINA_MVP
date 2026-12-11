@@ -51,3 +51,17 @@ navigator/Intl preflight and original Intl exception stack without coercing
 arguments or swallowing errors; gate remaining viewports on both mobile
 bootstrap checks. This is a candidate remediation, not an established root
 cause or a PASS. Product source, debug gate and network policy unchanged.
+
+## Bootstrap recovery and next observed failures — run 48854826952
+
+All 6 contexts booted with valid explicit locales and no Intl exceptions.
+Capture and journal 6/6; correction and delete 3/6; complete cases 2/6.
+Arabic contexts attempted the Noto Sans Arabic engine fallback URL; browser
+guard aborted every attempt. Three correction readbacks disagreed with the
+expected 8.2 mmol/L, without logging the actual value. Artifact 16559299786,
+zip SHA256 3f3908741481e8c34a8ef9d061d4f563fd736757cb627007bf3eb97fec2445cc.
+Reuse existing prepare_d1_runtime_fonts.py with pinned local source/destination
+font digests and h4-font-requirements.txt; only generated fixture bootstrap
+is patched. No external font fetch or network allowlist change. Observe empty
+and exact 8.2 Flutter text controller before saving; log exact readback without
+weakening the oracle. Correction cause is still unconfirmed until next run.
