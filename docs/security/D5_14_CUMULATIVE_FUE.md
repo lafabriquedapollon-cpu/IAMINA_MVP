@@ -91,3 +91,25 @@ Reuse the same proven focused-input replacement method on every viewport;
 retain actual touch/pointer interaction and exact controller/readback/UUID
 and deletion assertions. Desktop keyboard shortcuts are not claimed as
 qualified. Product source unchanged. Next run must verify the change.
+
+## Initial browser slice recovered — CI 48863236390
+
+At d223d101d188345bb5bda0215dd627d60d470ca5, real Chromium initial slice
+6/6 PASS (FR/AR 390/768/1280), local fallback 2/2, zero blocked requests,
+page/Intl errors; capture, journal, exact correction, cancellation/deletion.
+Artifact 16564975695, ZIP SHA256 fc1d0960f357e06a779a7f0816e9dd8dd68b085786797c9979e0b91469a642c7.
+Preserve this proof, do not repeat correction/delete in the consumer slice.
+
+## C05/C06 consumer slice (candidate)
+
+Reuse the same fixture and real AddLogScreen twice, receipt navigation and
+actual pointer/touch controls. Independent exact oracle: 7.83 mmol/L equals
+141.0620697 mg/dL; 100 mg/dL; mean/median 120.53103485, displayed 121 mg/dL
+or 6.7 mmol/L. Observe real trend/KPI text, four range selections, exact
+plot input and disabled numeric target, selection corresponding to one of
+two actual rows, and report average/latest in default mg/dL. Check zero
+pending sync and unchanged DB through read-only consumers. Capture hashes.
+The dashboard is fixture composition, not full product shell; actual painter
+geometry already qualified by RecordingCanvas QA, not inferred from inputs.
+No report mmol/L, range switches in report, WebKit, mixed, access/visual
+comparison, real persistence or full FUE certificate yet. No product edits.

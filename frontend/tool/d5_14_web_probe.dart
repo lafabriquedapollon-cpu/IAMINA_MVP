@@ -49,13 +49,37 @@ Map<String,Object?> uiState() {
   final result = <String,Object?>{'errors': List<String>.of(errors)};
   final texts = <String>[];
   result['texts'] = texts;
+  final kpiTexts = <String>[];
+  final selectionTexts = <String>[];
+  final reportTexts = <String>[];
+  result['kpiTexts'] = kpiTexts;
+  result['selectionTexts'] = selectionTexts;
+  result['reportTexts'] = reportTexts;
   void visit(Element element) {
     final widget = element.widget;
     final key = widget.key;
     String? name;
     if (key is ValueKey<String> && watched.contains(key.value)) name = key.value;
-    if (widget is DashboardTrendPlot) name = 'trend-plot';
-    if (widget is DashboardTrendSelectionCard) name = 'trend-selection';
+    if (widget is DashboardTrendPlot) {
+      name = 'trend-plot';
+      final exact = widget.exact;
+      result['plotData'] = {
+        'ids':widget.logs.map((r)=>r.id).toList(),
+        'unit':widget.unit,'daily':widget.dailySummary,
+        'low':widget.low,'high':widget.high,
+        'exact':exact != null,
+        if (exact != null)
+          'canonical':exact.canonicalPlotValues().values.toList(),
+      };
+    }
+    if (widget is DashboardTrendRangeSelector) {
+      result['rangeIndex'] = widget.selectedIndex;
+    }
+    if (widget is DashboardTrendSelectionCard) {
+      name = 'trend-selection';
+      result['selectedId'] = widget.log.id;
+      result['selectedUnit'] = widget.unit;
+    }
     if (widget is AlertDialog) name = 'dialog';
     if (widget is FilledButton && element.findAncestorWidgetOfExactType<AlertDialog>() != null) {
       name = 'dialog-confirm';
@@ -69,6 +93,7 @@ Map<String,Object?> uiState() {
       element.visitAncestorElements((ancestor) {
         final k = ancestor.widget.key;
         if (k == const Key('d5-correction-input')) field = 'correction-editable';
+        if (k == const Key('glucose-input')) field = 'capture-editable';
         return field == null;
       });
       if (field != null) {
@@ -80,7 +105,25 @@ Map<String,Object?> uiState() {
         };
       }
     }
-    if (widget is Text && widget.data != null) texts.add(widget.data!);
+    if (widget is Text && widget.data != null) {
+      final value = widget.data!;
+      texts.add(value);
+      if (element.findAncestorWidgetOfExactType<DashboardAdaptiveKpiSection>() != null) {
+        kpiTexts.add(value);
+      }
+      if (element.findAncestorWidgetOfExactType<DashboardTrendSelectionCard>() != null) {
+        selectionTexts.add(value);
+      }
+      if (element.findAncestorWidgetOfExactType<ReportsScreen>() != null) {
+        reportTexts.add(value);
+        if (value == '100') name = 'report-latest-100';
+      }
+      final selector = element.findAncestorWidgetOfExactType<DashboardTrendRangeSelector>();
+      if (selector != null) {
+        final index = selector.labels.indexOf(value);
+        if (index >= 0) name = 'trend-range-$index';
+      }
+    }
     if (widget is AddLogScreen || widget is JournalScreen || widget is ReportsScreen) {
       result['direction'] = Directionality.of(element).name;
     }
@@ -135,17 +178,17 @@ Future<void> mount(bool arabic) async {
       logId:int.parse(state.pathParameters['id']!))),
     GoRoute(path:'/reports',builder:(_,_)=>const ReportsScreen()),
     GoRoute(path:'/dashboard',builder:(context,_)=>Scaffold(body:SafeArea(
-      child:ValueListenableBuilder<String>(valueListenable:unit,builder:(context,value,_)=>ListView(
-        padding:const EdgeInsets.all(12),children:[
+      child:ValueListenableBuilder<String>(valueListenable:unit,builder:(context,value,_)=>SingleChildScrollView(
+        padding:const EdgeInsets.all(12),child:Column(children:[
           Wrap(children:[
             TextButton(key:const Key('fixture-add'),onPressed:()=>context.go('/ajouter'),child:const Text('DEV Add')),
             TextButton(key:const Key('fixture-journal'),onPressed:()=>context.go('/journal'),child:const Text('DEV Journal')),
             TextButton(key:const Key('fixture-reports'),onPressed:()=>context.go('/reports'),child:const Text('DEV Reports')),
             TextButton(key:const Key('fixture-unit'),onPressed:()=>unit.value=value=='mg/dL'?'mmol/L':'mg/dL',child:Text(value)),
           ]),
-          DashboardAdaptiveKpiSection(unit:value,low:null,high:null),
-          DashboardTrendSection(unit:value,low:null,high:null),
-        ],
+          DashboardAdaptiveKpiSection(unit:value,low:70,high:180),
+          DashboardTrendSection(unit:value,low:70,high:180),
+        ]),
       )),
     ))),
   ]);

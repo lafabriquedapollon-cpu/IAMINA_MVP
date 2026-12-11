@@ -1,11 +1,11 @@
-name: D5-14 synthetic real Web initial slice
+name: D5-14 synthetic real Web consumers
 on:
   push:
     branches: [qualification/d5-14-convergence-20261211]
 permissions:
   contents: read
 jobs:
-  initial-web-slice:
+  consumers-web-slice:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -23,6 +23,8 @@ jobs:
           expected = {"frontend/tool/d5_14_web_probe.dart", "frontend/tool/d5_14_web_probe.py", "docs/security/D5_14_CUMULATIVE_FUE.md", ".github/workflows/d5-14-convergence.yml"}
           actual = set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
           assert actual == expected, actual
+          previous = "d223d101d188345bb5bda0215dd627d60d470ca5"
+          assert set(subprocess.check_output(["git","diff","--name-only",previous,"HEAD"],text=True).splitlines()) == expected
           PY
           git merge-base --is-ancestor f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD
           echo D5_14_SCOPED_DELTA_PASS
@@ -52,11 +54,11 @@ jobs:
           python -m http.server 7385 --bind 127.0.0.1 --directory "$RUNNER_TEMP/d5-14-web" > "$RUNNER_TEMP/d5-14-http.log" 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
-          python frontend/tool/d5_14_web_probe.py
+          D5_WEB_SLICE=consumers python frontend/tool/d5_14_web_probe.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: d5-14-initial-web-proof
+          name: d5-14-consumers-web-proof
           path: ${{ runner.temp }}/d5-14-web-proof/
           if-no-files-found: warn
           retention-days: 14

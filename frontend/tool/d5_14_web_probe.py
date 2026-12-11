@@ -14,6 +14,8 @@ ORIGIN = "http://127.0.0.1:7385"
 OUT = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web-proof"
 OUT.mkdir(exist_ok=True)
 HEAD = os.environ["GITHUB_SHA"]
+SLICE = os.environ.get("D5_WEB_SLICE", "initial")
+assert SLICE in ("initial","consumers")
 cases = []
 
 def exercise(browser, locale, width, height):
@@ -71,7 +73,7 @@ def exercise(browser, locale, width, height):
     def control(key):
         page.wait_for_function("key=>{const r=JSON.parse(d5Ui())[key];return r&&r.w>0&&r.h>0}",arg=key,timeout=30000)
         return ui()[key]
-    def tap(key):
+    def reveal(key):
         r=control(key)
         for _ in range(10):
             x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
@@ -81,6 +83,12 @@ def exercise(browser, locale, width, height):
             page.wait_for_timeout(180)
             r=control(key)
         x,y=r["x"]+r["w"]/2,r["y"]+r["h"]/2
+        assert 0<=x<width and 0<=y<height,(key,r)
+        return r
+    def tap(key, chart=False):
+        r=reveal(key)
+        x=r["x"]+r["w"]-12 if chart else r["x"]+r["w"]/2
+        y=r["y"]+r["h"]/2
         assert 0<=x<width and 0<=y<height,(key,r)
         if width<1000: page.touchscreen.tap(x,y)
         else: page.mouse.click(x,y)
@@ -118,6 +126,79 @@ def exercise(browser, locale, width, height):
         assert row["status"]=="d5_candidate_local" and row["envelope"]["original_value"]=="7.83" and row["envelope"]["original_unit"]=="mmol/L",row
         shot("03-receipt")
         case["checks"].append("CAPTURE_SOURCE_AND_UNIT_PASS")
+        if SLICE=="consumers":
+            # Use the real receipt action and a new AddLogScreen. Do not
+            # repeat correction/delete already qualified at d223d101.
+            tap("post-save-done")
+            control("fixture-add")
+            tap("fixture-add")
+            control("glucose-input")
+            page.wait_for_timeout(350)
+            tap("glucose-input")
+            page.wait_for_function("JSON.parse(d5Ui())['capture-editable']?.focused===true",timeout=15000)
+            field=page.locator("input:focus, textarea:focus")
+            field.wait_for(state="attached",timeout=10000)
+            assert field.count()==1
+            field.fill("100")
+            page.wait_for_function("JSON.parse(d5Ui())['glucose-input']?.text==='100'",timeout=15000)
+            tap("save-log-button")
+            control("post-save-receipt")
+            actual=db()
+            assert actual["pending"]==0 and len(actual["rows"])==2,actual
+            expected_units={("7.83","mmol/L"),("100","mg/dL")}
+            assert {(r["envelope"]["original_value"],r["envelope"]["original_unit"]) for r in actual["rows"]}==expected_units,actual
+            ids={r["id"]:r["envelope"]["original_unit"] for r in actual["rows"]}
+            case["checks"].append("TWO_REAL_CAPTURES_PASS")
+            tap("post-save-done")
+            def check_plot(unit,avg,index):
+                page.wait_for_function("""([unit,avg,index])=>{
+                  const s=JSON.parse(d5Ui()), p=s.plotData;
+                  return p && p.unit===unit && s.rangeIndex===index &&
+                    s['d5-trend-exact-average']?.text===avg &&
+                    s.kpiTexts.includes(avg+' '+unit);
+                }""",arg=[unit,avg,index],timeout=30000)
+                observed=ui()
+                plot=observed["plotData"]
+                assert plot["exact"] and plot["low"] is None and plot["high"] is None,plot
+                assert set(plot["ids"])==set(ids) and set(plot["canonical"])=={"141.0620697","100"},plot
+                assert plot["daily"]==(index!=0),plot
+                assert "—" in observed["kpiTexts"],observed["kpiTexts"]
+                case.setdefault("plot_observations",[]).append({"unit":unit,"average":avg,"range":index,"plot":plot,"kpi":observed["kpiTexts"]})
+            check_plot("mg/dL","121",1)
+            reveal("trend-plot")
+            shot("07-daily-mg")
+            for index in (0,2,3,1):
+                tap("trend-range-"+str(index))
+                check_plot("mg/dL","121",index)
+            case["checks"].append("GRAPH_RANGES_AND_KPI_MG_PASS")
+            tap("fixture-unit")
+            check_plot("mmol/L","6.7",1)
+            tap("trend-range-0")
+            check_plot("mmol/L","6.7",0)
+            tap("trend-plot",chart=True)
+            page.wait_for_function("JSON.parse(d5Ui())['trend-selection']!=null",timeout=15000)
+            selected=ui()
+            assert selected["selectedId"] in ids and selected["selectedUnit"]=="mmol/L",selected
+            expected="7.8" if ids[selected["selectedId"]]=="mmol/L" else "5.6"
+            assert expected in selected["selectionTexts"] and "mmol/L" in selected["selectionTexts"],selected["selectionTexts"]
+            case["selection"]={"id":selected["selectedId"],"expected":expected,"texts":selected["selectionTexts"]}
+            reveal("trend-selection")
+            shot("08-selected-mmol")
+            case["checks"].append("GRAPH_EXACT_SELECTION_MMOl_PASS")
+            tap("fixture-reports")
+            page.wait_for_function("""()=>{
+              const t=JSON.parse(d5Ui()).reportTexts;
+              return t.includes('121 mg/dL') && t.includes('100');
+            }""",timeout=30000)
+            case["report_texts"]=ui()["reportTexts"]
+            shot("09-report-summary")
+            reveal("report-latest-100")
+            shot("10-report-latest")
+            case["checks"].append("REPORT_MG_AVERAGE_LATEST_PASS")
+            assert db()==actual,(db(),actual)
+            assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
+            case["status"]="PASS"
+            return
         tap("post-save-view-journal")
         page.wait_for_function("JSON.parse(d5Ui()).texts.some(t=>t.includes('141'))",timeout=15000)
         shot("04-journal")
@@ -209,6 +290,6 @@ with sync_playwright() as p:
                     "checks":[],"frames":[],"status":"NOT_RUN",
                     "reason":"Mobile bootstrap gate not met"})
     browser.close()
-(OUT/"report.json").write_text(json.dumps({"head":HEAD,"scope":"initial synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
+(OUT/"report.json").write_text(json.dumps({"head":HEAD,"scope":SLICE+" synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
 assert len(cases)==6 and all(c["status"]=="PASS" for c in cases),json.dumps(cases,ensure_ascii=False)
-print("D5_14_INITIAL_WEB_SLICE_PASS 6/6 (not full FUE)")
+print("D5_14_"+SLICE.upper()+"_WEB_SLICE_PASS 6/6 (not full FUE)")
