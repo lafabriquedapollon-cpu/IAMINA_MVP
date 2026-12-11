@@ -65,7 +65,7 @@ void main() {
   });
 
   test(
-    'profile removes stock AppBar only on mobile and desktop stays intact',
+    'settings removes stock AppBar only on mobile and desktop stays intact',
     () {
       expect(
         profile,
@@ -73,12 +73,13 @@ void main() {
       );
       expect(
         profile,
-        contains('if (isMobile) AminaMobilePageHeader(title: l10n.myProfile)'),
+        contains('if (isMobile) AminaMobilePageHeader(title: title)'),
       );
       expect(
         profile,
-        contains('AppBar(title: Text(l10n.myProfile), centerTitle: true)'),
+        contains('AppBar(title: Text(title), centerTitle: true)'),
       );
+      expect(profile, contains("fr: 'Paramètres', en: 'Settings', ar: 'الإعدادات'"));
     },
   );
 

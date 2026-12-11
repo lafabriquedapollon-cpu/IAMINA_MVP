@@ -1,18 +1,33 @@
 """Dedicated Vercel Preview settings: no product apps, routes or accounts."""
 import os
 import re
+import sys
 from urllib.parse import parse_qs, urlsplit, unquote
 import dj_database_url
+import certifi
+import ssl
+from pathlib import Path
 
 def require(ok):
     if not ok:
         raise ValueError("Physical lab configuration refused")
 
-require(os.environ.get("VERCEL")=="1" and os.environ.get("VERCEL_ENV")=="preview"
-        and os.environ.get("VERCEL_PROJECT_ID")=="prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP"
-        and os.environ.get("IAMINA_PHYSICAL_E2E")=="synthetic-v1"
-        and os.environ.get("IAMINA_D1_SAFARI_LAB_ONLY")=="synthetic-preview-v1"
-        and os.environ.get("IAMINA_ENV")=="development")
+def boot_require(ok, code):
+    if not ok:
+        try:
+            print("D1_PHYSICAL_BOOT_REFUSED " + code, file=sys.stderr, flush=True)
+        except Exception:
+            pass  # Never change the refusal when diagnostics fail.
+    require(ok)
+
+# Preserve the original short-circuit order and exact comparisons.
+# Codes are fixed literals only; never log environment values.
+boot_require(os.environ.get("VERCEL")=="1", "VERCEL")
+boot_require(os.environ.get("VERCEL_ENV")=="preview", "VERCEL_ENV")
+boot_require(os.environ.get("VERCEL_PROJECT_ID")=="prj_hnlWE6QdXtWvYVfwe2JVAqIKPUiP", "PROJECT")
+boot_require(os.environ.get("IAMINA_PHYSICAL_E2E")=="synthetic-v1", "PHYSICAL_FLAG")
+boot_require(os.environ.get("IAMINA_D1_SAFARI_LAB_ONLY")=="synthetic-preview-v1", "SAFARI_FLAG")
+boot_require(os.environ.get("IAMINA_ENV")=="development", "LAB_ENV")
 host=os.environ.get("VERCEL_URL","")
 # Exact deployment-name pattern observed in the existing project, no custom alias.
 require(re.fullmatch(r"iamina-d1-6-safari-django-preview-20261113-[a-z0-9]{9}(?:-achraf-benmoussa-s-projects)?\.vercel\.app",host))
@@ -33,7 +48,21 @@ require(parsed.scheme in ("postgres","postgresql") and
         and params.get("sslmode")==["verify-full"]
         and set(params)<=set(("sslmode","sslrootcert","channel_binding"))
         and params.get("sslrootcert")==["system"])
+# Keep the existing secret URI contract, but never delegate trust to the
+# runtime's OpenSSL default paths. Scope the explicit CA file to this DB.
+boot_require(certifi.__version__ == "2026.11.20", "CA_VERSION")
+PHYSICAL_LAB_CA_FILE = certifi.where()
+try:
+    ca = Path(PHYSICAL_LAB_CA_FILE)
+    require(ca.is_absolute() and ca.is_file())
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=PHYSICAL_LAB_CA_FILE)
+    require(context.cert_store_stats()["x509_ca"] > 0)
+except Exception:
+    boot_require(False, "CA_BUNDLE")
 DATABASES={"default":dj_database_url.parse(url,conn_max_age=0)}
+DATABASES["default"]["OPTIONS"]["sslrootcert"] = PHYSICAL_LAB_CA_FILE
+DATABASES["default"]["OPTIONS"]["gssencmode"] = "disable"
 DEBUG=False
 ALLOWED_HOSTS=[host]
 ROOT_URLCONF="core.d1_physical_lab_web"

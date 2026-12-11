@@ -1,0 +1,28 @@
+name: IAMINA D3 profile binding
+on:
+  push:
+    branches: [qualification/d3-profile-binding-20261211]
+permissions:
+  contents: read
+jobs:
+  d3-profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Attest source and install pinned Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Analyze and exercise profile entry and scope retirement
+        working-directory: frontend
+        run: |
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub --no-fatal-infos lib/services/d3_preferences_access.dart lib/services/patient_vault_app_host.dart lib/features/profile/profile_screen.dart lib/features/profile/d3_profile_preferences_tile.dart test/features/profile/d3_profile_preferences_tile_test.dart lib/services/api_client.dart test/services/d30_local_only_pilot_transport_test.dart
+          flutter test --no-pub --reporter expanded test/services/d30_local_only_pilot_transport_test.dart

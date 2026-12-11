@@ -20,7 +20,7 @@ from django.http import HttpResponse, JsonResponse
 from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
-from core.d1_physical_lab_candidate import DurablePhysicalSessions, SESSION_TABLE, check_lab_database
+from core.d1_physical_lab_candidate import DurablePhysicalSessions, SESSION_TABLE, check_lab_database, prepare_lab_connection
 from core.d1_prf_authority_candidate import ProvisionAuthority, Refused, VerifiedContext, TABLE, canonical, require, hex_id
 from core.d1_prf_https_qualification_candidate import b64, decode
 from core.d1_prf_transport_candidate import exact, no_duplicates
@@ -73,24 +73,36 @@ def operator(request):
         hashlib.sha256(token.encode("ascii")).hexdigest(), settings.PHYSICAL_LAB_OPERATOR_HASH))
 
 
-def post_body(request):
-    boundary(request)
-    require(request.method == "POST" and request.headers.get("Origin") == settings.PHYSICAL_LAB_ORIGIN
-            and request.headers.get("Sec-Fetch-Site") == "same-origin"
-            and request.content_type == "application/json")
+def post_body(request, *, mark=lambda _code: None):
+    boundary(request, mark=mark)
+    mark("METHOD")
+    require(request.method == "POST")
+    mark("ORIGIN")
+    require(request.headers.get("Origin") == settings.PHYSICAL_LAB_ORIGIN)
+    mark("FETCH_SITE")
+    require(request.headers.get("Sec-Fetch-Site") == "same-origin")
+    mark("CONTENT_TYPE")
+    require(request.content_type == "application/json")
+    mark("OPERATOR")
     operator(request)
+    mark("BODY_LENGTH")
     length = request.META.get("CONTENT_LENGTH","")
     require(length.isascii() and length.isdecimal() and 0 < int(length) <= 32768)
+    mark("BODY_READ")
     body = request.body
     require(len(body) == int(length))
     return body
 
 
-def response_or_refusal(fn):
+def response_or_refusal(fn, *, on_refusal=lambda: None):
     try:
         return protected(JsonResponse(fn()))
     except Exception:
         # Never log raw credentials, request bodies, operator secrets or DB errors.
+        try:
+            on_refusal()
+        except Exception:
+            pass  # Diagnostics cannot alter the fail-closed response.
         return protected(JsonResponse({"error":"D1_PHYSICAL_LAB_REFUSED"},status=403))
 
 
@@ -111,8 +123,11 @@ class LockedAuthority(ProvisionAuthority):
 
 
 class PhysicalLab:
-    def __init__(self, origin, issuer, guard):
-        self.sessions = DurablePhysicalSessions(origin,guard)
+    def __init__(self, origin, issuer, guard, *, mark=lambda _code: None,
+                 prepare_connection=None):
+        self._mark = mark
+        self.sessions = DurablePhysicalSessions(origin,guard,mark=mark,
+                                                prepare_connection=prepare_connection)
         self.issuer = issuer
         self.authority = LockedAuthority(issuer,origin)
 
@@ -122,12 +137,18 @@ class PhysicalLab:
 
     def enroll_begin(self):
         # Explicit preseed, never infer freshness from missing local storage.
+        self._mark("ENROLL_CHALLENGE")
         create, prove = b64(secrets.token_bytes(32)), b64(secrets.token_bytes(32))
         def work(cur,row,now):
+            self._mark("ENROLL_SESSION_FRESH")
             require(row[0] == "" and row[2] is None)
+            self._mark("ENROLL_PENDING")
             require(row[1] is None or json.loads(row[1])["expires"] <= now)
+            self._mark("ENROLL_AUTHORITY_LOCK")
             cur.execute(f"SELECT state,binding,ticket,signature FROM {TABLE} WHERE owner=%s FOR UPDATE",[OWNER])
+            self._mark("ENROLL_AUTHORITY_FRESH")
             require(cur.fetchone() == ("unknown","",None,None))
+            self._mark("ENROLL_PENDING_WRITE")
             p = canonical({"create":create,"prove":prove,"expires":now+120000})
             cur.execute(f"UPDATE {SESSION_TABLE} SET pending=%s WHERE owner=%s",[p,OWNER])
             return {"create":create,"prove":prove}
@@ -227,9 +248,17 @@ class PhysicalLab:
         raise Refused("D1_PHYSICAL_LAB_REFUSED")
 
 
-def lab():
+def lab(*, mark=None):
+    if mark is not None:
+        mark("ISSUER_DECODE")
     issuer=serialization.load_der_private_key(decode(settings.PHYSICAL_LAB_ISSUER),password=None)
-    return PhysicalLab(settings.PHYSICAL_LAB_ORIGIN,issuer,check_lab_database)
+    if mark is None:
+        return PhysicalLab(settings.PHYSICAL_LAB_ORIGIN,issuer,check_lab_database,
+                           prepare_connection=prepare_lab_connection)
+    mark("ISSUER_AND_ORIGIN")
+    return PhysicalLab(settings.PHYSICAL_LAB_ORIGIN,issuer,
+                       lambda: check_lab_database(mark=mark),mark=mark,
+                       prepare_connection=lambda: prepare_lab_connection(mark=mark))
 
 
 @csrf_exempt
@@ -240,7 +269,26 @@ def api(request,action):
         body=post_body(request)
         data=json.loads(body.decode("utf-8"),object_pairs_hook=no_duplicates)
         return lab().call(action,data,body,request)
-    return response_or_refusal(execute)
+    if action != "enroll-begin":
+        return response_or_refusal(execute)
+
+    # Request-local stage, never request data. No diagnostics for other routes.
+    stage = "BOUNDARY_HTTPS"
+    def mark(code):
+        nonlocal stage
+        stage = code
+    def enroll():
+        body=post_body(request,mark=mark)
+        mark("JSON")
+        data=json.loads(body.decode("utf-8"),object_pairs_hook=no_duplicates)
+        instance=lab(mark=mark)
+        mark("ENROLL_PAYLOAD")
+        result=instance.call(action,data,body,request)
+        mark("RESPONSE")
+        return result
+    def report():
+        print("D1_PHYSICAL_ENROLL_REFUSED " + stage, file=sys.stderr, flush=True)
+    return response_or_refusal(enroll,on_refusal=report)
 
 
 def asset(request,name="index.html"):

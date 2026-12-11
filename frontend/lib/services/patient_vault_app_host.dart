@@ -13,6 +13,7 @@ import 'app_lock_service.dart';
 import 'auth_service.dart';
 import 'consent_evidence_store.dart';
 import 'consent_service.dart';
+import 'd3_preferences_access.dart';
 import 'locale_preference_service.dart';
 import 'modules_provider.dart';
 import 'offline_demo_audit_seed.dart';
@@ -32,12 +33,14 @@ class _VaultBindings {
   final AppRouterHolder router;
   final int authEpoch;
   final PatientMealSession meals;
+  final D3PreferencesAccess d3Preferences;
   bool syncStarted = false;
 
   _VaultBindings(this.db, this.scope, this.evidence, this.consent,
-      this.sync, this.router, this.authEpoch, this.meals);
+      this.sync, this.router, this.authEpoch, this.meals, this.d3Preferences);
 
   void dispose() {
+    d3Preferences.dispose();
     meals.dispose();
     router.dispose();
     consent.dispose();
@@ -112,6 +115,7 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
   void _retire(_VaultBindings old) {
     // First remove providers from the widget tree, then dispose stream/router
     // clients after the frame. Auth epoch already stops stale sync egress.
+    old.d3Preferences.retire();
     old.meals.retire();
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
@@ -206,8 +210,55 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
                 : widget.auth.boundNativeAccountId == scope.nativeDjangoUserId &&
                     widget.auth.hasRemoteApiCredential),
       );
+      final d3Preferences = D3PreferencesAccess(
+        admissionChanges: Listenable.merge([
+          widget.controller, widget.appLock, widget.auth,
+        ]),
+        canUse: () =>
+            mounted &&
+            widget.auth.isInitialized &&
+            widget.auth.isAuthenticated &&
+            !widget.auth.isAnonymous &&
+            !widget.auth.isAuditSession &&
+            widget.appLock.isInitialized &&
+            widget.appLock.isConfigured &&
+            widget.appLock.isUnlocked &&
+            !widget.appLock.isExplicitlySkipped &&
+            identical(widget.controller.activeDatabase, db) &&
+            widget.controller.activeScope?.databaseName == scope.databaseName &&
+            scope.nativeDjangoUserId != null &&
+            widget.auth.boundNativeAccountId == scope.nativeDjangoUserId &&
+            widget.auth.hasRemoteApiCredential &&
+            AuthService.authEpoch == epoch,
+        read: (locale) async {
+          final response = await widget.api.client.get(Uri(
+            path: '/api/v1/account/ai-feature-intents',
+            queryParameters: {'locale': locale},
+          ));
+          final body = response.body;
+          if (!response.isSuccessful || body is! Map<String, dynamic>) {
+            throw StateError('Preferences unavailable');
+          }
+          return body;
+        },
+        write: (feature, body) async {
+          final response = await widget.api.client.put(
+            Uri(path: '/api/v1/account/ai-feature-intents/$feature'),
+            body: body,
+          );
+          final result = response.body;
+          if (!response.isSuccessful || result is! Map ||
+              result['feature'] != feature ||
+              result['revision'] != (body['expected_revision'] as int) + 1 ||
+              result['intent_enabled'] != body['enabled'] ||
+              result['activation_available'] != false ||
+              result['external_ai_authorized'] != false) {
+            throw StateError('Preference not confirmed');
+          }
+        },
+      );
       final bundle = _VaultBindings(
-        db, scope, evidence, consent, sync, router, epoch, meals,
+        db, scope, evidence, consent, sync, router, epoch, meals, d3Preferences,
       );
       if (!mounted || generation != _generation ||
           widget.controller.activeDatabase != db ||
@@ -280,6 +331,7 @@ class _PatientVaultAppHostState extends State<PatientVaultAppHost> {
           Provider<ApiClient>.value(value: widget.api),
           Provider<SyncService>.value(value: bundle.sync),
           ChangeNotifierProvider<PatientMealSession>.value(value: bundle.meals),
+          ChangeNotifierProvider<D3PreferencesAccess>.value(value: bundle.d3Preferences),
           Provider<ConsentEvidenceStore>.value(value: bundle.evidence),
           ChangeNotifierProvider<ConsentService>.value(value: bundle.consent),
           ChangeNotifierProvider<LocalePreferenceService>.value(

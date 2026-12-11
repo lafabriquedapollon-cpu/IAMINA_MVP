@@ -49,7 +49,9 @@ void main() {
             return http.Response('{}', 200);
           }),
         );
-        await tester.runAsync(() => auth.initialize());
+        // All mock storage, service futures and gesture dispatch must share
+        // the widget-test scheduler; crossing runAsync strands queued work.
+        await auth.initialize();
         expect(auth.hasRemoteApiCredential, isTrue);
         expect(auth.boundNativeAccountId, 42);
 
@@ -139,8 +141,22 @@ void main() {
         final logout = find.byIcon(Icons.logout_rounded);
         expect(logout, findsOneWidget);
         await tester.ensureVisible(logout);
+        expect(logout.hitTestable(), findsOneWidget);
         await tester.tap(logout);
+        await tester.pump();
+        expect(auth.isAuthenticated, isFalse,
+            reason: 'Pointer must retire the local session immediately');
+        // Drive the same fake-async scheduler to completion, not wall time.
+        for (var i = 0; i < 20 && logoutRequests == 0; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
         await tester.pumpAndSettle();
+        expect(await const FlutterSecureStorage().read(
+          key: 'iamina_native_access_token'), isNull);
+        expect(await const FlutterSecureStorage().read(
+          key: 'iamina_native_account_binding_v1'), isNull);
+        expect(await const FlutterSecureStorage().read(
+          key: 'iamina_local_session_v1'), isNull);
 
         expect(logoutRequests, 1);
         expect(auth.isAuthenticated, isFalse);

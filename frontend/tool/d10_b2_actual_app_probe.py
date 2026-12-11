@@ -337,7 +337,7 @@ try:
                 page.screenshot(path=str(PROOF/"diagnostic-country-failure.png"),
                                 animations="disabled",timeout=15000)
                 raise
-        elif (LANG,WIDTH,HEIGHT)==("fr",768,1024):
+        elif LANG in ("fr","en") and (WIDTH,HEIGHT)==(768,1024):
             # The tablet locator disappeared after clicking. Use the
             # actual Flutter field focus, already qualified by the mobile
             # country keyboard gate, rather than a transient semantics node.
@@ -347,7 +347,24 @@ try:
                 receipt["countryTabletBeforeQuery"]=observe()
                 page.keyboard.press("ControlOrMeta+a")
                 page.keyboard.insert_text(COUNTRY_LABEL)
-                wait("s.countryQueryMatches===true")
+                try:
+                    wait("s.countryQueryMatches===true",timeout=3000)
+                    receipt["countryTabletInputMethod"]="atomic_text"
+                except Exception:
+                    # Preserve the failed first attempt; a Flutter focus flag
+                    # alone does not prove that the browser text input is attached.
+                    receipt["countryTabletFirstAttempt"]=observe()
+                    page.screenshot(path=str(PROOF/"diagnostic-country-tablet-first-attempt.png"),
+                                    animations="disabled",timeout=15000)
+                    # A click can toggle an already-open DropdownMenu and
+                    # retire its field focus. Reacquire through real Tab traversal.
+                    if not observe()["countryFocused"]:
+                        tab_to("onboarding-country-search")
+                    wait("s.countryFocused===true",timeout=5000)
+                    page.keyboard.press("ControlOrMeta+a")
+                    page.keyboard.type(COUNTRY_LABEL,delay=120)
+                    wait("s.countryQueryMatches===true",timeout=10000)
+                    receipt["countryTabletInputMethod"]="keyboard_refocus_then_typing"
                 receipt["countryTabletAfterQuery"]=observe()
                 page.get_by_role("button",name=COUNTRY_LABEL,exact=True).wait_for(timeout=10000)
                 receipt["countryInput"]={"method":"keyboard_query_explicit_option","queryVerified":True}
