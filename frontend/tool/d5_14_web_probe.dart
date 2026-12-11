@@ -81,6 +81,18 @@ Map<String,Object?> uiState() {
       result['selectedId'] = widget.log.id;
       result['selectedUnit'] = widget.unit;
     }
+    // Observe only; the browser must wait for the intended current route.
+    if (widget is JournalScreen || widget is EditLogScreen || widget is AlertDialog) {
+      final route = ModalRoute.of(element);
+      final routeKey = widget is JournalScreen ? 'journalRoute' :
+        widget is EditLogScreen ? 'editRoute' : 'dialogRoute';
+      result[routeKey] = {
+        'current':route?.isCurrent ?? false,
+        'settled':route?.animation?.status == AnimationStatus.completed &&
+          (route?.secondaryAnimation?.status ?? AnimationStatus.dismissed) == AnimationStatus.dismissed,
+        if (widget is EditLogScreen) 'id':widget.logId,
+      };
+    }
     if (widget is AlertDialog) name = 'dialog';
     if (widget is FilledButton && element.findAncestorWidgetOfExactType<AlertDialog>() != null) {
       name = 'dialog-confirm';
@@ -157,7 +169,7 @@ Map<String,Object?> uiState() {
   return result;
 }
 
-Future<JSString> readState() async {
+Future<JSString> readState() => db.transaction(() async {
   final rows = await db.select(db.logEntries).get();
   final observed = <Map<String,Object?>>[];
   for (final row in rows) {
@@ -168,7 +180,7 @@ Future<JSString> readState() async {
     });
   }
   return jsonEncode({'rows':observed,'pending':(await db.getPendingLogs()).length}).toJS;
-}
+});
 
 Future<void> mount(bool arabic, bool legacy, bool mmolReport) async {
   if (!kDebugMode) throw StateError('D5 synthetic debug fixture only');

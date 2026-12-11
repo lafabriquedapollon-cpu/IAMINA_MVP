@@ -144,3 +144,24 @@ because generated PatientProfilesCompanion.insert requires Value<int> for
 userId. Confirmed the generated signature; wrap synthetic ID 900001 in
 const Value(900001). No product, test assertions or guard changes. Prior
 Chromium 6/6 + 6/6 evidence remains valid. New CI must verify all three slices.
+
+## Partial WebKit result — CI 48869897785
+
+At 04e2cfef8c98302f7264d6cc159fbb45f5ae0a6f, WebKit consumers 6/6 and
+Chromium mixed 6/6 PASS, preserve both. WebKit initial 2/6 PASS (both
+390px mobile cases), all six boot/capture/journal PASS. FR desktop readback
+7.83 after requested 8.2; the old asynchronous wait and subsequent
+separate read do not identify which UUID was observed. This is unresolved
+until exact committed snapshot and identity are verified. Three other
+cases failed during navigation to deletion/dialog, including disappearing
+control between wait and read. No external requests or page/Intl errors.
+Artifact 16568121115, ZIP SHA256 ffad8a3009a8ebefc45856c6fb0efd6feb0eb5bc689534ff6c8b1c7db112b090.
+
+Targeted candidate: observe current settled route/row and dialog before
+interactions; take rectangle from the successful predicate; read one
+transactional snapshot after real editor exits (no retry of writes, no
+poll for desired value); explicitly assert new UUID and exact 8.2, unchanged
+full snapshot on cancellation, empty snapshot after confirmed deletion.
+Record last route and DB state on failure. Re-run only WebKit initial;
+no changes to product, network guard or business assertions. Prior red
+readback remains a possible defect until proved otherwise.

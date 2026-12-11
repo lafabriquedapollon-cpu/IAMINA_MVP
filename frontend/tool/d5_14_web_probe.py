@@ -74,8 +74,14 @@ def exercise(browser, locale, width, height):
     def db():
         return page.evaluate("d5Read().then(JSON.parse)")
     def control(key):
-        page.wait_for_function("key=>{const r=JSON.parse(d5Ui())[key];return r&&r.w>0&&r.h>0}",arg=key,timeout=30000)
-        return ui()[key]
+        # Return the same observed rectangle that satisfied the predicate,
+        # never query a second potentially disappearing element.
+        return page.wait_for_function("key=>{const r=JSON.parse(d5Ui())[key];return r&&r.w>0&&r.h>0?r:null}",arg=key,timeout=30000).json_value()
+    def route_ready(name, row_id=None):
+        return page.wait_for_function("""([name,id])=>{
+          const s=JSON.parse(d5Ui()), r=s[name];
+          return r && r.current && r.settled && (id===null || r.id===id) ? r : null;
+        }""",arg=[name,row_id],timeout=30000).json_value()
     def reveal(key):
         r=control(key)
         for _ in range(10):
@@ -249,11 +255,13 @@ def exercise(browser, locale, width, height):
             case["status"]="PASS"
             return
         tap("post-save-view-journal")
+        route_ready("journalRoute")
         page.wait_for_function("JSON.parse(d5Ui()).texts.some(t=>t.includes('141'))",timeout=15000)
         shot("04-journal")
         case["checks"].append("JOURNAL_DISPLAY_PASS")
         # Journal row tap, real edit UI, no programmatic mutation.
         tap("journal-row-"+str(row["id"]))
+        route_ready("editRoute",row["id"])
         control("d5-correction-input")
         # A browser context may mount a TextField before the route transition
         # ends. Wait for stable layout and the actual focused editable.
@@ -283,21 +291,31 @@ def exercise(browser, locale, width, height):
         page.wait_for_function("JSON.parse(d5Ui())['d5-correction-input']?.text==='8.2'",timeout=15000)
         case["correction_input"]=ui()["d5-correction-input"]["text"]
         tap("d5-correction-save")
-        page.wait_for_function("d5Read().then(JSON.parse).then(s=>s.rows.length===1&&s.rows[0].uuid!=="+json.dumps(row["uuid"])+")",timeout=15000)
-        changed=db()["rows"][0]
+        # The actual edit route leaves only after replace has finished.
+        # Observe once after navigation, without polling for a desired value.
+        route_ready("journalRoute")
+        committed=db()
+        case["correction_snapshot"]=committed
+        assert len(committed["rows"])==1 and committed["pending"]==0,committed
+        changed=committed["rows"][0]
         case["correction_readback"]={"original_value":changed["envelope"]["original_value"],"original_unit":changed["envelope"]["original_unit"]}
-        assert changed["envelope"]["original_value"]=="8.2" and changed["envelope"]["original_unit"]=="mmol/L",case["correction_readback"]
-        assert db()["pending"]==0
+        assert changed["uuid"]!=row["uuid"] and changed["envelope"]["original_value"]=="8.2" and changed["envelope"]["original_unit"]=="mmol/L",committed
         shot("05-corrected")
         case["checks"].append("CORRECTION_NEW_UUID_PASS")
         tap("journal-row-"+str(changed["id"]))
+        route_ready("editRoute",changed["id"])
         tap("d5-correction-delete")
+        route_ready("dialogRoute")
         tap("dialog-cancel")
-        assert db()["rows"][0]["uuid"]==changed["uuid"]
+        route_ready("editRoute",changed["id"])
+        assert db()==committed,(db(),committed)
         tap("d5-correction-delete")
+        route_ready("dialogRoute")
         tap("dialog-confirm")
-        page.wait_for_function("d5Read().then(JSON.parse).then(s=>s.rows.length===0)",timeout=15000)
-        assert db()["pending"]==0
+        route_ready("journalRoute")
+        deleted=db()
+        case["delete_snapshot"]=deleted
+        assert deleted=={"rows":[],"pending":0},deleted
         shot("06-deleted")
         case["checks"].append("DELETE_CANCEL_CONFIRM_PASS")
         assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
@@ -313,7 +331,10 @@ def exercise(browser, locale, width, height):
         case["console_errors"]=console_errors[:30]
         try:
             case["intl_failures"]=page.evaluate("window.d5IntlFailures || []")
-            case["last_editable"]=ui().get("correction-editable")
+            last_ui=ui()
+            case["last_editable"]=last_ui.get("correction-editable")
+            case["last_routes"]={k:last_ui.get(k) for k in ("journalRoute","editRoute","dialogRoute")}
+            case["last_snapshot"]=db()
             case["active_dom"]=page.evaluate("""() => {
               const e=document.activeElement;
               return e ? {tag:e.tagName,type:e.getAttribute('type'),
