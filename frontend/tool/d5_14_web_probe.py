@@ -11,15 +11,18 @@ import traceback
 from playwright.sync_api import sync_playwright
 
 ORIGIN = "http://127.0.0.1:7385"
-OUT = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web-proof"
-OUT.mkdir(exist_ok=True)
 HEAD = os.environ["GITHUB_SHA"]
 SLICE = os.environ.get("D5_WEB_SLICE", "initial")
-assert SLICE in ("initial","consumers")
+ENGINE = os.environ.get("D5_WEB_ENGINE", "chromium")
+assert SLICE in ("initial","consumers","mixed")
+assert ENGINE in ("chromium","webkit")
+MMOL_REPORT = ENGINE=="webkit" and SLICE=="consumers"
+OUT = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web-proof" / (ENGINE+"-"+SLICE)
+OUT.mkdir(parents=True,exist_ok=True)
 cases = []
 
 def exercise(browser, locale, width, height):
-    case = {"locale":locale,"viewport":[width,height],"head":HEAD,"checks":[],"frames":[]}
+    case = {"engine":ENGINE,"locale":locale,"viewport":[width,height],"head":HEAD,"checks":[],"frames":[]}
     cases.append(case)
     ctx = browser.new_context(viewport={"width":width,"height":height},
         device_scale_factor=1,has_touch=width<1000,service_workers="block",
@@ -103,10 +106,25 @@ def exercise(browser, locale, width, height):
         page.wait_for_function("typeof window.d5Mount==='function' || (window.d5IntlFailures || []).length > 0",timeout=60000)
         assert page.evaluate("typeof window.d5Mount==='function'"),page.evaluate("window.d5IntlFailures")
         case["checks"].append("BROWSER_BOOT_PASS")
-        page.evaluate("ar=>d5Mount(ar)",locale=="ar")
+        page.evaluate("args=>d5Mount(...args)",[locale=="ar",SLICE=="mixed",MMOL_REPORT])
+        if SLICE=="mixed":
+            page.wait_for_function("""()=>{
+              const s=JSON.parse(d5Ui());
+              return s.plotData && s.plotData.exact===false &&
+                s.kpiTexts.includes('103 mg/dL');
+            }""",timeout=30000)
+            legacy=db()
+            assert len(legacy["rows"])==1 and legacy["rows"][0]["status"]=="synced" and legacy["pending"]==0,legacy
+            reveal("trend-plot")
+            shot("00-legacy-plot")
+            case["checks"].append("LEGACY_ONLY_PLOT_KPI_PASS")
+            tap("fixture-add")
         control("glucose-input")
         assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
-        assert db()=={"rows":[],"pending":0}
+        if SLICE!="mixed":
+            assert db()=={"rows":[],"pending":0}
+        else:
+            assert db()==legacy
         shot("01-before")
         tap("glucose-half-dial-unit-toggle")
         tap("glucose-input")
@@ -121,11 +139,35 @@ def exercise(browser, locale, width, height):
         tap("save-log-button")
         control("post-save-receipt")
         actual=db()
-        assert actual["pending"]==0 and len(actual["rows"])==1,actual
-        row=actual["rows"][0]
+        assert actual["pending"]==0 and len(actual["rows"])==(2 if SLICE=="mixed" else 1),actual
+        row=next(r for r in actual["rows"] if r["status"]=="d5_candidate_local")
         assert row["status"]=="d5_candidate_local" and row["envelope"]["original_value"]=="7.83" and row["envelope"]["original_unit"]=="mmol/L",row
         shot("03-receipt")
         case["checks"].append("CAPTURE_SOURCE_AND_UNIT_PASS")
+        if SLICE=="mixed":
+            assert legacy["rows"][0] in actual["rows"]
+            tap("post-save-done")
+            page.wait_for_function("""()=>{
+              const s=JSON.parse(d5Ui());
+              return s['d5-trend-exact-average']?.text==='—' &&
+                s.plotData==null && s.kpiTexts.includes('— mg/dL');
+            }""",timeout=30000)
+            case["mixed_dashboard"]=ui()
+            reveal("d5-trend-exact-average")
+            shot("07-mixed-dashboard")
+            case["checks"].append("MIXED_GRAPH_KPI_FAIL_CLOSED_PASS")
+            tap("fixture-reports")
+            page.wait_for_function("""()=>{
+              const t=JSON.parse(d5Ui()).reportTexts;
+              return t.includes('— mg/dL') && t.includes('141');
+            }""",timeout=30000)
+            case["mixed_report"]=ui()["reportTexts"]
+            shot("08-mixed-report")
+            assert db()==actual,(db(),actual)
+            assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
+            case["checks"].append("MIXED_REPORT_FAIL_CLOSED_PASS")
+            case["status"]="PASS"
+            return
         if SLICE=="consumers":
             # Use the real receipt action and a new AddLogScreen. Do not
             # repeat correction/delete already qualified at d223d101.
@@ -186,15 +228,22 @@ def exercise(browser, locale, width, height):
             shot("08-selected-mmol")
             case["checks"].append("GRAPH_EXACT_SELECTION_MMOl_PASS")
             tap("fixture-reports")
-            page.wait_for_function("""()=>{
-              const t=JSON.parse(d5Ui()).reportTexts;
-              return t.includes('121 mg/dL') && t.includes('100');
-            }""",timeout=30000)
+            report_average,report_latest=("6.7 mmol/L","5.6") if MMOL_REPORT else ("121 mg/dL","100")
+            def check_report(period):
+                page.wait_for_function("""([avg,latest,period])=>{
+                  const s=JSON.parse(d5Ui()),t=s.reportTexts;
+                  return t.includes(avg) && t.includes(latest) &&
+                    s.reportPeriod===period;
+                }""",arg=[report_average,report_latest,period],timeout=30000)
+            check_report(21)
             case["report_texts"]=ui()["reportTexts"]
             shot("09-report-summary")
-            reveal("report-latest-100")
+            reveal("report-latest")
             shot("10-report-latest")
-            case["checks"].append("REPORT_MG_AVERAGE_LATEST_PASS")
+            for period in (7,90,21):
+                tap("report-period-"+str(period))
+                check_report(period)
+            case["checks"].append("REPORT_AVERAGE_LATEST_PERIODS_PASS")
             assert db()==actual,(db(),actual)
             assert not blocked and not errors and not ui()["errors"],(blocked,errors,ui()["errors"])
             case["status"]="PASS"
@@ -275,7 +324,7 @@ def exercise(browser, locale, width, height):
         ctx.close()
 
 with sync_playwright() as p:
-    browser=p.chromium.launch()
+    browser=getattr(p,ENGINE).launch()
     # Mobile first: avoid repeating a shared bootstrap failure.
     for lang in ("fr","ar"):
         exercise(browser,lang,390,844)
@@ -290,6 +339,6 @@ with sync_playwright() as p:
                     "checks":[],"frames":[],"status":"NOT_RUN",
                     "reason":"Mobile bootstrap gate not met"})
     browser.close()
-(OUT/"report.json").write_text(json.dumps({"head":HEAD,"scope":SLICE+" synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
+(OUT/"report.json").write_text(json.dumps({"head":HEAD,"engine":ENGINE,"scope":SLICE+" synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
 assert len(cases)==6 and all(c["status"]=="PASS" for c in cases),json.dumps(cases,ensure_ascii=False)
-print("D5_14_"+SLICE.upper()+"_WEB_SLICE_PASS 6/6 (not full FUE)")
+print("D5_14_"+ENGINE.upper()+"_"+SLICE.upper()+"_WEB_SLICE_PASS 6/6 (not full FUE)")

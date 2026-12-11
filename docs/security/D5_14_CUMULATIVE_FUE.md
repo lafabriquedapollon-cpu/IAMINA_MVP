@@ -113,3 +113,26 @@ The dashboard is fixture composition, not full product shell; actual painter
 geometry already qualified by RecordingCanvas QA, not inferred from inputs.
 No report mmol/L, range switches in report, WebKit, mixed, access/visual
 comparison, real persistence or full FUE certificate yet. No product edits.
+
+## Chromium consumers — CI 48864842481
+
+At 503c2628d586af098971780c00f1a9ae843b8d3c, 6/6 consumer slice PASS,
+D5_14_CONSUMERS_WEB_SLICE_PASS. Artifact 16564823171, ZIP SHA256
+2c08be1b4c80f5554013ecb8fe06a45c746df91401b34b9e942df0fb33fa89bf.
+Preserve both green Chromium slices. No product edits or full FUE claim.
+
+## Targeted remaining Web slices (candidate)
+
+Run the initial and consumer journeys on real Playwright WebKit (6 cases
+per slice; new engine, not a repeat of Chromium proof). Consumer report
+uses explicit synthetic mmol/L profile in the DB, expected average 6.7 and
+latest 5.6; actual 7/21/90 period controls and selected state. This is a
+fixture profile, not a user settings journey. Chromium mixed slice starts
+from one fixed synthetic historical row (103.25 mg/dL, already synced),
+checks legacy graph/KPI, adds a real versioned 7.83 mmol/L reading via
+AddLogScreen, verifies graph absent and KPI/report average unavailable,
+latest exact display preserved, original row unchanged, pending sync zero.
+Read-only observations and network guard unchanged. No patient data,
+external font requests, product route/admission, or persistent DB.
+All three slices report independently even if a prior slice fails.
+WebKit is engine evidence, not physical iOS Safari certification.

@@ -17,6 +17,7 @@ import 'package:amina/features/journal/journal_screen.dart';
 import 'package:amina/features/journal/reports_screen.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:drift/wasm.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -116,7 +117,15 @@ Map<String,Object?> uiState() {
       }
       if (element.findAncestorWidgetOfExactType<ReportsScreen>() != null) {
         reportTexts.add(value);
-        if (value == '100') name = 'report-latest-100';
+        if (value == '100' || value == '5.6' || value == '141') {
+          name = 'report-latest';
+        }
+        if (const ['7 j','21 j','90 j'].contains(value)) {
+          name = 'report-period-${value.split(' ').first}';
+          if (widget.style?.color == Colors.white) {
+            result['reportPeriod'] = int.parse(value.split(' ').first);
+          }
+        }
       }
       final selector = element.findAncestorWidgetOfExactType<DashboardTrendRangeSelector>();
       if (selector != null) {
@@ -161,7 +170,7 @@ Future<JSString> readState() async {
   return jsonEncode({'rows':observed,'pending':(await db.getPendingLogs()).length}).toJS;
 }
 
-Future<void> mount(bool arabic) async {
+Future<void> mount(bool arabic, bool legacy, bool mmolReport) async {
   if (!kDebugMode) throw StateError('D5 synthetic debug fixture only');
   semanticsHandle ??= SemanticsBinding.instance.ensureSemantics();
   final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
@@ -170,8 +179,20 @@ Future<void> mount(bool arabic) async {
     WasmDatabase(sqlite3:sqlite,path:'/d5-14-synthetic.sqlite'),
     PatientVaultScope.nativeDjango(900001));
   port = await D5DevCapture.open(db,initialize:true);
+  // Fixed synthetic setup only; no mutation API is exposed to the runner.
+  if (legacy) {
+    final at = DateTime.now().subtract(const Duration(minutes: 2));
+    await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
+      clientUuid:'12345678-1234-4234-9234-123456789abe',createdAt:at,
+      loggedAt:Value(at),bloodSugar:103.25,syncStatus:const Value('synced')));
+  }
+  if (mmolReport) {
+    await db.into(db.patientProfiles).insert(PatientProfilesCompanion.insert(
+      userId:900001,updatedAt:DateTime.now(),
+      unitPreference:const Value('mmol/L')));
+  }
   final unit = ValueNotifier('mg/dL');
-  final router = GoRouter(initialLocation:'/ajouter',routes:[
+  final router = GoRouter(initialLocation:legacy?'/dashboard':'/ajouter',routes:[
     GoRoute(path:'/ajouter',builder:(_,_)=>AddLogScreen(devCapture:port)),
     GoRoute(path:'/journal',builder:(_,_)=>const JournalScreen()),
     GoRoute(path:'/journal/:id/edit',builder:(_,state)=>EditLogScreen(
@@ -211,7 +232,8 @@ void main() {
     errors.add(details.exceptionAsString());
     FlutterError.presentError(details);
   };
-  _mount = ((JSBoolean ar)=>mount(ar.toDart).then((_)=>true.toJS).toJS).toJS;
+  _mount = ((JSBoolean ar, JSBoolean legacy, JSBoolean mmolReport)=>
+    mount(ar.toDart,legacy.toDart,mmolReport.toDart).then((_)=>true.toJS).toJS).toJS;
   _read = (()=>readState().toJS).toJS;
   _ui = (()=>jsonEncode(uiState()).toJS).toJS;
 }
