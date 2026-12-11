@@ -39,3 +39,15 @@ memory on each fresh context, has no product authentication and does not
 pretend to exercise persistent storage or the production dashboard route.
 Real user route integration and remaining cases must be qualified before
 D5 closure. No release certification or score from this matrix.
+
+## Bootstrap incident — 11 December 2026
+
+Runs 48851508658 and 48851586839 failed identically before d5Mount.
+Debug compilation and artifact upload passed; all six browser cases had
+RangeError: Incorrect locale information provided, no functional checks.
+Artifact 16559232589 SHA256 fd0c89e1d134a1057ac442694cec07c31c9f88b2440a1cc459e73949b081e43c.
+Change strategy: explicitly configure fr-FR/ar-MA browser locales, capture
+navigator/Intl preflight and original Intl exception stack without coercing
+arguments or swallowing errors; gate remaining viewports on both mobile
+bootstrap checks. This is a candidate remediation, not an established root
+cause or a PASS. Product source, debug gate and network policy unchanged.

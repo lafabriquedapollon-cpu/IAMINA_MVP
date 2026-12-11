@@ -20,7 +20,8 @@ def exercise(browser, locale, width, height):
     case = {"locale":locale,"viewport":[width,height],"head":HEAD,"checks":[],"frames":[]}
     cases.append(case)
     ctx = browser.new_context(viewport={"width":width,"height":height},
-        device_scale_factor=1,has_touch=width<1000,service_workers="block")
+        device_scale_factor=1,has_touch=width<1000,service_workers="block",
+        locale={"fr":"fr-FR","ar":"ar-MA"}[locale])
     blocked, errors = [], []
     def guard(route):
         url=route.request.url
@@ -31,7 +32,38 @@ def exercise(browser, locale, width, height):
             route.abort()
     ctx.route("**/*",guard)
     page=ctx.new_page()
+    console_errors = []
     page.on("pageerror",lambda error:errors.append(str(error)))
+    page.on("console",lambda msg:console_errors.append(msg.text[:2000]) if msg.type=="error" else None)
+    # Diagnostic only: preserve original behavior and rethrow original errors.
+    page.add_init_script("""(() => {
+      const failures = [];
+      window.d5IntlFailures = failures;
+      for (const name of ['DateTimeFormat','NumberFormat','Collator','PluralRules',
+        'RelativeTimeFormat','ListFormat','DisplayNames','Segmenter','getCanonicalLocales']) {
+        const original = Intl[name];
+        if (typeof original !== 'function') continue;
+        function capture(args,error) {
+          failures.push({api:name,locales:String(args[0]),error:String(error),
+            stack:String(error.stack || '').slice(0,6000)});
+        }
+        Intl[name] = new Proxy(original,{
+          apply(target,self,args) {
+            try {return Reflect.apply(target,self,args);}
+            catch(error) {capture(args,error);throw error;}
+          },
+          construct(target,args,newTarget) {
+            try {return Reflect.construct(target,args,newTarget);}
+            catch(error) {capture(args,error);throw error;}
+          }
+        });
+      }
+      window.d5LocalePreflight = {
+        language:navigator.language,languages:Array.from(navigator.languages),
+        canonical:Intl.getCanonicalLocales(navigator.languages),
+        date:new Intl.DateTimeFormat(navigator.language).resolvedOptions().locale
+      };
+    })()""")
     def ui():
         return page.evaluate("JSON.parse(d5Ui())")
     def db():
@@ -58,7 +90,11 @@ def exercise(browser, locale, width, height):
         case["frames"].append({"file":f.name,"sha256":hashlib.sha256(f.read_bytes()).hexdigest()})
     try:
         page.goto(ORIGIN+"/",wait_until="domcontentloaded",timeout=60000)
-        page.wait_for_function("typeof window.d5Mount==='function'",timeout=60000)
+        case["locale_preflight"]=page.evaluate("window.d5LocalePreflight")
+        assert case["locale_preflight"]["language"]=={"fr":"fr-FR","ar":"ar-MA"}[locale],case["locale_preflight"]
+        page.wait_for_function("typeof window.d5Mount==='function' || (window.d5IntlFailures || []).length > 0",timeout=60000)
+        assert page.evaluate("typeof window.d5Mount==='function'"),page.evaluate("window.d5IntlFailures")
+        case["checks"].append("BROWSER_BOOT_PASS")
         page.evaluate("ar=>d5Mount(ar)",locale=="ar")
         control("glucose-input")
         assert ui()["direction"]==("rtl" if locale=="ar" else "ltr")
@@ -119,13 +155,28 @@ def exercise(browser, locale, width, height):
     finally:
         case["blocked"]=blocked
         case["page_errors"]=errors
+        case["console_errors"]=console_errors[:30]
+        try:
+            case["intl_failures"]=page.evaluate("window.d5IntlFailures || []")
+        except Exception as error:
+            case["diagnostic_error"]=str(error)
         ctx.close()
 
 with sync_playwright() as p:
     browser=p.chromium.launch()
+    # Mobile first: avoid repeating a shared bootstrap failure.
     for lang in ("fr","ar"):
-        for w,h in ((390,844),(768,1024),(1280,900)):
-            exercise(browser,lang,w,h)
+        exercise(browser,lang,390,844)
+    if all("BROWSER_BOOT_PASS" in case["checks"] for case in cases):
+        for lang in ("fr","ar"):
+            for w,h in ((768,1024),(1280,900)):
+                exercise(browser,lang,w,h)
+    else:
+        for lang in ("fr","ar"):
+            for w,h in ((768,1024),(1280,900)):
+                cases.append({"locale":lang,"viewport":[w,h],"head":HEAD,
+                    "checks":[],"frames":[],"status":"NOT_RUN",
+                    "reason":"Mobile bootstrap gate not met"})
     browser.close()
 (OUT/"report.json").write_text(json.dumps({"head":HEAD,"scope":"initial synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
 assert len(cases)==6 and all(c["status"]=="PASS" for c in cases),json.dumps(cases,ensure_ascii=False)
