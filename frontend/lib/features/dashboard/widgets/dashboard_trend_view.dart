@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../core/localization/dashboard_trend_localized_copy.dart';
 import '../../../core/theme/amina_visual_language.dart';
 import '../../../data/drift/database.dart';
+import '../../../data/drift/d5_reading_set.dart';
 import 'dashboard_trend_painter.dart';
 
 class DashboardTrendShell extends StatelessWidget {
@@ -75,7 +76,8 @@ class DashboardTrendShell extends StatelessWidget {
 
 class DashboardTrendSummary extends StatelessWidget {
   final LogEntryData recent;
-  final double average;
+  final double? average;
+  final D5ReadingSet? exact;
   final int? inTarget;
   final int count;
   final String unit;
@@ -83,6 +85,7 @@ class DashboardTrendSummary extends StatelessWidget {
   const DashboardTrendSummary({
     super.key,
     required this.recent,
+    this.exact,
     required this.average,
     required this.inTarget,
     required this.count,
@@ -98,13 +101,14 @@ class DashboardTrendSummary extends StatelessWidget {
     final cards = <Widget>[
       _SummaryMetric(
         icon: Icons.water_drop_outlined,
-        value: _display(recent.bloodSugar),
+        value: exact?.display(recent,unit) ?? _display(recent.bloodSugar),
         unit: unit,
         label: _pick(context, 'Récent', 'Recent', 'الأحدث'),
       ),
       _SummaryMetric(
         icon: Icons.show_chart_rounded,
-        value: _display(average),
+        value: exact?.averageDisplay(unit) ?? _display(average!),
+        valueKey: exact == null ? null : const Key('d5-trend-exact-average'),
         unit: unit,
         label: _pick(context, 'Moyenne', 'Average', 'المتوسط'),
       ),
@@ -139,10 +143,12 @@ class _SummaryMetric extends StatelessWidget {
   final String value;
   final String? unit;
   final String label;
+  final Key? valueKey;
 
   const _SummaryMetric({
     required this.icon,
     required this.value,
+    this.valueKey,
     this.unit,
     required this.label,
   });
@@ -187,6 +193,7 @@ class _SummaryMetric extends StatelessWidget {
               children: [
                 Text(
                   value,
+                  key: valueKey,
                   style: TextStyle(
                     fontFamily: 'Georgia',
                     fontSize: 21,
@@ -284,6 +291,7 @@ class DashboardTrendRangeSelector extends StatelessWidget {
 
 class DashboardTrendPlot extends StatelessWidget {
   final List<LogEntryData> logs;
+  final D5ReadingSet? exact;
   final List<MedicationEventData> medications;
   final DateTime start;
   final DateTime end;
@@ -298,6 +306,7 @@ class DashboardTrendPlot extends StatelessWidget {
   const DashboardTrendPlot({
     super.key,
     required this.logs,
+    this.exact,
     required this.medications,
     required this.start,
     required this.end,
@@ -335,6 +344,7 @@ class DashboardTrendPlot extends StatelessWidget {
             child: CustomPaint(
               painter: DashboardTrendPainter(
                 logs: logs,
+                exact: exact,
                 medications: medications,
                 start: start,
                 end: end,
@@ -424,19 +434,21 @@ class DashboardTrendLegend extends StatelessWidget {
 
 class DashboardTrendSelectionCard extends StatelessWidget {
   final LogEntryData log;
+  final D5ReadingSet? exact;
   final String unit;
   final String locale;
 
   const DashboardTrendSelectionCard({
     super.key,
     required this.log,
+    this.exact,
     required this.unit,
     required this.locale,
   });
 
-  String _value() => unit == 'mmol/L'
+  String _value() => exact?.display(log,unit) ?? (unit == 'mmol/L'
       ? (log.bloodSugar / 18.0).toStringAsFixed(1)
-      : log.bloodSugar.toStringAsFixed(0);
+      : log.bloodSugar.toStringAsFixed(0));
 
   @override
   Widget build(BuildContext context) {

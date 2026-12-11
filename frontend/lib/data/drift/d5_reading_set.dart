@@ -77,6 +77,56 @@ final class D5ReadingSet {
     return decimals==0 ? digits : digits.substring(0,digits.length-1)+'.'+digits.substring(digits.length-1);
   }
 
+  /// Exact canonical inputs for descriptive plotting. No cached double,
+  /// inferred legacy source, rounding, or clinical classification.
+  String canonicalPlotValue(int id) {
+    if (!allVersioned || !_evidence.containsKey(id)) {
+      throw StateError('Versioned synthetic reading required');
+    }
+    return D5DevCapture.boundary(_evidence[id]!).canonicalMgDl;
+  }
+
+  Map<int, String> canonicalPlotValues() {
+    if (!allVersioned) throw StateError('Versioned synthetic readings required');
+    return Map.unmodifiable({
+      for (final row in logs)
+        row.id: canonicalPlotValue(row.id),
+    });
+  }
+
+  /// Exact observed extrema and median for one nonempty group of readings.
+  /// The caller must group by the existing civil-day/time axis. Conversion
+  /// to pixel coordinates belongs to the renderer, not this contract.
+  ({String min, String median, String max}) plotSummary(Iterable<int> ids) {
+    final values = canonicalPlotValues();
+    final selected = ids.toList(growable: false);
+    if (selected.isEmpty || selected.toSet().length != selected.length ||
+        selected.any((id) => !values.containsKey(id))) {
+      throw StateError('Invalid plot group');
+    }
+    final parts = selected.map((id) => values[id]!.split('.')).toList();
+    final ten = BigInt.from(10);
+    int decimals(List<String> p) => p.length == 2 ? p.last.length : 0;
+    final scale = parts.fold<int>(0, (s, p) => decimals(p) > s ? decimals(p) : s);
+    final numerators = parts.map((p) =>
+        BigInt.parse(p.join()) * ten.pow(scale - decimals(p))).toList()..sort();
+    String canonical(BigInt n, int s) {
+      while (s > 0 && n % ten == BigInt.zero) {
+        n ~/= ten;
+        s--;
+      }
+      final digits = n.toString().padLeft(s + 1, '0');
+      return s == 0 ? digits :
+          '${digits.substring(0, digits.length - s)}.${digits.substring(digits.length - s)}';
+    }
+    final mid = numerators.length ~/ 2;
+    final median = numerators.length.isOdd
+        ? canonical(numerators[mid], scale)
+        : canonical((numerators[mid - 1] + numerators[mid]) * BigInt.from(5), scale + 1);
+    return (min: canonical(numerators.first, scale), median: median,
+        max: canonical(numerators.last, scale));
+  }
+
   /// Only explicit debug synthetic data is exportable here. Reuse the
   /// established safe CSV/JSON formatter; no export action or patient sharing.
   Uint8List exportSynthetic(SyntheticReportFormat format,DateTime at) {

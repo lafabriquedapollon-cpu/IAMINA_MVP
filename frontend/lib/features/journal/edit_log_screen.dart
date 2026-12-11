@@ -497,23 +497,63 @@ class _EditLogScreenState extends State<EditLogScreen> {
     final evidence = _versionedEvidence;
     final ready = _devPort != null && _versionedRow != null && evidence != null;
     final busy = _saving || _deleting;
-    return Center(child: Padding(padding: const EdgeInsets.all(24),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(switch (Localizations.localeOf(context).languageCode) {
-          'fr' => 'Correction locale DEV · nouvelle mesure, ancien UUID supprimé',
-          'ar' => 'تصحيح محلي تجريبي · قياس جديد وإلغاء القياس السابق',
-          _ => 'Local DEV correction · new reading, previous identity removed',
-        }),
-        if (ready) ...[
-          TextField(key: const Key('d5-correction-input'),controller:_glucoseController,
-            enabled:!busy,keyboardType:const TextInputType.numberWithOptions(decimal:true),
-            decoration:InputDecoration(suffixText:evidence!.originalUnit!.ucumCode)),
-          FilledButton(key: const Key('d5-correction-save'),onPressed:busy?null:()=>_mutateVersioned(false,l10n),
-            child:Text(l10n.journalUpdated)),
-          TextButton(key: const Key('d5-correction-delete'),onPressed:busy?null:()=>_mutateVersioned(true,l10n),
-            child:Text(l10n.delete)),
-        ],
-      ])));
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(l10n.journalEditSubtitle,
+                style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(switch (Localizations.localeOf(context).languageCode) {
+                'fr' => 'Correction locale DEV · nouvelle mesure uniquement si la valeur change.',
+                'ar' => 'تصحيح محلي تجريبي · قياس جديد فقط عند تغيير القيمة.',
+                _ => 'Local DEV correction · new reading only if the value changes.',
+              }),
+              const SizedBox(height: 24),
+              if (ready) ...[
+                TextField(
+                  key: const Key('d5-correction-input'),
+                  controller: _glucoseController,
+                  enabled: !busy,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: l10n.glucose,
+                    suffixText: evidence.originalUnit!.ucumCode,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  key: const Key('d5-correction-save'),
+                  onPressed: busy ? null : () => _mutateVersioned(false, l10n),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
+                  child: Text(_saving ? l10n.journalSaving : l10n.save),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  key: const Key('d5-correction-delete'),
+                  onPressed: busy ? null : () => _mutateVersioned(true, l10n),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
+                  child: Text(l10n.delete),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _mutateVersioned(bool erase,AppLocalizations l10n) async {
