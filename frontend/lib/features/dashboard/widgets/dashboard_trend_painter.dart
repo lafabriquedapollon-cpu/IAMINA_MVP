@@ -7,6 +7,8 @@ import 'package:intl/intl.dart';
 import '../../../core/theme/amina_visual_language.dart';
 import '../../../core/theme/app_theme.dart' show kOfflineFontFallbacks;
 import '../../../data/drift/database.dart';
+import '../../../data/drift/d5_reading_set.dart';
+import '../../../core/domain/glucose_quantity_evidence.dart';
 
 // One elapsed-time projection shared by painting and hit testing.
 // Calendar grouping uses the range's zone, not the input DateTime's zone.
@@ -93,6 +95,7 @@ class DashboardTrendTimeAxis {
 
 class DashboardTrendPainter extends CustomPainter {
   final List<LogEntryData> logs;
+  final D5ReadingSet? exact;
   final List<MedicationEventData> medications;
   final DateTime start;
   final DateTime end;
@@ -106,6 +109,7 @@ class DashboardTrendPainter extends CustomPainter {
 
   const DashboardTrendPainter({
     required this.logs,
+    this.exact,
     required this.medications,
     required this.start,
     required this.end,
@@ -123,9 +127,32 @@ class DashboardTrendPainter extends CustomPainter {
 
   DateTime _recordedAt(LogEntryData log) => log.loggedAt ?? log.createdAt;
 
-  String _valueLabel(double mgDl) => unit == 'mmol/L'
-      ? (mgDl / 18.0).toStringAsFixed(1)
-      : mgDl.toStringAsFixed(0);
+  // Convert only at the geometry boundary; never use the cached double
+  // for a versioned point or calculate a median from pixel values.
+  double _plotValue(LogEntryData log) => exact == null
+      ? log.bloodSugar : double.parse(exact!.canonicalPlotValue(log.id));
+
+  static String exactAxisLabel(double mgDl, String unit) {
+    // Axis ticks are nonnegative integers or exact quarter steps.
+    final parts = mgDl.toString().split('.');
+    final ten = BigInt.from(10);
+    var n = BigInt.parse(parts.join());
+    var d = ten.pow(parts.length == 2 ? parts.last.length : 0);
+    final decimals = unit == 'mmol/L' ? 1 : 0;
+    if (decimals == 1) {
+      final factor = GlucoseConversionContract.mgDlPerMmolL.toString().split('.');
+      n *= ten.pow(factor.last.length);
+      d *= BigInt.parse(factor.join());
+    }
+    n *= ten.pow(decimals);
+    final rounded = n ~/ d + ((n % d) * BigInt.two >= d ? BigInt.one : BigInt.zero);
+    final digits = rounded.toString().padLeft(decimals + 1,'0');
+    return decimals == 0 ? digits : '${digits.substring(0,digits.length-1)}.${digits.substring(digits.length-1)}';
+  }
+
+  String _valueLabel(double mgDl) => exact != null
+      ? exactAxisLabel(mgDl,unit)
+      : (unit == 'mmol/L' ? (mgDl / 18.0).toStringAsFixed(1) : mgDl.toStringAsFixed(0));
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -164,7 +191,7 @@ class DashboardTrendPainter extends CustomPainter {
 
   (double, double) _valueBounds(List<LogEntryData> visible) {
     final values = <double>[
-      ...visible.map((log) => log.bloodSugar),
+      ...visible.map(_plotValue),
       if (low != null) low!,
       if (high != null) high!,
     ];
@@ -411,8 +438,15 @@ class DashboardTrendPainter extends CustomPainter {
     }
     final days = byDay.keys.toList()..sort();
     return days.map((day) {
-      final dayLogs = byDay[day]!
-        ..sort((a, b) => a.bloodSugar.compareTo(b.bloodSugar));
+      final dayLogs = byDay[day]!;
+      final snapshot = exact;
+      if (snapshot != null) {
+        final summary = snapshot.plotSummary(dayLogs.map((r) => r.id));
+        return _DailySummary(day: day, median: double.parse(summary.median),
+          min: double.parse(summary.min), max: double.parse(summary.max),
+          logIds: dayLogs.map((r) => r.id).toSet());
+      }
+      dayLogs.sort((a, b) => a.bloodSugar.compareTo(b.bloodSugar));
       final values = dayLogs.map((log) => log.bloodSugar).toList(growable: false);
       final median = values.length.isOdd
           ? values[values.length ~/ 2]
@@ -441,7 +475,7 @@ class DashboardTrendPainter extends CustomPainter {
         .id;
 
     for (final log in visible) {
-      final point = Offset(xFor(_recordedAt(log)), yFor(log.bloodSugar));
+      final point = Offset(xFor(_recordedAt(log)), yFor(_plotValue(log)));
       final selected = log.id == selectedLogId;
       final latest = log.id == latestId;
       if (selected || latest) {
@@ -482,6 +516,7 @@ class DashboardTrendPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant DashboardTrendPainter oldDelegate) {
     return oldDelegate.logs != logs ||
+        oldDelegate.exact != exact ||
         oldDelegate.medications != medications ||
         oldDelegate.start != start ||
         oldDelegate.end != end ||

@@ -79,11 +79,18 @@ final class D5ReadingSet {
 
   /// Exact canonical inputs for descriptive plotting. No cached double,
   /// inferred legacy source, rounding, or clinical classification.
+  String canonicalPlotValue(int id) {
+    if (!allVersioned || !_evidence.containsKey(id)) {
+      throw StateError('Versioned synthetic reading required');
+    }
+    return D5DevCapture.boundary(_evidence[id]!).canonicalMgDl;
+  }
+
   Map<int, String> canonicalPlotValues() {
     if (!allVersioned) throw StateError('Versioned synthetic readings required');
     return Map.unmodifiable({
       for (final row in logs)
-        row.id: D5DevCapture.boundary(_evidence[row.id]!).canonicalMgDl,
+        row.id: canonicalPlotValue(row.id),
     });
   }
 

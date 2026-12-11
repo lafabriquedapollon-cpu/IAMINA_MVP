@@ -93,7 +93,7 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
                   text: l10n.dashboardTrendUnavailable,
                 )
               else if (snapshot.connectionState == ConnectionState.waiting &&
-                  logs.isEmpty)
+                  (logs.isEmpty || snapshot.data?.hasVersioned == true))
                 DashboardTrendState(
                   loading: true,
                   text: l10n.dashboardTrendLoading,
@@ -112,20 +112,21 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
                     ),
                   ],
                 )
-              else if (snapshot.data!.hasVersioned)
+              else if (snapshot.data!.hasVersioned && !snapshot.data!.allVersioned)
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _RangeSelector(selected: _range,onChanged: _setRange),
                   const SizedBox(height: 14),
-                  Text('${snapshot.data!.averageDisplay(widget.unit)} ${widget.unit}',key: const Key('d5-trend-exact-average')),
+                  const Text(D5ReadingSet.unavailable,key: Key('d5-trend-exact-average')),
                   Text(switch (Localizations.localeOf(context).languageCode) {
-                    'fr' => 'Graphique versionné non qualifié · moyenne descriptive uniquement',
-                    'ar' => 'الرسم البياني غير مؤهل بعد · المتوسط الوصفي فقط',
-                    _ => 'Versioned chart not qualified · descriptive average only',
+                    'fr' => 'Graphique indisponible · provenances mixtes',
+                    'ar' => 'الرسم البياني غير متاح · مصادر مختلطة',
+                    _ => 'Chart unavailable · mixed provenance',
                   }),
                 ])
               else
                 _TrendContent(
                   logs: logs,
+                  exact: snapshot.data!.allVersioned ? snapshot.data : null,
                   range: _range,
                   start: start,
                   end: now,
@@ -153,6 +154,7 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
 
 class _TrendContent extends StatelessWidget {
   final List<LogEntryData> logs;
+  final D5ReadingSet? exact;
   final _TrendRange range;
   final DateTime start;
   final DateTime end;
@@ -165,6 +167,7 @@ class _TrendContent extends StatelessWidget {
 
   const _TrendContent({
     required this.logs,
+    required this.exact,
     required this.range,
     required this.start,
     required this.end,
@@ -196,7 +199,7 @@ class _TrendContent extends StatelessWidget {
               );
         final locale = _dashboardTrendDateLocale(context);
         final selected = _selected;
-        final average = logs.fold<double>(
+        final average = exact != null ? null : logs.fold<double>(
               0,
               (sum, log) => sum + log.bloodSugar,
             ) /
@@ -217,6 +220,7 @@ class _TrendContent extends StatelessWidget {
             const SizedBox(height: 14),
             DashboardTrendSummary(
               recent: logs.last,
+              exact: exact,
               average: average,
               inTarget: inTarget,
               count: logs.length,
@@ -252,6 +256,7 @@ class _TrendContent extends StatelessWidget {
                     height: 250,
                     child: DashboardTrendPlot(
                       logs: logs,
+                      exact: exact,
                       medications: medications,
                       start: start,
                       end: end,
@@ -276,10 +281,11 @@ class _TrendContent extends StatelessWidget {
                 ],
               ),
             ),
-            if (selectedLogId != null) ...[
+            if (selectedLogId != null && (exact == null || logs.any((r) => r.id == selectedLogId))) ...[
               const SizedBox(height: 12),
               DashboardTrendSelectionCard(
                 log: selected,
+                exact: exact,
                 unit: unit,
                 locale: locale,
               ),

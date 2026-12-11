@@ -7,6 +7,9 @@ import 'package:amina/data/drift/patient_vault_scope.dart';
 import 'package:amina/features/journal/reports_screen.dart';
 import 'package:amina/features/dashboard/widgets/dashboard_adaptive_kpi_section.dart';
 import 'package:amina/features/dashboard/widgets/dashboard_trend_section.dart';
+import 'package:amina/features/dashboard/widgets/dashboard_trend_view.dart';
+import 'package:amina/features/dashboard/widgets/dashboard_trend_painter.dart';
+import 'd5_03_dashboard_aggregate_oracle_test.dart' show RecordingCanvas;
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/services/synthetic_report_formatter.dart';
 import 'package:drift/drift.dart' show Value, OrderingTerm;
@@ -39,6 +42,23 @@ void main(){
     expect(set.averageDisplay('mg/dL'),'121');
     expect(set.averageDisplay('mmol/L'),'6.7');
     expect(set.canonicalPlotValues(), {before[0].id:'141.0620697',before[1].id:'100'});
+    final chartStart=at.subtract(const Duration(hours: 12));
+    final chartEnd=at.add(const Duration(hours: 12));
+    final axis=DashboardTrendTimeAxis(start:chartStart,end:chartEnd,left:46,right:590);
+    final day=axis.dayKey(at);
+    final canvas=RecordingCanvas();
+    DashboardTrendPainter(logs:before,exact:set,medications:const [],
+      start:chartStart,end:chartEnd,low:null,high:null,selectedLogId:-1,
+      unit:'mmol/L',locale:'en_US',isDark:false,dailySummary:true).paint(canvas,const Size(600,250));
+    final x=axis.xFor(axis.dayCenter(day));
+    final expectedY=220-120.53103485/300*208;
+    expect(canvas.circles.any((p)=>(p.dx-x).abs()<0.001&&(p.dy-expectedY).abs()<0.001),isTrue);
+    expect(DashboardTrendPainter.exactAxisLabel(550,'mmol/L'),'30.5');
+    final points=RecordingCanvas();
+    DashboardTrendPainter(logs:before,exact:set,medications:const [],
+      start:chartStart,end:chartEnd,low:null,high:null,selectedLogId:-1,
+      unit:'mg/dL',locale:'en_US',isDark:false,dailySummary:false).paint(points,const Size(600,250));
+    expect(points.circles.any((p)=>(p.dy-(220-141.0620697/300*208)).abs()<0.001),isTrue);
     expect(set.plotSummary([before[0].id,before[1].id]),
         (min:'100',median:'120.53103485',max:'141.0620697'));
     expect(set.plotSummary([before[0].id]),
@@ -113,10 +133,24 @@ void main(){
       await tester.pumpWidget(harness(const DashboardAdaptiveKpiSection(unit:'mg/dL',low:null,high:null)));
       await tester.pumpAndSettle();
       expect(find.text('141 mg/dL'),findsOneWidget);
-      await tester.pumpWidget(harness(const DashboardTrendSection(unit:'mg/dL',low:null,high:null)));
+      await tester.pumpWidget(harness(const SingleChildScrollView(child:DashboardTrendSection(unit:'mg/dL',low:70,high:180))));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('d5-trend-exact-average')),findsOneWidget);
-      expect(find.text('141 mg/dL'),findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('d5-trend-exact-average'))).data,'141');
+      final plot=tester.widget<DashboardTrendPlot>(find.byType(DashboardTrendPlot));
+      expect(plot.exact,isNotNull);
+      expect(plot.low,isNull);expect(plot.high,isNull);
+      expect(plot.exact!.canonicalPlotValues().values.single,'141.0620697');
+      await tester.pumpWidget(harness(const SingleChildScrollView(child:DashboardTrendSection(unit:'mmol/L',low:null,high:null))));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('d5-trend-exact-average'))).data,'7.8');
+      final plotFinder=find.byType(DashboardTrendPlot);
+      final current=tester.widget<DashboardTrendPlot>(plotFinder);
+      final rect=tester.getRect(plotFinder);
+      final timeAxis=DashboardTrendTimeAxis(start:current.start,end:current.end,left:46,right:rect.width-10);
+      await tester.tapAt(Offset(rect.left+timeAxis.xFor(timeAxis.dayCenter(timeAxis.dayKey(at))),rect.top+100));
+      await tester.pumpAndSettle();
+      final selection=tester.widget<DashboardTrendSelectionCard>(find.byType(DashboardTrendSelectionCard));
+      expect(selection.exact!.display(selection.log,'mmol/L'),'7.8');
       await tester.pumpWidget(harness(const ReportsScreen()));
       await tester.pumpAndSettle();
       expect(find.text('141 mg/dL'),findsOneWidget);
