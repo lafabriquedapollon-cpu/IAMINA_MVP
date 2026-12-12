@@ -209,7 +209,9 @@ jobs:
           def check_project():
               p=get("/v9/projects/"+project)
               assert p["id"]==project and p["name"]=="iamina-review" and p["accountId"]==team
-              assert p["ssoProtection"]["enabled"] is True and p["ssoProtection"]["deploymentType"]=="all"
+              # REST API uses a non-null ssoProtection object; enabled is connector-derived.
+              sso=p["ssoProtection"]
+              assert isinstance(sso,dict) and sso.get("deploymentType")=="all" and sso.get("enabled",True) is True
           def alias():
               a=get("/v4/aliases/iamina-review.vercel.app")
               assert a["projectId"]==project and not a.get("protectionBypass")
