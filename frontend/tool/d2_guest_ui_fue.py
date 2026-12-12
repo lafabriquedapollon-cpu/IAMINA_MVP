@@ -287,15 +287,30 @@ def visit_remaining(browser, origin, case, lang, viewport):
                     "en": ([["Add a measurement","AI companion","Notifications","Reminders"],["Add a measurement","Medication","Sensors"],["View my reports","Import a document"],["Access my profile"]],"Sign in","Back","Sign-in unavailable in this test build.","No personal data displayed."),
                 }
                 groups, signin, back, refusal, empty = labels[lang]
+                # The same Add Measurement label exists on Home and Measurements.
+                # Wait for a destination-specific marker after the Flutter rebuild,
+                # rather than capturing a transient semantic node of the old section.
+                markers={home:guide,measures:sensors,reports:summary,profile:languages}
+                def press_button(label):
+                    target=page.get_by_role("button",name=label,exact=True)
+                    expect(target).to_have_count(1,timeout=10000)
+                    expect(target).to_be_visible(timeout=10000)
+                    # Locator action auto-waits and resolves detached nodes itself;
+                    # no separate scroll action on a disposable semantic node.
+                    if mobile:target.tap(timeout=10000)
+                    else:target.click(timeout=10000)
                 def gate(section, label):
                     if section != home:
                         nav(page, section, mobile)
+                    text_visible(page, markers[section])
                     text_visible(page, empty)
-                    act(page.get_by_role("button",name=label,exact=True), mobile)
+                    press_button(label)
                     text_visible(page, refusal)
                     expect(page.get_by_role("textbox")).to_have_count(0)
                     if not record["checks"]:capture("refusal")
-                    act(page.get_by_role("button",name=back,exact=True),mobile)
+                    press_button(back)
+                    expect(page.get_by_text(refusal,exact=True)).to_have_count(0)
+                    text_visible(page, guide)
                     text_visible(page, empty)
                     check("refused-"+label)
                 for section, actions in zip((home,measures,reports,profile),groups):
