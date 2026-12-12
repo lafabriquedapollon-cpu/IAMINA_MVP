@@ -436,6 +436,19 @@ jobs:
               "webkit-fr-FR-1180x860": "f8fda05aa25417114b20e8d9a737457193de2377010700b48dfe5419f5487a0a",
               "webkit-fr-FR-390x844": "959ce31f26975c2cfebcad77742f640c0d13c4786718bc8dbd260a0849fc9257",
           }
+          # RATTRAPAGE-SOCLE-01: exact Apple WebKit software-renderer variants,
+          # reviewed against the original approved GPU RGB references.
+          # Run 48917304814 / artifact 16592026153; BEFORE 48914093596 / 16589943868.
+          # Four FR/AR mobile/desktop pairs visually reviewed and full RGB hashes
+          # verified; mean absolute channel difference < 0.28/255, max 58/255,
+          # < 0.045% of channels differ by more than 2. No fuzzy acceptance.
+          # The old references, pixel gates and resize assertions remain mandatory.
+          cpu_reference_rgb = {
+              "webkit-fr-FR-390x844": "7131a51315fdba08bcb7c70c7372eac4bad6a4153500b0eeda27a34bd235b308",
+              "webkit-fr-FR-1180x860": "23879655679083d7827ee23a1bdff210b3f1709437ff57e2aa10d02e2959b1d8",
+              "webkit-ar-MA-390x844": "4ea25109a6d0db3dc85c48e5fe3b11351219929e5a8866d07f6c6f185e55211b",
+              "webkit-ar-MA-1180x860": "f4248472ac54cca5c7585a1a632bdd39eeef06f0d102954cc9fcd3e2b8f8cbaa",
+          }
           def assess_frame(path, width, height, label):
               with Image.open(path) as png:
                   rgb = png.convert("RGB")
@@ -456,7 +469,9 @@ jobs:
                   metrics = dict(logo_teal_pixels=teal_count(logo), pixel_range=spread(rgb),
                                  card_teal_pixels=teal_count(card), card_pixel_range=spread(card),
                                  rgb_sha256=digest, approved_variant=known_variant,
-                                 reference_match=digest == reference_rgb[label] or known_variant)
+                                 approved_cpu_variant=digest == cpu_reference_rgb.get(label),
+                                 reference_match=(digest == reference_rgb[label] or known_variant
+                                                  or digest == cpu_reference_rgb.get(label)))
               metrics["old_pixel_gate"] = (metrics["logo_teal_pixels"] >= 2000 and
                   metrics["pixel_range"] >= 80 and metrics["card_teal_pixels"] >= 5000 and
                   metrics["card_pixel_range"] >= 80)
@@ -785,6 +800,10 @@ jobs:
                                                           for frame in resize_frames), "Fixture post-resize pixels changed or incomplete"
                                                   else:
                                                       assert all(frame["metrics"]["complete"] for frame in resize_frames), "Post-resize visual gate failed"
+                                                      if frames[-1]["metrics"]["approved_cpu_variant"]:
+                                                          assert all(frame["metrics"]["rgb_sha256"] ==
+                                                              frames[-1]["metrics"]["rgb_sha256"]
+                                                              for frame in resize_frames), "CPU post-resize reference changed"
                                                   result["resize_gate"] = "PASS"
                                           except Exception:
                                               result["result"] = "FAIL"
