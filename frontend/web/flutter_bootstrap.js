@@ -1,7 +1,17 @@
 {{flutter_js}}
 {{flutter_build_config}}
 
-_flutter.loader.load();
+// WebKit 26 can leave CanvasKit frames blank after viewport changes.
+// Use Flutter's supported software rasterizer on Apple WebKit only.
+// Other engines retain the default renderer; no auth, network or cache policy changes.
+const IAMINA_APPLE_WEBKIT =
+  navigator.vendor === 'Apple Computer, Inc.' &&
+  /AppleWebKit\//.test(navigator.userAgent);
+if (IAMINA_APPLE_WEBKIT) {
+  _flutter.loader.load({config: {canvasKitForceCpuOnly: true}});
+} else {
+  _flutter.loader.load();
+}
 
 const IAMINA_HOSTED_REVIEW =
   window.location.hostname === 'iamina-review.vercel.app' ||
