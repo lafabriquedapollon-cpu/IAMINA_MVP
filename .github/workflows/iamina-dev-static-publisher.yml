@@ -79,6 +79,35 @@ jobs:
           vercel deploy --help > "$RUNNER_TEMP/deploy-help.txt"
           grep -q -- --prebuilt "$RUNNER_TEMP/deploy-help.txt"
           grep -q -- --skip-domain "$RUNNER_TEMP/deploy-help.txt"
+      - name: Validate release script syntax and branch isolation without secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/lafabriquedapollon-cpu/IAMINA_MVP/contents/.github/workflows/iamina-dev-static-publisher.yml?ref=$GITHUB_SHA" > "$RUNNER_TEMP/publisher.yml"
+          python - <<'PY'
+          import ast, pathlib, os, subprocess
+          s=(pathlib.Path(os.environ["RUNNER_TEMP"])/"publisher.yml").read_text()
+          assert s.count("secrets.IAMINA_DEV_VERCEL_TOKEN")==1
+          assert s.count("environment: iamina-dev-static")==1
+          assert "if: github.event_name == 'push' && github.ref == 'refs/heads/release/iamina-dev-static'" in s
+          assert "prj_Pn9FnyconF3h2w9gOU74iV98kJoU" not in s
+          lines=s.splitlines()
+          scripts=[]
+          for i,l in enumerate(lines):
+              if l.strip()=="run: |":
+                  body=[]
+                  for v in lines[i+1:]:
+                      if v and not v.startswith("          "):break
+                      body.append(v[10:])
+                  scripts.append("\n".join(body)+"\n")
+          for script in scripts:
+              subprocess.run(["bash","-n"],input=script,text=True,check=True)
+              if "python - <<'PY'\n" in script:
+                  ast.parse(script.split("python - <<'PY'\n",1)[1].split("\nPY\n",1)[0])
+          assert len(scripts)>=9
+          print("PUBLISHER_STATIC_GUARDS_PASS",len(scripts))
+          PY
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/iamina-dev-static'
     needs: verify
@@ -173,7 +202,6 @@ jobs:
           team="team_NNhXPDOIfjGNBcn253btpyk0"
           project="prj_AYaUi32KTDHak8I7dmdQpDrqd8SI"
           previous="dpl_CFUY8KXBhvyN7YDGf6ZnoWpaibqU"
-          backend="prj_Pn9FnyconF3h2w9gOU74iV98kJoU"
           def get(path):
               req=urllib.request.Request("https://api.vercel.com"+path+"?teamId="+team,headers={"Authorization":"Bearer "+os.environ["VERCEL_TOKEN"]})
               with urllib.request.urlopen(req,timeout=30) as res:return json.load(res)
@@ -187,8 +215,6 @@ jobs:
               return a["deploymentId"]
           check_project()
           assert alias()==previous,"unexpected baseline"
-          b=get("/v9/projects/"+backend)
-          assert b["id"]==backend and b["latestDeployments"][0]["id"]=="dpl_4H2WA4Vy4HGxNmpHaraVCqdhj6KH"
           release=root/"iamina-release"
           manifest=json.loads((root/"d2-prebuilt-manifest.json").read_bytes())
           expected={x["path"]:x["sha1"] for x in manifest}
@@ -224,8 +250,6 @@ jobs:
           subprocess.run(["vercel","promote",did,"--yes","--scope","achraf-benmoussa-s-projects"],cwd=release,check=True)
           assert alias()==did
           check_project()
-          b=get("/v9/projects/"+backend)
-          assert b["latestDeployments"][0]["id"]=="dpl_4H2WA4Vy4HGxNmpHaraVCqdhj6KH"
           for path in ("/","/main.dart.js","/flutter_bootstrap.js","/api/v1/health/"):
               assert subprocess.check_output(["curl","--silent","--show-error","--max-time","20","--output","/dev/null","--write-out","%{http_code}","https://iamina-review.vercel.app"+path],text=True)=="302"
           print("D2_STATIC_PUBLICATION_PASS",did,flush=True)
