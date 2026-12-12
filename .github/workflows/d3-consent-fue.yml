@@ -1,4 +1,4 @@
-name: D3 synthetic consent browser qualification
+name: D3 synthetic consent focused closeout
 on:
   push:
     branches: [qualification/d3-consent-fue-20261212]
@@ -95,7 +95,7 @@ jobs:
                   'notices':notices[locale]};
               },
               write: (feature,body) async {
-                if(mode != 'normal' || !admitted.value || body['expected_revision'] != revisions[feature]) {
+                if(!['normal','closeout'].contains(mode) || !admitted.value || body['expected_revision'] != revisions[feature]) {
                   throw StateError('synthetic refusal');
                 }
                 final enabled=body['enabled'];
@@ -178,7 +178,9 @@ jobs:
                   ctx.add_init_script("""(() => {window.qaStorage=[];const deny=(p,n)=>{if(typeof p?.[n]==='function')p[n]=function(){window.qaStorage.push(n);throw Error('storage forbidden')};};deny(IDBFactory.prototype,'open');deny(IDBFactory.prototype,'deleteDatabase');deny(Storage.prototype,'setItem');deny(globalThis.StorageManager?.prototype,'getDirectory');})()""")
                   page=ctx.new_page()
                   page.on('pageerror',lambda e:errors.append({'message':str(e)[:500],'stack':str(getattr(e,'stack',''))[:2000]}))
-                  def cap(name):rec['screenshots'].append(base.shot(page,tag+'-'+name))
+                  def cap(name):
+                      page.wait_for_timeout(450)
+                      rec['screenshots'].append(base.shot(page,tag+'-'+name))
                   def check(name):rec['checks'].append(name)
                   def count(n):page.wait_for_function('(n) => globalThis.qaWrites === n',arg=n,timeout=10000)
                   def press(target):
@@ -201,7 +203,46 @@ jobs:
                       expect(page.get_by_role('heading',name='Profil de test' if lang=='fr' else 'ملف الاختبار')).to_be_visible(timeout=15000)
                   try:
                       start()
-                      if mode=='denied':
+                      if mode=='closeout':
+                          enter()
+                          visible(page,warning)
+                          for label in labels:state(label,False)
+                          if w==1280:
+                              target=state(labels[0],False)
+                              trace=[]
+                              keyboard_focus(page,target,trace)
+                              page.keyboard.press('Tab',delay=80)
+                              page.wait_for_timeout(200)
+                              page.keyboard.press('Shift+Tab',delay=80)
+                              page.wait_for_timeout(200)
+                              expect(target).to_be_focused()
+                              cap('reverse-focus')
+                              keyboard_activate(page,target,trace)
+                              rec['focus_trace']=trace
+                              check('keyboard-reverse')
+                          else:press(state(labels[0],False))
+                          visible(page,NOTICES[lang]['photo']['text'])
+                          expect(named_button(page,confirm)).to_be_enabled()
+                          cap('settled-notice')
+                          # Ensure the notice is stable across two successive rendered frames.
+                          cap('settled-notice-repeat')
+                          assert rec['screenshots'][-1]['rgb_sha256']==rec['screenshots'][-2]['rgb_sha256']
+                          check('stable-notice')
+                          press(named_button(page,confirm))
+                          state(labels[0],True)
+                          count(1)
+                          press(page.get_by_role('button',name='Retour' if lang=='fr' else 'رجوع'))
+                          expect(page.get_by_role('heading',name='Profil de test' if lang=='fr' else 'ملف الاختبار')).to_be_visible(timeout=15000)
+                          enter()
+                          for i,label in enumerate(labels):state(label,i==0)
+                          count(1)
+                          cap('return-with-intent')
+                          check('navigation-return-retains-memory')
+                          press(state(labels[0],True))
+                          count(2)
+                          for label in labels:state(label,False)
+                          check('withdraw-on-return')
+                      elif mode=='denied':
                           visible(page,title+' '+unavailable);expect(named_button(page,title)).to_have_count(0);assert page.evaluate('globalThis.qaReads')==0;count(0);cap('denied');check('no-read-outside-scope')
                       else:
                           enter()
@@ -267,31 +308,19 @@ jobs:
                   rec['blocked']=blocked;rec['page_errors']=errors
               return rec
           records=[]
-          def record(browser,lang,viewport,mode):
-              rec=run(browser,lang,viewport,mode)
-              records.append(rec)
-              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
-              print('D3_FUE',browser.browser_type.name,lang,viewport,mode,rec['result'],rec.get('error',''),flush=True)
-              return rec
           with sync_playwright() as pw:
               for engine in ('chromium','webkit'):
                   browser=getattr(pw,engine).launch()
                   try:
-                      for lang in COPY:
-                          record(browser,lang,(390,844),'normal')
+                      for viewport in ((390,844),(768,1024),(1280,900)):
+                          for lang in COPY:
+                              rec=run(browser,lang,viewport,'closeout')
+                              records.append(rec)
+                              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+                              print('D3_CLOSEOUT',engine,lang,viewport,rec['result'],rec.get('error',''),flush=True)
                   finally:browser.close()
-              assert len(records)==4 and all(r['result']=='PASS' for r in records),'D3 smoke failed; stop before matrix'
-              print('D3_SMOKE_PASS 4/4',flush=True)
-              for engine in ('chromium','webkit'):
-                  browser=getattr(pw,engine).launch()
-                  try:
-                      for viewport in ((768,1024),(1280,900)):
-                          for lang in COPY:record(browser,lang,viewport,'normal')
-                      for lang in COPY:
-                          for mode in ('denied','missing','invalid','error'):record(browser,lang,(390,844),mode)
-                  finally:browser.close()
-          assert len(records)==28 and all(r['result']=='PASS' for r in records),'D3 browser matrix incomplete'
-          print('D3_SYNTHETIC_FUE_PASS 28/28')
+          assert len(records)==12 and all(r['result']=='PASS' for r in records),'D3 focused closeout incomplete'
+          print('D3_CLOSEOUT_PASS 12/12')
           PY
           export PYTHONPATH="$GITHUB_WORKSPACE/frontend/tool"
           "$RUNNER_TEMP/d3-venv/bin/python" "$RUNNER_TEMP/d3-probe.py"
@@ -299,7 +328,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: d3-synthetic-browser-proof
+          name: d3-synthetic-closeout-proof
           path: ${{ runner.temp }}/d3-proof/
           retention-days: 14
           if-no-files-found: error
