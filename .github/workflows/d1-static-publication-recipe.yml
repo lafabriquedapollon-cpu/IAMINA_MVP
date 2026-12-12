@@ -1,0 +1,138 @@
+name: D1 static publication qualification
+on:
+  push:
+    branches: [qualification/socle-d1-static-recipe-20261212]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  static-recipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify main and retrieve exact qualified archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=lafabriquedapollon-cpu/IAMINA_MVP
+          test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = def0b070a785958581c07665327a9cda5eea9c65
+          test "$(gh api repos/$repo/actions/runs/48951263954 --jq .conclusion)" = success
+          gh api repos/$repo/actions/artifacts/16606822514/zip > "$RUNNER_TEMP/d1.zip"
+          echo "195fa855e57d85369eb5c3891ba0a28ca360705d2047e043d8b1059e88008961  $RUNNER_TEMP/d1.zip" | sha256sum -c -
+      - name: Test public access denial (no bypass)
+        run: |
+          set -euo pipefail
+          base=https://iamina-review-aiojtn72t-achraf-benmoussa-s-projects.vercel.app
+          for path in / /main.dart.js /flutter_bootstrap.js /api/v1/health/; do
+            code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "$base$path")
+            test "$code" = 302
+            echo "ANONYMOUS_DENIED $path $code"
+          done
+      - name: Install pinned browser harness
+        run: |
+          python -m venv "$RUNNER_TEMP/qa"
+          "$RUNNER_TEMP/qa/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/qa/bin/python" -m playwright install --with-deps chromium webkit
+      - name: Synthetic guest-only recipe on byte-exact archive
+        run: |
+          "$RUNNER_TEMP/qa/bin/python" - <<'PY'
+          import os, pathlib, zipfile, hashlib, functools, threading, json, re
+          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          web=root/"web"; web.mkdir()
+          proof=root/"d1-proof";proof.mkdir()
+          with zipfile.ZipFile(root/"d1.zip") as z:
+              assert z.testzip() is None
+              files=[x for x in z.infolist() if not x.is_dir()]
+              assert len(files)==53
+              for x in files:
+                  p=pathlib.PurePosixPath(x.filename)
+                  assert not p.is_absolute() and ".." not in p.parts
+                  assert not any(t.startswith(".") or t.lower() in ("api","functions","backend","node_modules") for t in p.parts)
+                  assert (x.external_attr>>16)&0o170000 != 0o120000
+              z.extractall(web)
+          assert hashlib.sha1((web/"main.dart.js").read_bytes()).hexdigest()=="c90ed5fefb2ac725339432e1a54722c1d6519076"
+          assert hashlib.sha1((web/"flutter_bootstrap.js").read_bytes()).hexdigest()=="2a394a8038da8f4b03f4e94614211fae9a484019"
+          assert hashlib.sha1((web/"index.html").read_bytes()).hexdigest()=="594941dedc1e33525f314d011d14f12cd51e9436"
+          class Handler(SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+              def end_headers(self):
+                  self.send_header("Cache-Control","no-store")
+                  self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'")
+                  super().end_headers()
+          server=ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(web)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          origin=f"http://127.0.0.1:{server.server_port}"
+          cases=[
+              ("fr-FR",["Accueil","Mesures","Rapports","Profil"],[["Ajouter une mesure","Compagnon IA","Notifications","Rappels"],["Ajouter une mesure","Traitements","Capteurs"],["Voir mes rapports","Importer un document"],["Accéder à mon profil"]],"Se connecter","Retour","Connexion indisponible dans cette version de test.","Aucune donnée personnelle affichée."),
+              ("ar-MA",["الرئيسية","القياسات","التقارير","الملف الشخصي"],[["إضافة قياس","المساعد الذكي","الإشعارات","التذكيرات"],["إضافة قياس","الأدوية","أجهزة الاستشعار"],["عرض تقاريري","استيراد مستند"],["الوصول إلى ملفي"]],"تسجيل الدخول","رجوع","تسجيل الدخول غير متاح في هذه النسخة التجريبية.","لا تُعرض أي بيانات شخصية.")]
+          rows=[]
+          try:
+              with sync_playwright() as pw:
+                  for engine in ("chromium","webkit"):
+                      browser=getattr(pw,engine).launch()
+                      try:
+                          for w,h in ((390,844),(1180,860)):
+                              for locale,tabs,groups,signin,back,refusal,empty in cases:
+                                  name=f"{engine}-{locale}-{w}"
+                                  row=dict(case=name,checks=0,blocked=[],errors=[],ws=0,pass_=False)
+                                  rows.append(row)
+                                  ctx=browser.new_context(locale=locale,viewport={"width":w,"height":h},service_workers="block")
+                                  def route(r):
+                                      u=r.request.url
+                                      if u.startswith(("data:","blob:")) or (u.startswith(origin+"/") and "/api/" not in u.lower() and r.request.method in ("GET","HEAD")):r.continue_()
+                                      else:row["blocked"].append(r.request.method);r.abort()
+                                  def ws(_): row["ws"]+=1
+                                  ctx.route("**/*",route);ctx.route_web_socket("**/*",ws)
+                                  page=ctx.new_page()
+                                  page.on("pageerror",lambda e:row["errors"].append(str(e).splitlines()[0][:200]))
+                                  def button(label):return page.get_by_role("button",name=label,exact=True)
+                                  def section(i):
+                                      if i:
+                                          page.get_by_role("button",name=re.compile("^"+re.escape(tabs[i])+r"(?:\s|$)")).click(timeout=7000)
+                                      page.get_by_text(empty,exact=True).wait_for(timeout=7000)
+                                  def capture(tag):
+                                      p=proof/f"{name}-{tag}.png";page.wait_for_timeout(650);page.screenshot(path=str(p))
+                                      im=Image.open(p).convert("RGB");assert max(b-a for a,b in im.getextrema())>80,"blank frame"
+                                  def gate(i,label):
+                                      section(i);button(label).click(timeout=7000)
+                                      page.get_by_text(refusal,exact=True).wait_for(timeout=7000)
+                                      assert page.get_by_role("textbox").count()==0
+                                      if row["checks"]==0:capture("gate")
+                                      button(back).click(timeout=7000)
+                                      page.get_by_text(empty,exact=True).wait_for(timeout=7000)
+                                      row["checks"]+=1
+                                  try:
+                                      page.goto(origin+"/",wait_until="domcontentloaded")
+                                      page.wait_for_selector("flutter-view, flt-glass-pane",timeout=30000)
+                                      ph=page.locator("flt-semantics-placeholder")
+                                      ph.wait_for(state="attached",timeout=30000);ph.evaluate("(element) => element.click()")
+                                      button(groups[0][0]).wait_for(timeout=20000)
+                                      capture("initial")
+                                      page.set_viewport_size({"width":w+1,"height":h});capture("expanded")
+                                      page.set_viewport_size({"width":w,"height":h});capture("restored")
+                                      assert (proof/f"{name}-initial.png").read_bytes()==(proof/f"{name}-restored.png").read_bytes()
+                                      for i,labels in enumerate(groups):
+                                          for label in labels:gate(i,label)
+                                      gate(0,signin)
+                                      assert row["checks"]==11 and not row["blocked"] and not row["errors"] and not row["ws"]
+                                      row["pass_"]=True
+                                  except Exception as e:row["failure"]=str(e)[:500]
+                                  finally:
+                                      ctx.close();print(json.dumps(row,ensure_ascii=False),flush=True)
+                      finally:browser.close()
+          finally:
+              server.shutdown();(proof/"results.json").write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          assert len(rows)==8 and all(x["pass_"] for x in rows), "synthetic matrix failed"
+          print("D1_STATIC_RECIPE_PASS 8/8 contexts, 88/88 gates; loopback only, hosted authenticated interaction NOT tested")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: d1-static-recipe-proof
+          path: ${{ runner.temp }}/d1-proof
+          if-no-files-found: ignore
+          retention-days: 7
