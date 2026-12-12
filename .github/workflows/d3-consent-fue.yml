@@ -1,0 +1,292 @@
+name: D3 synthetic consent browser qualification
+on:
+  push:
+    branches: [qualification/d3-consent-fue-20261212]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: 5b324710f15d1841a4f652ee76a92fe634c34b95
+      FLUTTER_SUPPRESS_ANALYTICS: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Attest exact candidate and QA-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_SHA"
+          test "$(git diff --name-only "$EXPECTED_SHA" HEAD)" = .github/workflows/d3-consent-fue.yml
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build isolated fixture using exact D3 components and notices
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d3-proof"
+          python - <<'PY'
+          import ast, json, hashlib, os
+          from pathlib import Path
+          src=ast.parse(Path('backend/core/d3_feature_intents.py').read_text())
+          vals={}
+          for n in src.body:
+              if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('VERSION','LABELS','SUFFIX'):
+                  vals[n.targets[0].id]=ast.literal_eval(n.value)
+          out={}
+          for lang,labels in vals['LABELS'].items():
+              out[lang]={}
+              for f,label in labels.items():
+                  text=label+' — '+vals['SUFFIX'][lang]
+                  h=hashlib.sha256('\n'.join((vals['VERSION'],f,lang,text)).encode()).hexdigest()
+                  out[lang][f]={'version':vals['VERSION'],'locale':lang,'hash':h,'text':text}
+          data=json.dumps(out,ensure_ascii=False)
+          (Path(os.environ['RUNNER_TEMP'])/'d3-proof/notices.json').write_text(data)
+          Path('frontend/lib/d3_qa_notices.dart').write_text("const qaNotices = r'''"+data+"''';\n")
+          PY
+          cat > frontend/lib/d3_qa_main.dart <<'DART'
+          import 'package:flutter/material.dart';
+          import 'package:amina/core/theme/app_theme.dart';
+          import 'package:amina/features/profile/d3_profile_preferences_tile.dart';
+          import 'package:amina/services/d3_preferences_access.dart';
+          import 'package:amina/l10n/app_localizations.dart';
+          import 'dart:convert';
+          import 'd3_qa_notices.dart';
+          
+          void main() => runApp(const QaApp());
+          class QaApp extends StatefulWidget {
+            const QaApp({super.key});
+            @override State<QaApp> createState() => _QaAppState();
+          }
+          class _QaAppState extends State<QaApp> {
+            static const features = ['photo','companion','habits'];
+            final mode = Uri.base.queryParameters['mode'] ?? 'normal';
+            final language = Uri.base.queryParameters['lang'] == 'ar' ? 'ar' : 'fr';
+            late final ValueNotifier<bool> admitted = ValueNotifier(mode != 'denied');
+            final writes = ValueNotifier<int>(0);
+            final reads = ValueNotifier<int>(0);
+            final values = {for(final f in features) f:false};
+            final revisions = {for(final f in features) f:0};
+            late final notices = jsonDecode(qaNotices) as Map;
+            late final D3PreferencesAccess access = D3PreferencesAccess(
+              admissionChanges: admitted, canUse: () => admitted.value,
+              read: (locale) async {
+                reads.value++;
+                if(mode == 'error') throw StateError('synthetic failure');
+                return {'global_receipt_id': mode == 'missing' ? null : 7,
+                  'features': [for(final f in features) {'feature':f,'intent_enabled':values[f],
+                    'revision':revisions[f],'activation_available':false,
+                    'external_ai_authorized':mode == 'invalid'}],
+                  'notices':notices[locale]};
+              },
+              write: (feature,body) async {
+                if(mode != 'normal' || !admitted.value || body['expected_revision'] != revisions[feature]) {
+                  throw StateError('synthetic refusal');
+                }
+                final enabled=body['enabled'];
+                if(enabled is! bool) throw StateError('invalid intent');
+                if(enabled) {
+                  if(body['expected_global_receipt_id'] != 7 ||
+                    jsonEncode(body['notice']) != jsonEncode(notices[language][feature])) {
+                    throw StateError('incorrect notice');
+                  }
+                } else if(body.length != 2) {throw StateError('withdrawal payload');}
+                values[feature]=enabled;
+                revisions[feature]=revisions[feature]!+1;
+                writes.value++;
+              },
+            );
+            @override void dispose() {access.dispose();admitted.dispose();writes.dispose();reads.dispose();super.dispose();}
+            @override Widget build(BuildContext context) => MaterialApp(
+              locale:Locale(language),supportedLocales:AppLocalizations.supportedLocales,
+              localizationsDelegates:AppLocalizations.localizationsDelegates,
+              theme:AminaTheme.light,
+              builder:(context,child)=>Column(children:[
+                Material(child:SafeArea(bottom:false,child:Column(children:[
+                  const Text('QA SYNTHETIC — memory only'),
+                  ValueListenableBuilder(valueListenable:writes,builder:(_,n,__)=>Text('QA writes $n')),
+                  ValueListenableBuilder(valueListenable:reads,builder:(_,n,__)=>Text('QA reads $n')),
+                  TextButton(onPressed:()=>admitted.value=false,child:const Text('QA retire scope')),
+                ]))),
+                Expanded(child:child!),
+              ]),
+              home:Scaffold(appBar:AppBar(title:Text(language=='fr'?'Profil de test':'ملف الاختبار')),
+                body:D3ProfilePreferencesTile(access:access)),
+            );
+          }
+          DART
+          # Fixture bootstrap only: no service worker, no account admission or product main changes.
+          cat > frontend/web/flutter_bootstrap.js <<'BOOT'
+          {{flutter_js}}
+          {{flutter_build_config}}
+          _flutter.loader.load({config:{canvasKitForceCpuOnly:navigator.vendor==='Apple Computer, Inc.'}});
+          BOOT
+          cd frontend
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter build web --release --no-pub --no-web-resources-cdn --target lib/d3_qa_main.dart --output "$RUNNER_TEMP/d3-web"
+          git diff --name-only
+          test -s "$RUNNER_TEMP/d3-web/main.dart.js"
+          sha256sum "$RUNNER_TEMP/d3-web/main.dart.js" > "$RUNNER_TEMP/d3-proof/build.sha256"
+      - name: Run real browser journeys without external requests
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/d3-venv"
+          "$RUNNER_TEMP/d3-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d3-venv/bin/python" -m playwright install --with-deps chromium webkit
+          cat > "$RUNNER_TEMP/d3-probe.py" <<'PY'
+          import json, os, re, hashlib
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright, expect
+          import d2_guest_browser_probe as base
+          from d2_guest_ui_fue import static_response, act, keyboard_focus, keyboard_activate
+          from h4_egress_guard import attach_direct_transport_guard
+          from h4_websocket_guard import attach_websocket_guard
+          ROOT=Path(os.environ['RUNNER_TEMP'])/'d3-web'
+          PROOF=Path(os.environ['RUNNER_TEMP'])/'d3-proof'
+          PROOF.mkdir(exist_ok=True)
+          base.PROOF=PROOF
+          ORIGIN='https://d3-qa.invalid'
+          COPY={
+          'fr':(['Photo IA','Compagnon IA','Apprentissage de mes habitudes'],'Préférences IA','Annuler','Confirmer ma préférence','État non confirmé. Revenez à votre session sécurisée.','Ces préférences ne déclenchent aucun traitement IA.','Indisponibles dans cette session.'),
+          'ar':(['تحليل الصور بالذكاء الاصطناعي','المساعد الذكي','تعلم عاداتي'],'تفضيلات الذكاء الاصطناعي','إلغاء','تأكيد تفضيلي','الحالة غير مؤكدة. عد إلى جلستك الآمنة.','هذه التفضيلات لا تُفعّل أي معالجة بالذكاء الاصطناعي.','غير متاحة في هذه الجلسة.')}
+          NOTICES=json.loads((PROOF/'notices.json').read_text())
+          def visible(page,label):
+              x=page.get_by_text(label,exact=True).first
+              expect(x).to_be_visible(timeout=15000)
+              return x
+          def named_button(page,label):
+              return page.get_by_role('button',name=re.compile('^'+re.escape(label)+r'(?:\s|$)'))
+          def switches(page,label):
+              pattern=re.compile('^'+re.escape(label)+r'(?:\s|$)')
+              return page.get_by_role('switch',name=pattern).or_(page.get_by_role('checkbox',name=pattern))
+          def run(browser,lang,viewport,mode):
+              labels,title,cancel,confirm,unknown,warning,unavailable=COPY[lang]
+              w,h=viewport
+              tag=f'{browser.browser_type.name}-{lang}-{w}-{mode}'
+              rec={'engine':browser.browser_type.name,'version':browser.version,'locale':lang,'viewport':[w,h],'mode':mode,'checks':[],'screenshots':[],'result':'FAIL'}
+              blocked=[]; errors=[]
+              with browser.new_context(locale='ar-MA' if lang=='ar' else 'fr-FR',viewport={'width':w,'height':h},has_touch=w<700,device_scale_factor=1,service_workers='block') as ctx:
+                  ctx.route('**/*',lambda route: static_response(route,ROOT,ORIGIN,blocked))
+                  attach_direct_transport_guard(ctx,blocked);attach_websocket_guard(ctx,blocked)
+                  ctx.add_init_script("""(() => {window.qaStorage=[];const deny=(p,n)=>{if(typeof p?.[n]==='function')p[n]=function(){window.qaStorage.push(n);throw Error('storage forbidden')};};deny(IDBFactory.prototype,'open');deny(IDBFactory.prototype,'deleteDatabase');deny(Storage.prototype,'setItem');deny(globalThis.StorageManager?.prototype,'getDirectory');})()""")
+                  page=ctx.new_page()
+                  page.on('pageerror',lambda e:errors.append(str(e)[:240]))
+                  def cap(name):rec['screenshots'].append(base.shot(page,tag+'-'+name))
+                  def check(name):rec['checks'].append(name)
+                  def count(n):visible(page,'QA writes '+str(n))
+                  def press(target):
+                      expect(target).to_have_count(1,timeout=15000)
+                      act(target,w<700)
+                  def state(label,enabled):
+                      target=switches(page,label)
+                      expect(target).to_have_count(1,timeout=15000)
+                      if enabled:expect(target).to_be_checked()
+                      else:expect(target).not_to_be_checked()
+                      return target
+                  def enter():
+                      target=named_button(page,title)
+                      if not target.count():target=page.get_by_text(re.compile('^'+re.escape(title))).first
+                      press(target)
+                  def start():
+                      page.goto(ORIGIN+'/?lang='+lang+'&mode='+mode,wait_until='domcontentloaded')
+                      base.enable_semantics(page)
+                      visible(page,'QA writes 0')
+                  try:
+                      start()
+                      if mode=='denied':
+                          visible(page,unavailable);visible(page,'QA reads 0');count(0);cap('denied');check('no-read-outside-scope')
+                      else:
+                          enter()
+                          visible(page,warning)
+                          if mode in ('invalid','error'):
+                              visible(page,unknown)
+                              for label in labels:expect(switches(page,label)).to_have_count(0)
+                              count(0);cap('refusal');check('invalid-or-error-fail-closed')
+                          elif mode=='missing':
+                              for label in labels:expect(state(label,False)).to_be_disabled()
+                              count(0);cap('no-receipt');check('missing-receipt-no-grant')
+                          else:
+                              for label in labels:state(label,False)
+                              cap('initial');check('three-independent-off')
+                              press(state(labels[0],False))
+                              visible(page,NOTICES[lang]['photo']['text']);count(0);cap('notice')
+                              press(named_button(page,cancel))
+                              state(labels[0],False);count(0);check('cancel-no-write')
+                              for i,(feature,label) in enumerate(zip(('photo','companion','habits'),labels)):
+                                  target=state(label,False)
+                                  if w==1280 and i==0:
+                                      trace=[]
+                                      keyboard_focus(page,target,trace)
+                                      cap('keyboard-focus')
+                                      keyboard_activate(page,target,trace)
+                                      rec['focus_trace']=trace
+                                  else:press(target)
+                                  visible(page,NOTICES[lang][feature]['text']);count(i)
+                                  press(named_button(page,confirm))
+                                  for k,other in enumerate(labels):state(other,k<=i)
+                                  count(i+1);check('grant-'+feature)
+                              cap('all-on')
+                              for i,label in enumerate(labels):
+                                  press(state(label,True))
+                                  for k,other in enumerate(labels):state(other,k>i)
+                                  count(4+i);check('withdraw-'+str(i))
+                              cap('all-off')
+                              press(state(labels[0],False))
+                              visible(page,NOTICES[lang]['photo']['text'])
+                              # The fixture rail remains outside the route but the dialog is modal.
+                              # Retirement during a pending dialog is covered by the exact-head widget test.
+                              press(named_button(page,cancel))
+                              press(named_button(page,'QA retire scope'))
+                              visible(page,unknown)
+                              for label in labels:expect(switches(page,label)).to_have_count(0)
+                              count(6);cap('retired');check('retired-no-stale-controls')
+                              page.reload(wait_until='domcontentloaded')
+                              base.enable_semantics(page)
+                              visible(page,'QA writes 0')
+                              enter()
+                              for label in labels:state(label,False)
+                              count(0);check('reload-memory-reset')
+                      assert not blocked,blocked
+                      assert not errors,errors
+                      assert page.evaluate('window.qaStorage')==[]
+                      rec['result']='PASS'
+                  except Exception as e:
+                      rec['error']=str(e)[:1200]
+                      try:
+                          rec['aria']=page.locator('body').aria_snapshot(timeout=5000)[:6000]
+                          rec['screenshots'].append(base.shot(page,tag+'-failure',require_complete=False))
+                      except Exception as e:rec['diagnostic_error']=str(e)[:300]
+                  rec['blocked']=blocked;rec['page_errors']=errors
+              return rec
+          records=[]
+          with sync_playwright() as pw:
+              for engine in ('chromium','webkit'):
+                  browser=getattr(pw,engine).launch()
+                  try:
+                      for viewport in ((390,844),(768,1024),(1280,900)):
+                          for lang in COPY:
+                              rec=run(browser,lang,viewport,'normal');records.append(rec)
+                              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+                              print('D3_FUE',engine,lang,viewport,rec['result'],rec.get('error',''),flush=True)
+                      for lang in COPY:
+                          for mode in ('denied','missing','invalid','error'):
+                              rec=run(browser,lang,(390,844),mode);records.append(rec)
+                              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+                              print('D3_FUE',engine,lang,mode,rec['result'],rec.get('error',''),flush=True)
+                  finally:browser.close()
+          assert len(records)==28 and all(r['result']=='PASS' for r in records),'D3 browser matrix incomplete'
+          print('D3_SYNTHETIC_FUE_PASS 28/28')
+          PY
+          export PYTHONPATH="$GITHUB_WORKSPACE/frontend/tool"
+          "$RUNNER_TEMP/d3-venv/bin/python" "$RUNNER_TEMP/d3-probe.py"
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d3-synthetic-browser-proof
+          path: ${{ runner.temp }}/d3-proof/
+          retention-days: 14
+          if-no-files-found: error
