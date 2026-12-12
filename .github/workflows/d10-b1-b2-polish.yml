@@ -1,0 +1,299 @@
+name: IAMINA D10 B1-B2 perfection pass
+on:
+  push:
+    branches: [phase4/d10-b1-b2-polish]
+permissions:
+  contents: read
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Verify isolated integration diff and pin Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code 0ca144f47fd1a1653f8d71345b3d757bd379b70f "$EXPECTED_SHA" -- . ':!frontend/lib/features/journal/widgets/meal_habits_card.dart' ':!frontend/lib/features/journal/widgets/food_category_rail.dart' ':!frontend/lib/features/journal/widgets/meal_capture_panel.dart' ':!frontend/test/tool/d10_b2/meal_panel_after_web.dart' ':!frontend/tool/d10_b2_after_probe.py' ':!frontend/tool/d10_b2_after_lifecycle.py' ':!frontend/test/features/meal_habits_card_test.dart' ':!.github/workflows/d10-b1-b2-polish.yml' ':!docs/d10/B1-B2_PERFECTION_PASS.md'
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Prepare integration dependencies
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+      - name: Negative control on unmodified queue (expected specific regression)
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/r3-proof"
+          SRC=lib/services/local_meal_personalization_store.dart
+          cp "$SRC" "$RUNNER_TEMP/r3-patched-store.dart"
+          trap 'cp "$RUNNER_TEMP/r3-patched-store.dart" "$SRC"' EXIT
+          git show a11469057899bd9e1e11cbc52abed6b62557598b:frontend/lib/services/local_meal_personalization_store.dart > "$SRC"
+          set +e
+          flutter test --no-pub --machine test/services/local_meal_queue_zone_test.dart > "$RUNNER_TEMP/r3-proof/baseline.jsonl" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -ne 0
+          python3 - "$RUNNER_TEMP/r3-proof/baseline.jsonl" <<'PY'
+          import json, sys
+          tests, results, messages = {}, {}, {}
+          done = None
+          for line in open(sys.argv[1]):
+              try:
+                  e = json.loads(line)
+              except ValueError:
+                  continue
+              if isinstance(e, list):
+                  assert all(isinstance(x, dict) and x.get('event') == 'test.startedProcess' for x in e), 'Unexpected array event'
+                  continue
+              assert isinstance(e, dict), 'Unexpected machine event'
+              if e.get('type') == 'testStart':
+                  tests[e['test']['id']] = e['test']['name']
+              if e.get('type') == 'testDone' and not e.get('hidden'):
+                  assert not e.get('skipped'), 'Unexpected skipped test'
+                  results[e['testID']] = e['result']
+              if e.get('type') in ('print', 'error'):
+                  messages.setdefault(e['testID'], []).append(str(e.get('message', e.get('error', ''))))
+              if e.get('type') == 'done':
+                  done = e.get('success')
+          by_name = {tests[k]: v for k, v in results.items()}
+          print('Baseline results:', by_name)
+          assert done is False, 'Baseline did not report failure'
+          assert by_name.get('R3 queue first widget zone drains normally') == 'success'
+          for name in ('R3 queue next widget zone drains and propagates failure', 'R3 queue next widget zone recovers after failure'):
+              assert by_name.get(name) in ('failure', 'error'), name
+              matching = [k for k, v in tests.items() if v == name]
+              assert len(matching) == 1 and any('R3_QUEUE_PROGRESS' in m for m in messages.get(matching[0], [])), 'Expected progress assertion absent: ' + name
+          assert len(by_name) == 4 and by_name.get('R3 queue preserves pending writes across instances') in ('failure', 'error')
+          print('BASELINE REGRESSION REPRODUCED')
+          PY
+      - name: Recheck corrected source and run full integration suite
+        if: always()
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- lib/services/local_meal_personalization_store.dart pubspec.lock
+          flutter analyze --no-pub lib/services/local_meal_personalization_store.dart lib/services/meal_revocation_signal_stub.dart lib/services/meal_revocation_signal_web.dart lib/services/patient_meal_session.dart lib/services/patient_vault_app_host.dart lib/features/journal/widgets/meal_capture_panel.dart test/services/local_meal_personalization_store_test.dart test/services/local_meal_queue_zone_test.dart test/services/patient_meal_session_test.dart test/features/meal_capture_panel_test.dart test/features/meal_capture_panel_browse_test.dart lib/services/meal_habits_controller.dart lib/features/journal/widgets/meal_habits_card.dart lib/features/journal/widgets/food_category_rail.dart test/services/meal_habits_controller_test.dart test/features/meal_habits_card_test.dart
+          mkdir -p "$RUNNER_TEMP/r3-proof"
+          flutter test --no-pub --reporter expanded test/services/local_meal_queue_zone_test.dart test/services/local_meal_personalization_store_test.dart test/services/patient_meal_session_test.dart test/services/patient_vault_session_controller_test.dart test/services/app_lock_service_test.dart test/features/meal_capture_panel_test.dart test/features/meal_capture_panel_browse_test.dart test/services/meal_habits_controller_test.dart test/features/meal_habits_card_test.dart | tee "$RUNNER_TEMP/r3-proof/integration.log"
+      - name: Diagnose failed favorite scenarios in fresh test processes
+        if: failure()
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          failed=0
+          for scenario in \
+            'favorite can be added from search and surfaces in quick access' \
+            'favorite quick access can remove a stored favorite' \
+            'lock clears rendered favorites; unlock creates fresh scoped session'; do
+            echo "::group::Fresh process: $scenario"
+            if flutter test --no-pub --plain-name "$scenario" test/features/meal_capture_panel_test.dart; then
+              echo "ISOLATED PASS: $scenario"
+            else
+              echo "ISOLATED FAIL: $scenario"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - name: Preserve queue reproduction and integration evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d10-b2-contracts-${{ github.sha }}
+          path: ${{ runner.temp }}/r3-proof/
+          if-no-files-found: error
+          retention-days: 14
+
+  storage:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
+          - engine: chromium-freeze
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      D10_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest isolated source and Flutter
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d10-b1-proof"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code 0ca144f47fd1a1653f8d71345b3d757bd379b70f "$EXPECTED_SHA" -- . ':!frontend/lib/features/journal/widgets/meal_habits_card.dart' ':!frontend/lib/features/journal/widgets/food_category_rail.dart' ':!frontend/lib/features/journal/widgets/meal_capture_panel.dart' ':!frontend/test/tool/d10_b2/meal_panel_after_web.dart' ':!frontend/tool/d10_b2_after_probe.py' ':!frontend/tool/d10_b2_after_lifecycle.py' ':!frontend/test/features/meal_habits_card_test.dart' ':!.github/workflows/d10-b1-b2-polish.yml' ':!docs/d10/B1-B2_PERFECTION_PASS.md'
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Compile only the synthetic storage fixture
+        run: |
+          set -euo pipefail
+          cp -a frontend "$RUNNER_TEMP/d10-b1-project"
+          cd "$RUNNER_TEMP/d10-b1-project"
+          mv web "$RUNNER_TEMP/d10-b1-original-web"
+          mkdir web
+          printf '%s\n' '<!doctype html><html><head><base href="/"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>D10 B1 synthetic storage QA</title></head><body><script src="flutter_bootstrap.js" async></script></body></html>' > web/index.html
+          printf '%s\n' '{{flutter_js}}' '{{flutter_build_config}}' '_flutter.loader.load();' > web/flutter_bootstrap.js
+          flutter pub get --enforce-lockfile
+          cmp pubspec.lock "$GITHUB_WORKSPACE/frontend/pubspec.lock"
+          flutter analyze --no-pub test/tool/d10_b1/storage_web.dart | tee "$RUNNER_TEMP/d10-b1-proof/analyze.log"
+          flutter build web --release --no-pub --no-web-resources-cdn --target=test/tool/d10_b1/storage_web.dart --output="$RUNNER_TEMP/d10-b1-web" | tee "$RUNNER_TEMP/d10-b1-proof/build.log"
+      - name: Prepare attested static fallback fonts
+        run: |
+          set -euo pipefail
+          ln -s "$RUNNER_TEMP/d10-b1-web" "$RUNNER_TEMP/d9-a-web"
+          ln -s "$RUNNER_TEMP/d10-b1-proof" "$RUNNER_TEMP/d9-a-proof"
+          python3 frontend/tool/d9_b_prepare_fonts.py
+      - name: Install pinned browsers
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d10-b1-venv"
+          "$RUNNER_TEMP/d10-b1-venv/bin/python" -m pip install playwright==1.55.0
+          if [[ "$D10_ENGINE" = chromium* ]]; then
+            "$RUNNER_TEMP/d10-b1-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/d10-b1-venv/bin/python" -m playwright install webkit
+          fi
+      - name: Exercise real browser storage and two tabs
+        run: |
+          set -euo pipefail
+          if [[ "$D10_ENGINE" = chromium-freeze ]]; then
+            PY="$RUNNER_TEMP/d10-b1-venv/bin/python"
+            "$PY" -m pip install websocket-client==1.8.0
+            CHROME="$("$PY" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+            test -x "$CHROME"
+            command -v xvfb-run
+            xvfb-run -a "$PY" frontend/tool/d10_b1_freeze_direct.py --chromium "$CHROME" --out "$RUNNER_TEMP/d10-b1-proof/receipt.json"
+          elif [[ "$D10_ENGINE" = chromium ]]; then
+            command -v xvfb-run
+            xvfb-run -a "$RUNNER_TEMP/d10-b1-venv/bin/python" frontend/tool/d10_b1_storage_web.py
+          else
+            "$RUNNER_TEMP/d10-b1-venv/bin/python" frontend/tool/d10_b1_storage_web.py
+          fi
+      - name: Preserve proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d10-b2-regression-${{ matrix.engine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/d10-b1-proof/
+          if-no-files-found: error
+          retention-days: 14
+
+  after:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
+          - engine: chromium-lifecycle
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      D10_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest isolated source and Flutter
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d10-b1-proof"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code 0ca144f47fd1a1653f8d71345b3d757bd379b70f "$EXPECTED_SHA" -- . ':!frontend/lib/features/journal/widgets/meal_habits_card.dart' ':!frontend/lib/features/journal/widgets/food_category_rail.dart' ':!frontend/lib/features/journal/widgets/meal_capture_panel.dart' ':!frontend/test/tool/d10_b2/meal_panel_after_web.dart' ':!frontend/tool/d10_b2_after_probe.py' ':!frontend/tool/d10_b2_after_lifecycle.py' ':!frontend/test/features/meal_habits_card_test.dart' ':!.github/workflows/d10-b1-b2-polish.yml' ':!docs/d10/B1-B2_PERFECTION_PASS.md'
+          python3 -m py_compile frontend/tool/d10_b2_after_probe.py frontend/tool/d10_b2_after_lifecycle.py
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Compile exact product panel with synthetic vault
+        run: |
+          set -euo pipefail
+          cp -a frontend "$RUNNER_TEMP/d10-b1-project"
+          cd "$RUNNER_TEMP/d10-b1-project"
+          mv web "$RUNNER_TEMP/d10-b1-original-web"
+          mkdir web
+          cp "$RUNNER_TEMP/d10-b1-original-web/sqlite3.wasm" "$RUNNER_TEMP/d10-b1-original-web/drift_worker.js" web/
+          printf '%s\n' '<!doctype html><html><head><base href="/"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>D10 B1-B2 AFTER component QA</title></head><body><script src="flutter_bootstrap.js" async></script></body></html>' > web/index.html
+          printf '%s\n' '{{flutter_js}}' '{{flutter_build_config}}' '_flutter.loader.load();' > web/flutter_bootstrap.js
+          flutter pub get --enforce-lockfile
+          cmp pubspec.lock "$GITHUB_WORKSPACE/frontend/pubspec.lock"
+          flutter analyze --no-pub test/tool/d10_b2/meal_panel_after_web.dart | tee "$RUNNER_TEMP/d10-b1-proof/analyze.log"
+          flutter build web --release --no-pub --no-web-resources-cdn --target=test/tool/d10_b2/meal_panel_after_web.dart --output="$RUNNER_TEMP/d10-b1-web" | tee "$RUNNER_TEMP/d10-b1-proof/build.log"
+      - name: Prepare attested static fallback fonts
+        run: |
+          set -euo pipefail
+          ln -s "$RUNNER_TEMP/d10-b1-web" "$RUNNER_TEMP/d9-a-web"
+          ln -s "$RUNNER_TEMP/d10-b1-proof" "$RUNNER_TEMP/d9-a-proof"
+          python3 frontend/tool/d9_b_prepare_fonts.py
+      - name: Install pinned browsers
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d10-b1-venv"
+          "$RUNNER_TEMP/d10-b1-venv/bin/python" -m pip install playwright==1.55.0
+          if [[ "$D10_ENGINE" = chromium* ]]; then
+            "$RUNNER_TEMP/d10-b1-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/d10-b1-venv/bin/python" -m playwright install webkit
+          fi
+      - name: Capture AFTER and exercise actual UI
+        run: |
+          set -euo pipefail
+          PY="$RUNNER_TEMP/d10-b1-venv/bin/python"
+          if [[ "$D10_ENGINE" = chromium-lifecycle ]]; then
+            "$PY" -m pip install websocket-client==1.8.0
+            CHROME="$("$PY" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+            test -x "$CHROME"
+            command -v xvfb-run
+            xvfb-run -a "$PY" frontend/tool/d10_b2_after_lifecycle.py --chromium "$CHROME" --out "$RUNNER_TEMP/d10-b1-proof/receipt.json"
+          else
+            "$PY" frontend/tool/d10_b2_after_probe.py
+          fi
+      - name: Preserve proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d10-b2-after-${{ matrix.engine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/d10-b1-proof/
+          if-no-files-found: error
+          retention-days: 14
