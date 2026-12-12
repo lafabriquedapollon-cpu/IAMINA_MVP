@@ -1,0 +1,116 @@
+name: D2 stable visual evidence
+on:
+  push:
+    branches: [qualification/d2-stable-visual-20261212]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8e9b75903695377f90490b8d5ca0e9d9c813a68f
+          persist-credentials: false
+      - name: Retrieve exact D1 and D2 protected artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=lafabriquedapollon-cpu/IAMINA_MVP
+          gh api repos/$repo/actions/artifacts/16606822514/zip > "$RUNNER_TEMP/before.zip"
+          gh api repos/$repo/actions/artifacts/16613011059/zip > "$RUNNER_TEMP/after.zip"
+          echo "195fa855e57d85369eb5c3891ba0a28ca360705d2047e043d8b1059e88008961  $RUNNER_TEMP/before.zip" | sha256sum -c -
+          echo "76414488a5e589bdc128188d4455fc758a202bff1e20e2735002aa91b87f8d2b  $RUNNER_TEMP/after.zip" | sha256sum -c -
+      - name: Pinned browser harness
+        run: |
+          python -m venv "$RUNNER_TEMP/qa"
+          "$RUNNER_TEMP/qa/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/qa/bin/python" -m playwright install --with-deps chromium webkit
+      - name: Capture settled BEFORE and AFTER at identical viewports
+        env:
+          PYTHONPATH: frontend/tool
+        run: |
+          "$RUNNER_TEMP/qa/bin/python" - <<'PY'
+          import os,pathlib,zipfile,json,hashlib,io,re
+          from PIL import Image
+          from playwright.sync_api import sync_playwright,expect
+          from d2_guest_ui_fue import static_response,control,limits_group,COPY
+          from d2_guest_browser_probe import navigation
+          from h4_egress_guard import attach_direct_transport_guard
+          from h4_websocket_guard import attach_websocket_guard
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          proof=root/"visual-proof";proof.mkdir()
+          origin="https://iamina-review-d2-ci-fixture.vercel.app"
+          for label in ("before","after"):
+              dest=root/label;dest.mkdir()
+              with zipfile.ZipFile(root/(label+".zip")) as z:
+                  assert z.testzip() is None
+                  for x in z.infolist():
+                      p=pathlib.PurePosixPath(x.filename)
+                      assert not p.is_absolute() and ".." not in p.parts and not any(t.startswith(".") or t.lower() in ("api","functions","backend","node_modules") for t in p.parts)
+                      assert (x.external_attr>>16)&0o170000 !=0o120000
+                  z.extractall(dest)
+          records=[]
+          def stable(page,tag):
+              previous=None
+              consecutive=0
+              for attempt in range(20):
+                  page.wait_for_timeout(250)
+                  raw=page.screenshot(timeout=10000)
+                  im=Image.open(io.BytesIO(raw)).convert("RGB")
+                  rgb=hashlib.sha256(im.tobytes()).hexdigest()
+                  assert len(im.getcolors(im.width*im.height))>50
+                  consecutive=consecutive+1 if previous==rgb else 0
+                  if consecutive>=2 and attempt>=3:
+                      p=proof/(tag+".png");p.write_bytes(raw)
+                      return dict(file=p.name,sha256=hashlib.sha256(raw).hexdigest(),rgb_sha256=rgb,size=list(im.size))
+                  previous=rgb
+              raise AssertionError("No stable paint across three captures")
+          with sync_playwright() as pw:
+              for engine in ("chromium","webkit"):
+                  for w,h in ((390,844),(768,1024),(1280,900)):
+                      for lang in ("fr","ar"):
+                          locale,home,measures,reports,profile,add,guide,limits,gm,gr,gp,sensors,summary,languages=COPY[lang]
+                          rec=dict(engine=engine,viewport=[w,h],lang=lang,frames=[],result="FAIL",blocked=[],errors=[])
+                          records.append(rec)
+                          for stage in ("before","after"):
+                              browser=getattr(pw,engine).launch()
+                              try:
+                                  ctx=browser.new_context(locale=locale,viewport={"width":w,"height":h},device_scale_factor=1,service_workers="block")
+                                  ctx.route("**/*",lambda r:static_response(r,root/stage,origin,rec["blocked"]))
+                                  attach_direct_transport_guard(ctx,rec["blocked"]);attach_websocket_guard(ctx,rec["blocked"])
+                                  page=ctx.new_page();page.on("pageerror",lambda e:rec["errors"].append(str(e)[:200]))
+                                  page.goto(origin,wait_until="domcontentloaded")
+                                  page.wait_for_selector("flutter-view, flt-glass-pane",timeout=30000)
+                                  ph=page.locator("flt-semantics-placeholder");ph.wait_for(state="attached",timeout=30000);ph.evaluate("(el)=>el.click()")
+                                  expect(page.get_by_role("button",name=add,exact=True)).to_be_visible(timeout=30000)
+                                  prefix=f"{engine}-{lang}-{w}x{h}-{stage}"
+                                  rec["frames"].append(stable(page,prefix+"-home"))
+                                  navigation(page,profile).click()
+                                  if stage=="after":expect(page.get_by_text(languages,exact=True)).to_be_visible()
+                                  else:expect(page.get_by_role("button",name={"fr":"Accéder à mon profil","ar":"الوصول إلى ملفي"}[lang],exact=True)).to_be_visible()
+                                  rec["frames"].append(stable(page,prefix+"-profile"))
+                                  if stage=="after":
+                                      navigation(page,home).click()
+                                      control(page,guide).click()
+                                      expect(limits_group(page,limits)).to_be_visible()
+                                      for label in (gm,gr,gp):expect(control(page,label)).to_be_visible()
+                                      rec["frames"].append(stable(page,prefix+"-guide"))
+                              finally:browser.close()
+                          assert not rec["blocked"] and not rec["errors"]
+                          rec["result"]="PASS"
+                          print(json.dumps(rec,ensure_ascii=False),flush=True)
+                          (proof/"matrix.json").write_text(json.dumps(records,ensure_ascii=False,indent=2))
+          assert len(records)==12 and all(r["result"]=="PASS" for r in records)
+          print("D2_STABLE_VISUAL_PASS 12/12 pairs")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: d2-stable-visual-proof
+          path: ${{ runner.temp }}/visual-proof/
+          if-no-files-found: warn
+          retention-days: 14
