@@ -1,0 +1,49 @@
+name: D7 convergence localization delta
+on:
+  push:
+    branches: [qualification/d7-conv-delta-20261211]
+permissions:
+  contents: read
+jobs:
+  localization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Attest exact delta and retained guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "cc05d76be087a5ace7c4f148c007affc5b1cbe46"
+          git diff --check HEAD^ HEAD
+          python3 - <<'PY'
+          import json, subprocess
+          expected = {"frontend/lib/l10n/app_fr.arb":"eb7b2ae7208a8292f4a7306e56fdb110bd12ca0d","frontend/lib/l10n/app_localizations.dart":"04a29b8b2f52f5685b810dc84d8e9a0f8e5c605e","frontend/lib/l10n/app_localizations_ar.dart":"9d9eeece8be0e694427f3e6278936825d2f97f2c","frontend/lib/l10n/app_localizations_en.dart":"f0a3a90b4379bf63e3af0106052e7076ddb847a9","frontend/lib/l10n/app_localizations_fr.dart":"9ad59a9718042ae0027c391d99811453d1156c81"}
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          assert set(git("diff","--name-only","HEAD^","HEAD").splitlines()) == set(expected) | {".github/workflows/d7-conv-delta.yml"}
+          for path, sha in expected.items():
+              assert git("rev-parse","HEAD:"+path) == sha, path
+          for path in ["vercel.json","frontend/vercel.json","backend/vercel.json"]:
+              assert json.load(open(path))["git"]["deploymentEnabled"] is False
+          assert git("rev-parse","HEAD:frontend/vercel_build.sh") == "e39bfa12acb5aff5873ede013fb727aee304b59c"
+          print("D7_DONOR_BLOBS_PASS", len(expected))
+          PY
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Reproduce localization outputs and analyze targeted source
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+          git diff --exit-code -- pubspec.lock lib/l10n
+          flutter analyze --no-pub --no-fatal-infos lib/l10n
+          echo D7_L10N_REPRODUCIBLE_PASS
