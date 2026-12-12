@@ -73,13 +73,14 @@ jobs:
           try:
               with sync_playwright() as pw:
                   for engine in ("chromium","webkit"):
-                      browser=getattr(pw,engine).launch()
+                      browser=None
                       try:
                           for w,h in ((390,844),(1180,860)):
                               for locale,tabs,groups,signin,back,refusal,empty in cases:
                                   name=f"{engine}-{locale}-{w}"
                                   row=dict(case=name,checks=0,blocked=[],errors=[],ws=0,pass_=False)
                                   rows.append(row)
+                                  browser=getattr(pw,engine).launch()
                                   ctx=browser.new_context(locale=locale,viewport={"width":w,"height":h},service_workers="block")
                                   def route(r):
                                       u=r.request.url
@@ -88,11 +89,19 @@ jobs:
                                   def ws(_): row["ws"]+=1
                                   ctx.route("**/*",route);ctx.route_web_socket("**/*",ws)
                                   page=ctx.new_page()
-                                  page.on("pageerror",lambda e:row["errors"].append(str(e).splitlines()[0][:200]))
+                                  page.on("pageerror",lambda e:row["errors"].append(str(e).splitlines()[0][:200] if str(e).splitlines() else "pageerror"))
+                                  row["crashes"]=0
+                                  row["console_errors"]=[]
+                                  def crashed(_):row["crashes"]+=1
+                                  page.on("crash",crashed)
+                                  page.on("console",lambda m:row["console_errors"].append(m.text[:200]) if m.type=="error" else None)
                                   def button(label):return page.get_by_role("button",name=label,exact=True)
                                   def section(i):
                                       if i:
-                                          page.get_by_role("button",name=re.compile("^"+re.escape(tabs[i])+r"(?:\s|$)")).click(timeout=7000)
+                                          label=re.compile("^"+re.escape(tabs[i])+r"(?:\s|$)")
+                                          # NavigationRail exposes buttons; NavigationBar can expose tabs.
+                                          nav=page.get_by_role("button",name=label).or_(page.get_by_role("tab",name=label))
+                                          nav.click(timeout=7000)
                                       page.get_by_text(empty,exact=True).wait_for(timeout=7000)
                                   def capture(tag):
                                       p=proof/f"{name}-{tag}.png";page.wait_for_timeout(650);page.screenshot(path=str(p))
@@ -118,12 +127,20 @@ jobs:
                                       for i,labels in enumerate(groups):
                                           for label in labels:gate(i,label)
                                       gate(0,signin)
-                                      assert row["checks"]==11 and not row["blocked"] and not row["errors"] and not row["ws"]
+                                      assert row["checks"]==11 and not row["blocked"] and not row["errors"] and not row["ws"] and not row["crashes"]
                                       row["pass_"]=True
-                                  except Exception as e:row["failure"]=str(e)[:500]
+                                  except Exception as e:
+                                      row["failure"]=str(e)[:500]
+                                      if not page.is_closed():
+                                          try:
+                                              (proof/f"{name}-failure-aria.txt").write_text(page.locator("body").aria_snapshot(timeout=2000))
+                                              page.screenshot(path=str(proof/f"{name}-failure.png"),timeout=2000)
+                                          except Exception as diagnostic:row["diagnostic_error"]=str(diagnostic)[:200]
                                   finally:
-                                      ctx.close();print(json.dumps(row,ensure_ascii=False),flush=True)
-                      finally:browser.close()
+                                      ctx.close();browser.close();browser=None
+                                      print(json.dumps(row,ensure_ascii=False),flush=True)
+                      finally:
+                          if browser is not None:browser.close()
           finally:
               server.shutdown();(proof/"results.json").write_text(json.dumps(rows,ensure_ascii=False,indent=2))
           assert len(rows)==8 and all(x["pass_"] for x in rows), "synthetic matrix failed"
