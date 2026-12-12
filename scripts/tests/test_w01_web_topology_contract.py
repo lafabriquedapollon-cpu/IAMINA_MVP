@@ -61,6 +61,37 @@ class W01WebTopologyContractTest(unittest.TestCase):
         entry.write_text("unsafe placeholder", encoding="utf-8")
         self.assertTrue(any("OIDC API bridge" in e for e in check_web_topology(self.root)))
 
+    def test_protected_dev_rejects_legacy_origin_and_enabled_admission(self) -> None:
+        path = self.root / "frontend/vercel_build.sh"
+        original = path.read_text(encoding="utf-8")
+        mutations = (
+            ("https://iamina-dev-unrouted.invalid", "https://iamina-certified.vercel.app"),
+            ("IAMINA_D1_CUTOVER_CANDIDATE=true", "IAMINA_D1_CUTOVER_CANDIDATE=false"),
+            ("IAMINA_D1_SYNTHETIC_ENTRY=false", "IAMINA_D1_SYNTHETIC_ENTRY=true"),
+            ("IAMINA_D2_GUEST_CANDIDATE=true", "IAMINA_D2_GUEST_CANDIDATE=false"),
+            ("ENABLE_FIREBASE_MIGRATION=false", "ENABLE_FIREBASE_MIGRATION=true"),
+            ("IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false", "IAMINA_REMOTE_ACCOUNT_ENROLLMENT=true"),
+            ("IAMINA_REMOTE_ACCOUNT_SIGN_IN=false", "IAMINA_REMOTE_ACCOUNT_SIGN_IN=true"),
+            ("IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false", "IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=true"),
+            ("IAMINA_W01_SESSION_PROBE=false", "IAMINA_W01_SESSION_PROBE=true"),
+            ("  exit 0\nfi", "  :\nfi"),
+            ("preview|production) ;;", "*) ;;"),
+            ("    exit 64", "    :"),
+        )
+        for before, after in mutations:
+            with self.subTest(before=before):
+                self.assertIn(before, original)
+                path.write_text(original.replace(before, after, 1), encoding="utf-8")
+                self.assertTrue(any("protected DEV" in e for e in check_web_topology(self.root)))
+
+    def test_protected_dev_rejects_overriding_define(self) -> None:
+        path = self.root / "frontend/vercel_build.sh"
+        original = path.read_text(encoding="utf-8")
+        marker = "    --dart-define=IAMINA_W01_SESSION_PROBE=false"
+        self.assertIn(marker, original)
+        path.write_text(original.replace(marker, marker + " --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true", 1), encoding="utf-8")
+        self.assertTrue(any("protected DEV" in e for e in check_web_topology(self.root)))
+
     def test_backend_region_needs_explicit_review(self) -> None:
         self._edit_json("backend/vercel.json", lambda cfg: cfg.update(regions=["fra1"]))
         self.assertTrue(any("region baseline" in e for e in check_web_topology(self.root)))
