@@ -275,6 +275,14 @@ jobs:
             test/services/sync_service_test.dart \
             test/local_device_enrollment_ui_contract_test.dart
 
+      - name: D3 consent intent UI and scope retirement, without transport activation
+        run: |
+          set -euo pipefail
+          test "$(git hash-object lib/services/api_client.dart)" = 9b17d025ca73bf46ae29640436a70fb3ad889e9b
+          test "$(git hash-object lib/services/patient_vault_app_host.dart)" = 1c7189b5d9d1687f757013fdc215b4965c5b4897
+          test "$(git hash-object ../backend/amina/settings.py)" = 5b23a5e11ed1f8e54a4e1f3f3a32ac9db9f38d22
+          flutter test --no-pub --reporter expanded test/features/profile/d3_feature_intents_screen_test.dart test/features/profile/d3_profile_preferences_tile_test.dart test/services/d30_local_only_pilot_transport_test.dart
+
       - name: Build Web without deployment or CDN
         run: flutter build web --release --no-pub --no-web-resources-cdn --dart-define=API_BASE_URL=http://127.0.0.1:8000
       - name: Verify PWA files
