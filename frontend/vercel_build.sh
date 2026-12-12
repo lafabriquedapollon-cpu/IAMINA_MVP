@@ -14,69 +14,39 @@ export PATH="$FLUTTER_DIR/bin:$PATH"
 flutter config --enable-web
 flutter pub get --enforce-lockfile
 
-# The public review frontend is a separate Vercel project from the certified
-# Django backend. Bind only that frontend project to the live backend so the
-# backend project itself and local/demo builds keep their existing behavior.
-# API_BASE_URL is the backend origin only: Flutter services append /api/v1.
+# All hosted DEV builds use the existing fail-closed guest entry. A Vercel
+# production target is not clinical production authorization. The protected
+# DEV artifact is static-only: publish build/web, never the legacy API bridge.
 IAMINA_REVIEW_VERCEL_PROJECT_ID="prj_AYaUi32KTDHak8I7dmdQpDrqd8SI"
-IAMINA_CERTIFIED_API_BASE_URL="https://iamina-certified.vercel.app"
 IAMINA_W01_SESSION_PROBE=false
 IAMINA_D2_PREVIEW_SAME_ORIGIN=false
 
-# Fail closed on Vercel if this Flutter build is ever invoked by another
-# project. This prevents the certified backend project from accidentally
-# publishing the Flutter SPA when its Root Directory is misconfigured.
-if [ -n "${VERCEL_PROJECT_ID:-}" ] && [ "$VERCEL_PROJECT_ID" != "$IAMINA_REVIEW_VERCEL_PROJECT_ID" ]; then
-  echo "ERROR: refusing Flutter build for Vercel project $VERCEL_PROJECT_ID; expected $IAMINA_REVIEW_VERCEL_PROJECT_ID" >&2
-  exit 64
-fi
-
-# The review project has one canonical backend origin. Always override any
-# stale project-level API_BASE_URL when Vercel exposes the expected project ID.
-if [ "${VERCEL_PROJECT_ID:-}" = "$IAMINA_REVIEW_VERCEL_PROJECT_ID" ]; then
+if [ -n "${VERCEL_PROJECT_ID:-}" ] || [ -n "${VERCEL_ENV:-}" ] || [ -n "${VERCEL:-}" ]; then
+  if [ "${VERCEL_PROJECT_ID:-}" != "$IAMINA_REVIEW_VERCEL_PROJECT_ID" ]; then
+    echo "ERROR: refusing hosted Flutter build for unknown project" >&2
+    exit 64
+  fi
   case "${VERCEL_ENV:-}" in
-    preview)
-      # A synthetic Web Preview MUST use the uniquely deployed synthetic API,
-      # never the stable backend alias (which can address a different database).
-      # The fixed project/account suffix prevents another Vercel app or origin
-      # from being injected into the web bundle.
-      if [[ ! "${IAMINA_REVIEW_PREVIEW_API_BASE_URL:-}" =~ ^https://iamina-certified-[a-z0-9-]+-achraf-benmoussa-s-projects\.vercel\.app/?$ ]]; then
-        echo "ERROR: Preview requires the exact IAMINA synthetic backend deployment URL" >&2
-        exit 64
-      fi
-      # Pin the browser bundle to the stable W01 Web alias. All /api/v1
-      # requests are now same-origin; the server-side OIDC bridge forwards
-      # them to the immutable synthetic API deployment above.
-      API_BASE_URL="https://iamina-review-git-preview-w0-f972e4-achraf-benmoussa-s-projects.vercel.app"
-      # Only the D2 QA branch routes the patient account API to its own
-      # immutable page origin. Existing W01 previews and production are unchanged.
-      if [ "${VERCEL_GIT_COMMIT_REF:-}" = "fix/d2-main-integrated-20261109" ]; then
-        IAMINA_D2_PREVIEW_SAME_ORIGIN=true
-      fi
-      # D7 hosted verification must use the *current immutable page origin*
-      # for both login and account consent. Do not leak requests to the stale
-      # W01 branch alias if some legacy consumer uses API_BASE_URL directly.
-      if [ "${VERCEL_GIT_COMMIT_REF:-}" = "qa/d7-hosted-reconcile-20261110" ]; then
-        IAMINA_D2_PREVIEW_SAME_ORIGIN=true
-        API_BASE_URL="https://d7-qa-unrouted.invalid"
-      fi
-      IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false
-      IAMINA_REMOTE_ACCOUNT_SIGN_IN=true
-      if [ "${VERCEL_GIT_COMMIT_REF:-}" = "preview/w01-current-main-synthetic-20261104" ]; then
-        IAMINA_W01_SESSION_PROBE=true
-      fi
-      ;;
-    production)
-      # Existing production routing remains unchanged.
-      API_BASE_URL="$IAMINA_CERTIFIED_API_BASE_URL"
-      IAMINA_REMOTE_ACCOUNT_ENROLLMENT=true
-      IAMINA_REMOTE_ACCOUNT_SIGN_IN=true
-      ;;
+    preview|production) ;;
     *)
       echo "ERROR: refusing IAMINA Web build for unknown Vercel environment" >&2
       exit 64
       ;;
   esac
+  # Never inherit stale project flags, Firebase migration, loopback test entry,
+  # or an API origin. No real credential admission or legacy DB construction.
+  flutter build web --release --no-pub --no-web-resources-cdn \
+    --dart-define=API_BASE_URL=https://iamina-dev-unrouted.invalid \
+    --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true \
+    --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false \
+    --dart-define=IAMINA_D2_GUEST_CANDIDATE=true \
+    --dart-define=ENABLE_FIREBASE_MIGRATION=false \
+    --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false \
+    --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
+    --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false \
+    --dart-define=IAMINA_W01_SESSION_PROBE=false
+  echo "DEV_GUEST_BUILD_PASS (static artifact only; no admission)"
+  exit 0
 fi
 
 # Defensive normalization: some Vercel builds can inherit a legacy project-
