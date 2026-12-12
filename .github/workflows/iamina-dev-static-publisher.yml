@@ -52,6 +52,9 @@ jobs:
           assert len(manifest)==54 and sum(x["size"] for x in manifest)==42596840
           (root/"d2-prebuilt-manifest.json").write_bytes(data)
           release=root/"iamina-release";release.mkdir()
+          # Preserve the linked project rootDirectory without adding deployable bytes.
+          (release/"frontend").mkdir()
+          assert not any((release/"frontend").iterdir())
           output=release/".vercel/output";(output/"static").mkdir(parents=True)
           with zipfile.ZipFile(root/"d2.zip") as z:
               for x in files:
@@ -155,6 +158,9 @@ jobs:
           assert len(manifest)==54 and sum(x["size"] for x in manifest)==42596840
           (root/"d2-prebuilt-manifest.json").write_bytes(data)
           release=root/"iamina-release";release.mkdir()
+          # Preserve the linked project rootDirectory without adding deployable bytes.
+          (release/"frontend").mkdir()
+          assert not any((release/"frontend").iterdir())
           output=release/".vercel/output";(output/"static").mkdir(parents=True)
           with zipfile.ZipFile(root/"d2.zip") as z:
               for x in files:
@@ -210,6 +216,7 @@ jobs:
               p=get("/v9/projects/"+project)
               assert p["id"]==project and p["name"]=="iamina-review" and p["accountId"]==team
               # REST API uses a non-null ssoProtection object; enabled is connector-derived.
+              assert p["rootDirectory"]=="frontend", "unexpected Vercel root directory"
               sso=p["ssoProtection"]
               assert isinstance(sso,dict) and sso.get("deploymentType")=="all" and sso.get("enabled",True) is True
           def alias():
@@ -223,6 +230,7 @@ jobs:
           expected={x["path"]:x["sha1"] for x in manifest}
           actual={p.relative_to(release).as_posix():hashlib.sha1(p.read_bytes()).hexdigest() for p in (release/".vercel/output").rglob("*") if p.is_file()}
           assert actual==expected
+          assert (release/"frontend").is_dir() and not any((release/"frontend").iterdir())
           result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=8e9b75903695377f90490b8d5ca0e9d9c813a68f","-m","iaminaMainSha=c3fd89bb62b04759090a7f57c2b749738fcdffee"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
           url=result.stdout.strip()
           assert re.fullmatch(r"https://iamina-review-[a-z0-9-]+\.vercel\.app",url)
