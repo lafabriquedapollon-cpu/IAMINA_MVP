@@ -1,0 +1,46 @@
+name: D10-DELTA synthetic reference convergence
+on:
+  push:
+    branches: [qualification/d10-delta-20261212]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Attest exact donor files and no runtime delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA fb979619f009394263d8951ed6a8826301ab5fe3"
+          git diff --check HEAD^ HEAD
+          python3 - <<'PY'
+          import json, subprocess
+          expected = {"docs/d10/R1_R4_SYNTHETIC_CONTRACT.md":"1b66d4311a8f8259d0cd12a702a1f85f5e058cf9","frontend/test/tool/d10_r1_r4/adapter.dart":"7c7434a902dd0a7e5869d0578ed4e60d600d1a0f","frontend/test/tool/d10_r1_r4/adapter_test.dart":"db737f3f1d709dd0450839e2eb0410c43336a82c","frontend/test/tool/d10_r1_r4/contract_test.dart":"1c796d5b09ac00db4aa75bd903bef970b40b84d5","frontend/test/tool/d10_r1_r4/reference.dart":"ec903e4285e17361075abc5ce31ca3d320aaa31d","frontend/test/tool/d10_r1_r4/storage_contract.dart":"8a08e58a093637b880835d60077dd1adfcd880b8","frontend/test/tool/d10_r1_r4/storage_contract_test.dart":"a2a151f6a17f9136c3c2e8e97f594ef5e36be350"}
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          assert set(git("diff","--name-only","HEAD^","HEAD").splitlines()) == set(expected) | {".github/workflows/d10-delta.yml"}
+          for p, sha in expected.items():
+              assert git("rev-parse","HEAD:"+p) == sha, p
+          for p in ["vercel.json","frontend/vercel.json","backend/vercel.json"]:
+              assert json.load(open(p))["git"]["deploymentEnabled"] is False
+          print("D10_DONOR_BLOBS_PASS",len(expected))
+          PY
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          "$RUNNER_TEMP/flutter/bin/dart" --version
+      - name: Verify standalone in-memory reference, adapter and ledger
+        run: |
+          set -euo pipefail
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          "$RUNNER_TEMP/flutter/bin/dart" frontend/test/tool/d10_r1_r4/contract_test.dart
+          "$RUNNER_TEMP/flutter/bin/dart" frontend/test/tool/d10_r1_r4/adapter_test.dart
+          "$RUNNER_TEMP/flutter/bin/dart" frontend/test/tool/d10_r1_r4/storage_contract_test.dart
