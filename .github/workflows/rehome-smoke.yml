@@ -64,9 +64,43 @@ jobs:
           forbidden = [p for p in tracked if p and (Path(p).name.startswith('.env') or p.endswith(('.pem', '.p12', '.pfx', '.sqlite', '.sqlite3')))]
           if forbidden:
               raise SystemExit(f'Forbidden tracked paths: {len(forbidden)} (names withheld)')
-          workflows = [p.name for p in Path('.github/workflows').iterdir() if p.is_file()]
-          if workflows != ['rehome-smoke.yml']:
-              raise SystemExit('Unexpected active workflow(s)')
+          # RATTRAPAGE-SOCLE-01: reviewed workflow inventory from e779b72c.
+          # This workflow is attested by the exact checkout SHA above; all
+          # other workflow blobs are independently pinned.
+          expected_workflows = {
+              'convergence-03.yml': '12eb8119d59b18c46e5cb81597e2e212f2bca736',
+              'd10-b1-a-qa.yml': '01bbbc906ac267154c45e536fcdf516d8162c3ca',
+              'd10-b1-b1-qa.yml': 'beae19964867f01e6867c70db656ac603a692891',
+              'd10-b1-b2-after.yml': '5caab22966043f7b05bfca8c6a89aa709cf85e61',
+              'd10-b1-b2-before.yml': '4908e150a14c317885fe8c8f5d67a997c08547f5',
+              'd10-b1-b2-polish.yml': 'be17bce3cb2b39dcba3afc7fd260357ed663d48b',
+              'd10-b1-b2-product-qa.yml': 'd9d3d8f77033438628687fc78d66c4a8f02fb8da',
+              'd10-b2-fue-a.yml': '314ae768a8707e751a76877019ec41e4ddb0a844',
+              'e16-coordinator-hardening.yml': 'b4e44751353af63114c424f12d3c6e8c843fafee',
+              'e16-coordinator.yml': 'c69f9478fcefb9a0038fe09b5b5a3b70b88e84e7',
+              'e16-direct-wiring.yml': '451944a3f19305ad81df12506a84311080869049',
+              'e16-django-lock-fix.yml': '50dde7e053bda44d89a767dd93577033c2b0c328',
+              'e16-django-races.yml': '2a45a4c4cf399f2fdb0787d68124e63add46ff2c',
+              'e16-freshness-pg16.yml': 'cb85c7d3cb56e11479faae5521cecef0d9e20bbf',
+              'e16-hosted-witness.yml': 'cd136fb802826596a2fa2c88417dadc762daef18',
+              'e16-logout-races.yml': 'ad9731bdcb8246dda9e387dd9088c9b24a60678c',
+              'e16-producer-binding.yml': 'cd1dc70c2ecbf2928fbfa436174dabf4710d2019',
+              'e16-reconcile.yml': 'c4554e0e8b035460ed8418d0e9f35ec528451446',
+              'e16-tx-pg16.yml': '0fab9d53a9046643d66da4658c38f95d7f4aeae4',
+          }
+          directory = Path('.github/workflows')
+          expected_names = set(expected_workflows) | {'rehome-smoke.yml'}
+          if {p.name for p in directory.iterdir()} != expected_names:
+              raise SystemExit('Unexpected active workflow inventory')
+          for name in sorted(expected_names):
+              path = directory / name
+              if not path.is_file() or path.is_symlink() or path.as_posix() not in tracked:
+                  raise SystemExit(f'Unexpected workflow file type: {name}')
+              if name in expected_workflows:
+                  actual = subprocess.check_output(['git', 'hash-object', '--', str(path)], text=True).strip()
+                  if actual != expected_workflows[name]:
+                      raise SystemExit(f'Unexpected workflow blob: {name}')
+          print('WORKFLOW_INVENTORY_PASS: 20 tracked workflows, 19 pinned blobs')
           print(f'SOURCE_CONTRACT_PASS: {len(files)} Python files parsed; tracked path guard PASS')
           PY
 
@@ -1127,6 +1161,68 @@ jobs:
           path: ${{ runner.temp }}/r2-ab-canvas-only/
           retention-days: 14
           if-no-files-found: ignore
+
+  dev-protected-build:
+    needs: snapshot-source-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
+      VERCEL_ENV: production
+      API_BASE_URL: https://stale-build-origin.invalid
+      IAMINA_REMOTE_ACCOUNT_ENROLLMENT: "true"
+      IAMINA_REMOTE_ACCOUNT_SIGN_IN: "true"
+      ENABLE_FIREBASE_MIGRATION: "true"
+      IAMINA_D1_SYNTHETIC_ENTRY: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Attest existing admission and backend quarantine
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object lib/main.dart)" = 0155394220cd4fb0a39d732cdce8bda121595a5f
+          test "$(git hash-object lib/services/d1_cutover_policy.dart)" = c334f6a3dd0f508835feab5ff11812b3bfe1ac15
+          test "$(git hash-object ../backend/amina/vercel_settings.py)" = d8ae6b67fab828aa76eb52cabfdb6b79eb8ab71f
+          bash -n vercel_build.sh
+      - name: Build protected DEV static artifact with hostile inherited flags
+        run: |
+          set -euo pipefail
+          bash vercel_build.sh
+          test -s build/web/index.html
+          test -s build/web/main.dart.js
+          if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then
+            echo "Inherited API origin leaked into bundle" >&2
+            exit 1
+          fi
+          git diff --exit-code -- pubspec.lock
+      - name: Reject unknown hosted project and environment
+        run: |
+          set -euo pipefail
+          set +e
+          VERCEL_PROJECT_ID=wrong-project bash vercel_build.sh
+          wrong_project=$?
+          VERCEL_ENV=unknown bash vercel_build.sh
+          wrong_env=$?
+          env -u VERCEL_PROJECT_ID VERCEL=1 bash vercel_build.sh
+          missing_project=$?
+          set -e
+          test "$wrong_project" -eq 64
+          test "$wrong_env" -eq 64
+          test "$missing_project" -eq 64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iamina-dev-protected-${{ github.event.pull_request.head.sha || github.sha }}
+          path: frontend/build/web/
+          if-no-files-found: error
+          retention-days: 3
 
   django-pg16-baseline:
     needs: snapshot-source-checks
