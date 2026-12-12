@@ -73,7 +73,7 @@ class W01WebTopologyContractTest(unittest.TestCase):
             ("IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false", "IAMINA_REMOTE_ACCOUNT_ENROLLMENT=true"),
             ("IAMINA_REMOTE_ACCOUNT_SIGN_IN=false", "IAMINA_REMOTE_ACCOUNT_SIGN_IN=true"),
             ("IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false", "IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=true"),
-            ("IAMINA_W01_SESSION_PROBE=false", "IAMINA_W01_SESSION_PROBE=true"),
+            ("--dart-define=IAMINA_W01_SESSION_PROBE=false", "--dart-define=IAMINA_W01_SESSION_PROBE=true"),
             ("  exit 0\nfi", "  :\nfi"),
             ("preview|production) ;;", "*) ;;"),
             ("    exit 64", "    :"),
