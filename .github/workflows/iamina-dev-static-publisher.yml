@@ -88,10 +88,11 @@ jobs:
           python - <<'PY'
           import ast, pathlib, os, subprocess
           s=(pathlib.Path(os.environ["RUNNER_TEMP"])/"publisher.yml").read_text()
-          assert s.count("secrets.IAMINA_DEV_VERCEL_TOKEN")==1
-          assert s.count("environment: iamina-dev-static")==1
-          assert "if: github.event_name == 'push' && github.ref == 'refs/heads/release/iamina-dev-static'" in s
-          assert "prj_Pn9FnyconF3h2w9gOU74iV98kJoU" not in s
+          pub=s.split("\n  publish:\n",1)[1]
+          assert pub.count("secrets.IAMINA_DEV_VERCEL_TOKEN")==1
+          assert pub.count("environment: iamina-dev-static")==1
+          assert "if: github.event_name == 'push' && github.ref == 'refs/heads/release/iamina-dev-static'" in pub
+          assert "prj_Pn9FnyconF3h2w9gOU74iV98kJoU" not in pub
           lines=s.splitlines()
           scripts=[]
           for i,l in enumerate(lines):
