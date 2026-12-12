@@ -287,31 +287,45 @@ def visit_remaining(browser, origin, case, lang, viewport):
                     "en": ([["Add a measurement","AI companion","Notifications","Reminders"],["Add a measurement","Medication","Sensors"],["View my reports","Import a document"],["Access my profile"]],"Sign in","Back","Sign-in unavailable in this test build.","No personal data displayed."),
                 }
                 groups, signin, back, refusal, empty = labels[lang]
-                # The same Add Measurement label exists on Home and Measurements.
-                # Wait for a destination-specific marker after the Flutter rebuild,
-                # rather than capturing a transient semantic node of the old section.
-                markers={home:guide,measures:sensors,reports:summary,profile:languages}
-                def press_button(label):
-                    target=page.get_by_role("button",name=label,exact=True)
+                # Reuse the proven accessible guide control (title + subtitle),
+                # not an exact DOM text locator. All other section markers
+                # already pass in the guide / language scenarios above.
+                def ready(section):
+                    if section == home:
+                        expect(control(page,guide)).to_be_visible()
+                    elif section == measures:
+                        text_visible(page,sensors)
+                    elif section == reports:
+                        text_visible(page,summary)
+                    elif section == profile:
+                        text_visible(page,languages)
+                    else:
+                        raise AssertionError("Unknown guest section")
+                    text_visible(page,empty)
+                def press(target):
                     expect(target).to_have_count(1,timeout=10000)
                     expect(target).to_be_visible(timeout=10000)
-                    # Locator action auto-waits and resolves detached nodes itself;
-                    # no separate scroll action on a disposable semantic node.
-                    if mobile:target.tap(timeout=10000)
-                    else:target.click(timeout=10000)
+                    # A single locator action auto-waits, including scrolling
+                    # and resolving rebuilt Flutter semantics nodes.
+                    if mobile:target.tap(timeout=15000)
+                    else:target.click(timeout=15000)
+                def button(label):
+                    return page.get_by_role("button",name=label,exact=True)
                 def gate(section, label):
+                    ready(home)
                     if section != home:
-                        nav(page, section, mobile)
-                    text_visible(page, markers[section])
-                    text_visible(page, empty)
-                    press_button(label)
-                    text_visible(page, refusal)
+                        press(navigation(page,section))
+                        # Require old Home content to disappear before resolving
+                        # the same-named measurement action in its new section.
+                        expect(page.get_by_role("button",name=re.compile("^"+re.escape(guide)+r"(?:\s|$)"))).to_have_count(0)
+                    ready(section)
+                    press(button(label))
+                    text_visible(page,refusal)
                     expect(page.get_by_role("textbox")).to_have_count(0)
                     if not record["checks"]:capture("refusal")
-                    press_button(back)
+                    press(button(back))
                     expect(page.get_by_text(refusal,exact=True)).to_have_count(0)
-                    text_visible(page, guide)
-                    text_visible(page, empty)
+                    ready(home)
                     check("refused-"+label)
                 for section, actions in zip((home,measures,reports,profile),groups):
                     for action in actions:gate(section,action)
