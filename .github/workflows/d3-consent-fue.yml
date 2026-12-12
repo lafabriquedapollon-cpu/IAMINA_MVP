@@ -74,7 +74,9 @@ jobs:
             late final D3PreferencesAccess access = D3PreferencesAccess(
               admissionChanges: admitted, canUse: () => admitted.value,
               read: (locale) async {
-                reads.value++;
+                // Defer fixture observer notification until the route build is complete.
+              await Future<void>.delayed(Duration.zero);
+              reads.value++;
                 if(mode == 'error') throw StateError('synthetic failure');
                 return {'global_receipt_id': mode == 'missing' ? null : 7,
                   'features': [for(final f in features) {'feature':f,'intent_enabled':values[f],
