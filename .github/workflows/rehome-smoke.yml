@@ -449,6 +449,16 @@ jobs:
               "webkit-ar-MA-390x844": "4ea25109a6d0db3dc85c48e5fe3b11351219929e5a8866d07f6c6f185e55211b",
               "webkit-ar-MA-1180x860": "f4248472ac54cca5c7585a1a632bdd39eeef06f0d102954cc9fcd3e2b8f8cbaa",
           }
+          # Exact headed Xvfb CPU variants, run 48918038894 artifact 16591677434.
+          # Compared all 8 PNG/RGB receipts against headless CPU artifact 16592026153:
+          # max channel difference 1/255, four distinct pairs visually inspected.
+          # Headed-only variants; no tolerance or automatic rebaseline.
+          cpu_headed_reference_rgb = {
+              "webkit-fr-FR-390x844": "9bb5ae0000f42efeede63f7e3aab47c3226d23f2148be672990a19cf1bcad7b9",
+              "webkit-fr-FR-1180x860": "fc1880e609163fa53a05fd16575f7ff07075bf657ec0bd10d044ed73d3e4e238",
+              "webkit-ar-MA-390x844": "324080b95b60b0c37c77cb7da14a885de144d618176efe99e156e07012b61f39",
+              "webkit-ar-MA-1180x860": "beac1009c4f0c12fdf288626c2fa04685354efe3b3bf34f6e294bf1be6d0caaf",
+          }
           def assess_frame(path, width, height, label):
               with Image.open(path) as png:
                   rgb = png.convert("RGB")
@@ -469,9 +479,11 @@ jobs:
                   metrics = dict(logo_teal_pixels=teal_count(logo), pixel_range=spread(rgb),
                                  card_teal_pixels=teal_count(card), card_pixel_range=spread(card),
                                  rgb_sha256=digest, approved_variant=known_variant,
-                                 approved_cpu_variant=digest == cpu_reference_rgb.get(label),
+                                 approved_cpu_variant=(digest == cpu_reference_rgb.get(label)
+                                     or (headed and digest == cpu_headed_reference_rgb.get(label))),
                                  reference_match=(digest == reference_rgb[label] or known_variant
-                                                  or digest == cpu_reference_rgb.get(label)))
+                                     or digest == cpu_reference_rgb.get(label)
+                                     or (headed and digest == cpu_headed_reference_rgb.get(label))))
               metrics["old_pixel_gate"] = (metrics["logo_teal_pixels"] >= 2000 and
                   metrics["pixel_range"] >= 80 and metrics["card_teal_pixels"] >= 5000 and
                   metrics["card_pixel_range"] >= 80)
@@ -505,11 +517,16 @@ jobs:
               context.route("**/*", local_only)
               context.route_web_socket("**/*", block_ws)
               page = context.new_page()
-              page.on("pageerror", lambda err: errors.append(type(err).__name__))
+              # Loopback synthetic CI only: preserve bounded messages for root-cause
+              # diagnosis; the error count and fail-closed verdict are unchanged.
+              page.on("pageerror", lambda err: errors.append({
+                  "type": type(err).__name__, "message": str(err).splitlines()[0][:240]
+                  if str(err).splitlines() else ""}))
               page.on("console", lambda msg: console.append(msg.type)
                       if msg.type in ("error", "warning") else None)
               def verdict():
                   return dict(blocked_requests=len(blocked), page_errors=len(errors),
+                              page_error_details=errors[:10],
                               websocket_attempts=len(websocket_attempts),
                               console_warning_count=console.count("warning"),
                               console_error_count=console.count("error"),
