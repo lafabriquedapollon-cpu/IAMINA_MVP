@@ -64,8 +64,40 @@ def check_web_topology(root: Path = ROOT) -> list[str]:
         build = (root / "frontend/vercel_build.sh").read_text(encoding="utf-8")
         if 'VERCEL_PROJECT_ID' not in build or 'API_BASE_URL' not in build:
             problems.append("frontend: project gate or API origin define missing")
-        if 'API_BASE_URL="https://iamina-review-git-preview-w0-f972e4-achraf-benmoussa-s-projects.vercel.app"' not in build:
-            problems.append("frontend: Preview browser API must be same-origin W01 alias")
+        # Hosted DEV must never route to the historical W01 admission bridge.
+        # Keep the independent relay checks above for the archived topology.
+        hosted_start = 'if [ -n "${VERCEL_PROJECT_ID:-}" ] || [ -n "${VERCEL_ENV:-}" ] || [ -n "${VERCEL:-}" ]; then'
+        hosted_end = '\n# Defensive normalization:'
+        if build.count(hosted_start) != 1 or build.count(hosted_end) != 1:
+            problems.append("frontend: protected DEV hosted build gate missing")
+        else:
+            hosted = build.split(hosted_start, 1)[1].split(hosted_end, 1)[0]
+            required = (
+                'if [ "${VERCEL_PROJECT_ID:-}" != "$IAMINA_REVIEW_VERCEL_PROJECT_ID" ]; then',
+                'case "${VERCEL_ENV:-}" in',
+                'preview|production) ;;',
+                '--dart-define=API_BASE_URL=https://iamina-dev-unrouted.invalid',
+                '--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true',
+                '--dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false',
+                '--dart-define=IAMINA_D2_GUEST_CANDIDATE=true',
+                '--dart-define=ENABLE_FIREBASE_MIGRATION=false',
+                '--dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false',
+                '--dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false',
+                '--dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false',
+                '--dart-define=IAMINA_W01_SESSION_PROBE=false',
+            )
+            for must in required:
+                if hosted.count(must) != 1:
+                    problems.append("frontend: protected DEV hosted build contract missing " + must)
+            # Reject duplicate or overriding defines, dynamic origins and
+            # accidental fallthrough to the historical local/demo build.
+            defines = [line.strip().removesuffix("\\").strip()
+                       for line in hosted.splitlines()
+                       if "--dart-define=" in line]
+            if defines != list(required[3:]):
+                problems.append("frontend: protected DEV build defines drift")
+            if hosted.count("exit 64") != 2 or not hosted.rstrip().endswith("exit 0\nfi"):
+                problems.append("frontend: protected DEV project/environment refusal or exit drift")
         if "DATABASE_URL" in build or "NEON_DATABASE_URL" in build:
             problems.append("frontend: SQL credentials must never appear in web build")
     except FileNotFoundError as exc:
