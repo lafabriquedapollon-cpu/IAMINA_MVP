@@ -54,7 +54,11 @@ jobs:
           import 'package:amina/services/d3_preferences_access.dart';
           import 'package:amina/l10n/app_localizations.dart';
           import 'dart:convert';
+          import 'dart:js_interop';
           import 'd3_qa_notices.dart';
+          @JS('qaWrites') external set qaWrites(JSNumber value);
+          @JS('qaReads') external set qaReads(JSNumber value);
+          @JS('qaRetire') external set qaRetire(JSFunction value);
           
           void main() => runApp(const QaApp());
           class QaApp extends StatefulWidget {
@@ -66,8 +70,14 @@ jobs:
             final mode = Uri.base.queryParameters['mode'] ?? 'normal';
             final language = Uri.base.queryParameters['lang'] == 'ar' ? 'ar' : 'fr';
             late final ValueNotifier<bool> admitted = ValueNotifier(mode != 'denied');
-            final writes = ValueNotifier<int>(0);
-            final reads = ValueNotifier<int>(0);
+            int writes = 0;
+            int reads = 0;
+            @override void initState() {
+              super.initState();
+              qaWrites = 0.toJS;
+              qaReads = 0.toJS;
+              qaRetire = (() { admitted.value = false; }).toJS;
+            }
             final values = {for(final f in features) f:false};
             final revisions = {for(final f in features) f:0};
             late final notices = jsonDecode(qaNotices) as Map;
@@ -76,7 +86,7 @@ jobs:
               read: (locale) async {
                 // Defer fixture observer notification until the route build is complete.
               await Future<void>.delayed(Duration.zero);
-              reads.value++;
+                qaReads = (++reads).toJS;
                 if(mode == 'error') throw StateError('synthetic failure');
                 return {'global_receipt_id': mode == 'missing' ? null : 7,
                   'features': [for(final f in features) {'feature':f,'intent_enabled':values[f],
@@ -98,23 +108,14 @@ jobs:
                 } else if(body.length != 2) {throw StateError('withdrawal payload');}
                 values[feature]=enabled;
                 revisions[feature]=revisions[feature]!+1;
-                writes.value++;
+                qaWrites = (++writes).toJS;
               },
             );
-            @override void dispose() {access.dispose();admitted.dispose();writes.dispose();reads.dispose();super.dispose();}
+            @override void dispose() {access.dispose();admitted.dispose();super.dispose();}
             @override Widget build(BuildContext context) => MaterialApp(
               locale:Locale(language),supportedLocales:AppLocalizations.supportedLocales,
               localizationsDelegates:AppLocalizations.localizationsDelegates,
               theme:AminaTheme.light,
-              builder:(context,child)=>Column(children:[
-                Material(child:SafeArea(bottom:false,child:Column(children:[
-                  const Text('QA SYNTHETIC — memory only'),
-                  ValueListenableBuilder(valueListenable:writes,builder:(_,n,__)=>Text('QA writes $n')),
-                  ValueListenableBuilder(valueListenable:reads,builder:(_,n,__)=>Text('QA reads $n')),
-                  TextButton(onPressed:()=>admitted.value=false,child:const Text('QA retire scope')),
-                ]))),
-                Expanded(child:child!),
-              ]),
               home:Scaffold(appBar:AppBar(title:Text(language=='fr'?'Profil de test':'ملف الاختبار')),
                 body:D3ProfilePreferencesTile(access:access)),
             );
@@ -176,10 +177,10 @@ jobs:
                   attach_direct_transport_guard(ctx,blocked);attach_websocket_guard(ctx,blocked)
                   ctx.add_init_script("""(() => {window.qaStorage=[];const deny=(p,n)=>{if(typeof p?.[n]==='function')p[n]=function(){window.qaStorage.push(n);throw Error('storage forbidden')};};deny(IDBFactory.prototype,'open');deny(IDBFactory.prototype,'deleteDatabase');deny(Storage.prototype,'setItem');deny(globalThis.StorageManager?.prototype,'getDirectory');})()""")
                   page=ctx.new_page()
-                  page.on('pageerror',lambda e:errors.append(str(e)[:240]))
+                  page.on('pageerror',lambda e:errors.append({'message':str(e)[:500],'stack':str(getattr(e,'stack',''))[:2000]}))
                   def cap(name):rec['screenshots'].append(base.shot(page,tag+'-'+name))
                   def check(name):rec['checks'].append(name)
-                  def count(n):visible(page,'QA writes '+str(n))
+                  def count(n):page.wait_for_function('(n) => globalThis.qaWrites === n',arg=n,timeout=10000)
                   def press(target):
                       expect(target).to_have_count(1,timeout=15000)
                       act(target,w<700)
@@ -196,11 +197,12 @@ jobs:
                   def start():
                       page.goto(ORIGIN+'/?lang='+lang+'&mode='+mode,wait_until='domcontentloaded')
                       base.enable_semantics(page)
-                      visible(page,'QA writes 0')
+                      count(0)
+                      expect(page.get_by_role('heading',name='Profil de test' if lang=='fr' else 'ملف الاختبار')).to_be_visible(timeout=15000)
                   try:
                       start()
                       if mode=='denied':
-                          visible(page,unavailable);visible(page,'QA reads 0');count(0);cap('denied');check('no-read-outside-scope')
+                          visible(page,title+' '+unavailable);expect(named_button(page,title)).to_have_count(0);assert page.evaluate('globalThis.qaReads')==0;count(0);cap('denied');check('no-read-outside-scope')
                       else:
                           enter()
                           visible(page,warning)
@@ -239,16 +241,16 @@ jobs:
                               cap('all-off')
                               press(state(labels[0],False))
                               visible(page,NOTICES[lang]['photo']['text'])
-                              # The fixture rail remains outside the route but the dialog is modal.
-                              # Retirement during a pending dialog is covered by the exact-head widget test.
-                              press(named_button(page,cancel))
-                              press(named_button(page,'QA retire scope'))
+                              # External session retirement is a fixture lifecycle event, not a user click.
+                              # Exercise actual modal confirmation after retirement; no synthetic write permitted.
+                              page.evaluate('globalThis.qaRetire()')
+                              press(named_button(page,confirm))
                               visible(page,unknown)
                               for label in labels:expect(switches(page,label)).to_have_count(0)
                               count(6);cap('retired');check('retired-no-stale-controls')
                               page.reload(wait_until='domcontentloaded')
                               base.enable_semantics(page)
-                              visible(page,'QA writes 0')
+                              count(0)
                               enter()
                               for label in labels:state(label,False)
                               count(0);check('reload-memory-reset')
@@ -265,20 +267,28 @@ jobs:
                   rec['blocked']=blocked;rec['page_errors']=errors
               return rec
           records=[]
+          def record(browser,lang,viewport,mode):
+              rec=run(browser,lang,viewport,mode)
+              records.append(rec)
+              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+              print('D3_FUE',browser.browser_type.name,lang,viewport,mode,rec['result'],rec.get('error',''),flush=True)
+              return rec
           with sync_playwright() as pw:
               for engine in ('chromium','webkit'):
                   browser=getattr(pw,engine).launch()
                   try:
-                      for viewport in ((390,844),(768,1024),(1280,900)):
-                          for lang in COPY:
-                              rec=run(browser,lang,viewport,'normal');records.append(rec)
-                              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
-                              print('D3_FUE',engine,lang,viewport,rec['result'],rec.get('error',''),flush=True)
                       for lang in COPY:
-                          for mode in ('denied','missing','invalid','error'):
-                              rec=run(browser,lang,(390,844),mode);records.append(rec)
-                              (PROOF/'matrix.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
-                              print('D3_FUE',engine,lang,mode,rec['result'],rec.get('error',''),flush=True)
+                          record(browser,lang,(390,844),'normal')
+                  finally:browser.close()
+              assert len(records)==4 and all(r['result']=='PASS' for r in records),'D3 smoke failed; stop before matrix'
+              print('D3_SMOKE_PASS 4/4',flush=True)
+              for engine in ('chromium','webkit'):
+                  browser=getattr(pw,engine).launch()
+                  try:
+                      for viewport in ((768,1024),(1280,900)):
+                          for lang in COPY:record(browser,lang,viewport,'normal')
+                      for lang in COPY:
+                          for mode in ('denied','missing','invalid','error'):record(browser,lang,(390,844),mode)
                   finally:browser.close()
           assert len(records)==28 and all(r['result']=='PASS' for r in records),'D3 browser matrix incomplete'
           print('D3_SYNTHETIC_FUE_PASS 28/28')
