@@ -33,9 +33,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 22c1df220c517d0ae6c84e78ce963aeaf598d146"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' '.github/workflows/d9-delta.yml' 'frontend/test/tool/d9_b/meal_before.dart')"
-          git diff --check HEAD^ HEAD
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 85cc5e27272a30badd85767ea37885210d1b0285"
+          test "$(git rev-list --parents -n 1 HEAD^)" = "85cc5e27272a30badd85767ea37885210d1b0285 22c1df220c517d0ae6c84e78ce963aeaf598d146"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/d9-delta.yml'
+          test "$(git diff --name-only 22c1df220c517d0ae6c84e78ce963aeaf598d146 HEAD)" = "$(printf '%s\n' '.github/workflows/d9-delta.yml' 'frontend/test/tool/d9_b/meal_before.dart')"
+          git diff --check 22c1df220c517d0ae6c84e78ce963aeaf598d146 HEAD
           python3 - <<'PY'
           import json
           for p in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
@@ -51,7 +53,7 @@ jobs:
           test "$(git hash-object frontend/tool/d9_a_prepare_fonts.py)" = 1e8886142ce66b40c3973d513629be72880a2073
           test "$(git hash-object frontend/test/tool/d9_b/meal_draft.dart)" = ed46effda721cbeb4a957dff3f17a0f52407b2fa
           test "$(git hash-object frontend/test/tool/d9_b_meal_draft_test.dart)" = b8bfe0cf886ef46dbde56d188701cf8559eec136
-          test "$(git rev-parse HEAD^:frontend/test/tool/d9_b/meal_before.dart)" = b969499d7aca8721784e2668d8f6239e7fef964c
+          test "$(git rev-parse 22c1df220c517d0ae6c84e78ce963aeaf598d146:frontend/test/tool/d9_b/meal_before.dart)" = b969499d7aca8721784e2668d8f6239e7fef964c
           test "$(git hash-object frontend/tool/d9_b_before_probe.py)" = ff981656dae1aff13d61065c1cf54a7b68efa1b4
           test "$(git hash-object frontend/tool/d9_b_prepare_fonts.py)" = 887796c8ea94f1a14c0cab4e57a6a03774a01bc9
           test "$(git hash-object frontend/test/tool/d9_b/meal_preview.dart)" = 4014bfcf4f4c3e9c19c0196d7c3bcdc4396fa821
@@ -88,7 +90,7 @@ jobs:
           import subprocess
           from pathlib import Path
           p = 'frontend/test/tool/d9_b/meal_before.dart'
-          old = subprocess.check_output(['git','show','HEAD^:'+p],text=True)
+          old = subprocess.check_output(['git','show','22c1df220c517d0ae6c84e78ce963aeaf598d146:'+p],text=True)
           anchor = "class FixtureHistory implements AppDatabase {"
           replacement = "class FixtureHistory implements AppDatabase {\n  @override\n  PatientVaultScope get patientVaultScope => PatientVaultScope.nativeDjango(734);\n"
           assert old.count(anchor)==1
@@ -129,4 +131,3 @@ jobs:
           path: ${{ runner.temp }}/d9-a-proof/
           if-no-files-found: error
           retention-days: 14
-
