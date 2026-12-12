@@ -1,0 +1,14 @@
+name: IAMINA DEV approval gate (no deployment)
+on:
+  push:
+    branches: [release/iamina-dev-static]
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    environment: iamina-dev-static
+    timeout-minutes: 2
+    steps:
+      - name: Inert approval witness
+        run: echo "APPROVAL_GATE_WITNESS_ONLY - no credential reference, no deployment"
