@@ -1201,7 +1201,7 @@ jobs:
   dev-protected-build:
     needs: snapshot-source-checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: frontend
@@ -1253,6 +1253,29 @@ jobs:
           test "$wrong_project" -eq 64
           test "$wrong_env" -eq 64
           test "$missing_project" -eq 64
+      - name: Qualify D2 guest delta on protected DEV artifact
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
+          test "$(git hash-object lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
+          test "$(git hash-object test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
+          test "$(git hash-object test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
+          /tmp/flutter-3.41.7/bin/flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart
+          python -m venv "$RUNNER_TEMP/d2-venv"
+          "$RUNNER_TEMP/d2-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium webkit
+          export D2_AFTER_WEB="$PWD/build/web"
+          "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_ui_fue.py
+      - name: Preserve D2 browser proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-protected-guest-fue
+          path: ${{ runner.temp }}/d2-browser-proof/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iamina-dev-protected-${{ github.event.pull_request.head.sha || github.sha }}
