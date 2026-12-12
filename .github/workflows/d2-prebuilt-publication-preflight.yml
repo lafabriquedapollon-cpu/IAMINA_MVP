@@ -1,0 +1,65 @@
+name: D2 exact prebuilt publication preflight
+on:
+  push:
+    branches: [qualification/d2-prebuilt-publication-20261212]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Attest source and existing qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=lafabriquedapollon-cpu/IAMINA_MVP
+          test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = c3fd89bb62b04759090a7f57c2b749738fcdffee
+          test "$(gh api repos/$repo/compare/8e9b75903695377f90490b8d5ca0e9d9c813a68f...c3fd89bb62b04759090a7f57c2b749738fcdffee --jq '.files | length')" = 0
+          for run in 48963267369 48967151286 48966576261; do
+            test "$(gh api repos/$repo/actions/runs/$run --jq .conclusion)" = success
+          done
+          test "$(gh api repos/$repo/actions/artifacts/16613011059 --jq .workflow_run.head_sha)" = 8e9b75903695377f90490b8d5ca0e9d9c813a68f
+          gh api repos/$repo/actions/artifacts/16613011059/zip > "$RUNNER_TEMP/d2.zip"
+          echo "76414488a5e589bdc128188d4455fc758a202bff1e20e2735002aa91b87f8d2b  $RUNNER_TEMP/d2.zip" | sha256sum -c -
+      - name: Verify byte exact static output and pinned D1 headers
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, os, pathlib, stat, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          config=base64.b64decode("eyJ2ZXJzaW9uIjogMywgInJvdXRlcyI6IFt7InNyYyI6ICIvKC4qKSIsICJoZWFkZXJzIjogeyJDYWNoZS1Db250cm9sIjogIm5vLXN0b3JlIiwgIlgtUm9ib3RzLVRhZyI6ICJub2luZGV4LCBub2ZvbGxvdyIsICJYLUNvbnRlbnQtVHlwZS1PcHRpb25zIjogIm5vc25pZmYiLCAiUmVmZXJyZXItUG9saWN5IjogIm5vLXJlZmVycmVyIiwgIlgtRnJhbWUtT3B0aW9ucyI6ICJERU5ZIiwgIkNvbnRlbnQtU2VjdXJpdHktUG9saWN5IjogImRlZmF1bHQtc3JjICdzZWxmJzsgc2NyaXB0LXNyYyAnc2VsZicgJ3dhc20tdW5zYWZlLWV2YWwnICd1bnNhZmUtaW5saW5lJzsgc3R5bGUtc3JjICdzZWxmJyAndW5zYWZlLWlubGluZSc7IGltZy1zcmMgJ3NlbGYnIGRhdGE6IGJsb2I6OyBmb250LXNyYyAnc2VsZicgZGF0YTo7IGNvbm5lY3Qtc3JjICdzZWxmJzsgd29ya2VyLXNyYyAnc2VsZicgYmxvYjo7IG9iamVjdC1zcmMgJ25vbmUnOyBiYXNlLXVyaSAnc2VsZic7IGZyYW1lLWFuY2VzdG9ycyAnbm9uZSc7IGZvcm0tYWN0aW9uICdub25lJyJ9LCAiY29udGludWUiOiB0cnVlfSwgeyJoYW5kbGUiOiAiZmlsZXN5c3RlbSJ9XX0=")
+          assert hashlib.sha1(config).hexdigest()=="ea95ddb3a6e6f449f425c4543f122e5a6ee97455"
+          assert json.loads(config)["version"]==3
+          manifest=[]
+          def row(name,data):
+              manifest.append(dict(path=name,size=len(data),sha1=hashlib.sha1(data).hexdigest(),sha256=hashlib.sha256(data).hexdigest()))
+          with zipfile.ZipFile(root/"d2.zip") as z:
+              assert z.testzip() is None
+              files=[x for x in z.infolist() if not x.is_dir()]
+              assert len(files)==53 and len({x.filename for x in files})==53
+              for x in sorted(files,key=lambda x:x.filename):
+                  p=pathlib.PurePosixPath(x.filename)
+                  assert not p.is_absolute() and ".." not in p.parts and not any(t.startswith(".") or t.lower() in ("api","functions","backend","node_modules") for t in p.parts) and not stat.S_ISLNK(x.external_attr>>16)
+                  row(".vercel/output/static/"+x.filename,z.read(x))
+          row(".vercel/output/config.json",config)
+          data=(json.dumps(manifest,sort_keys=True,separators=(",",":"))+"\n").encode()
+          assert hashlib.sha256(data).hexdigest()=="722d382656b903b16d1fdbe8be219a3f7912b9bfcc8b2c74ceb4c544bd5affcb"
+          assert len(manifest)==54 and sum(x["size"] for x in manifest)==42596840
+          (root/"d2-prebuilt-manifest.json").write_bytes(data)
+          print("D2_PREBUILT_MANIFEST_PASS 53 static files + 1 unchanged D1 configuration; no deployment")
+          PY
+      - name: Verify current D1 DEV access denial before publication
+        run: |
+          set -euo pipefail
+          for path in / /main.dart.js /flutter_bootstrap.js /api/v1/health/; do
+            code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "https://iamina-review.vercel.app$path")
+            test "$code" = 302
+            echo "BASELINE_D1_ANONYMOUS_DENIED $path $code"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-prebuilt-manifest-only
+          path: ${{ runner.temp }}/d2-prebuilt-manifest.json
+          retention-days: 7
