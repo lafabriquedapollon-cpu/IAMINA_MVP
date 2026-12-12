@@ -1,0 +1,49 @@
+name: D8-DELTA isolated notification client regression
+on:
+  push:
+    branches: [qualification/d8-delta-20261212]
+permissions:
+  contents: read
+jobs:
+  notification-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify unchanged D8 implementation and exact QA-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 010cb689f8896b1dcf931be9a09384943138734e"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/d8-delta.yml'
+          git diff --check HEAD^ HEAD
+          python3 - <<'PY'
+          import json, subprocess
+          expected = {"frontend/lib/features/notifications/d2_live_notifications_screen.dart":"b587380cb324a8c220939d11012c636a8f835be9","frontend/lib/services/auth_epoch.dart":"513b89b40d639e653138db1d70288d913e5ae8da","frontend/lib/services/d2_notification_gateway.dart":"a93e0a8bf07edc61e5640f3eae934cf534922be7","frontend/test/services/auth_epoch_observation_test.dart":"8f057b2de85d4c6c4702782feeb2dfff67391505","frontend/test/services/d2_notification_gateway_test.dart":"23173cd66f9fb4a2075c873967ffa07926ab435a","frontend/test/services/d8_notification_transport_test.dart":"1e7048a9ad41788319788a2ccbf3f3125238e4a0","frontend/test/tool/d8_b/weight_change.dart":"996ca4b19928b2335242b1e3183452716a16f31f","frontend/test/tool/d8_b/weight_preview.dart":"5e474546005a00f6594d45f9519e133ff002f6a4","frontend/test/tool/d8_b_weight_change_test.dart":"bcb4b1daf2fad7806270ab23d0c78fc2f72de6fe","frontend/test/tool/d8_c/feedback_flow.dart":"549338b8ffda999f4a351d0ec89e32b67cd58769","frontend/test/tool/d8_c/feedback_preview.dart":"f2d3e298fd4503455c4affa3478a74f41e996ff7","frontend/test/tool/d8_c_feedback_flow_test.dart":"9f327a54a4eb7ee10fd914f147105482d52da549","frontend/tool/d8_a_browser_probe.dart":"820a6d05243c203c3eef15d9b88010641913119d","frontend/tool/d8_a_browser_probe.py":"96072dbd3c583814bcf8a34f9acb55e219aca4f9","frontend/tool/d8_b_preview_probe.py":"f07126f75336f84a28ca706e73bb1bc0d7d47abe","frontend/tool/d8_c_preview_probe.py":"bc3407e17beeed90a65c8197b52fac1a2051b4d3"}
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          for path, sha in expected.items():
+              assert git("rev-parse", "HEAD:"+path) == sha, path
+          assert git("rev-parse","HEAD:frontend/lib/services/api_client.dart") == "360a4bc48668d90034c7ff2019ead5b89e3aa279"
+          for path in ["vercel.json","frontend/vercel.json","backend/vercel.json"]:
+              assert json.load(open(path))["git"]["deploymentEnabled"] is False
+          print("D8_REUSED_BLOBS_PASS",len(expected))
+          PY
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Reuse affected notification client regressions with in-memory MockClient only
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter test --no-pub --reporter expanded test/services/d8_notification_transport_test.dart test/services/d2_notification_gateway_test.dart test/services/auth_epoch_observation_test.dart
+          git diff --exit-code -- pubspec.lock
+          echo D8_CLIENT_REGRESSION_PASS
