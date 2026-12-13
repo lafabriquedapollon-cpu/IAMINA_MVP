@@ -347,7 +347,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncOffline => 'Offline · data kept on this device';
 
   @override
-  String get syncLocalOnly => 'Offline pilot · saved on this device, not synchronized';
+  String get syncLocalOnly =>
+      'Offline pilot · saved on this device, not synchronized';
 
   @override
   String get syncFailed => 'Synchronization failed · tap to retry';
@@ -636,11 +637,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileMedicalSection => 'Medical tracking';
 
   @override
-  String get profileIaminaSection => 'IAmina & preferences';
+  String get profileIaminaSection => 'Application';
 
   @override
-  String get profileIaminaSectionHint =>
-      'Language, country, tone and setup assistant';
+  String get profileIaminaSectionHint => 'Customize your experience';
 
   @override
   String get profileAccountSection => 'Privacy & account';

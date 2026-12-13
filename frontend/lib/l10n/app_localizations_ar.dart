@@ -636,10 +636,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get profileMedicalSection => 'المتابعة الطبية';
 
   @override
-  String get profileIaminaSection => 'IAmina والتفضيلات';
+  String get profileIaminaSection => 'التطبيق';
 
   @override
-  String get profileIaminaSectionHint => 'اللغة والبلد والأسلوب ومساعد الإعداد';
+  String get profileIaminaSectionHint => 'خصّص تجربتك';
 
   @override
   String get profileAccountSection => 'الخصوصية والحساب';
