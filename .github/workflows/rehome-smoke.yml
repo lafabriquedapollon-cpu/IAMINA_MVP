@@ -3895,3 +3895,63 @@ jobs:
           path: ${{ runner.temp }}/d5-14-web-proof/
           if-no-files-found: warn
           retention-days: 14
+
+  # D6 historical exact synthetic report, no patient route or release.
+  rattrapage-d6-exact:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.head_ref == 'integration/rattrapage-d6-exact-20261213' }}
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Attest isolated scope and pin Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          printf 'SOURCE_SHA=%s\n' "$EXPECTED_SHA"
+          git diff --check 2fcaa0ff24f94cf6dc7f259ca51d1620fc945b1d HEAD
+          python3 - <<'PY'
+          import subprocess
+          expected = ["frontend/lib/services/synthetic_doctor_report.dart","frontend/test/features/journal/d6_exact_report_test.dart","frontend/tool/d6_exact_report_verify.py",".github/workflows/rehome-smoke.yml","docs/security/D6_EXACT_01.md"]
+          actual = subprocess.check_output(["git","diff","--name-only","2fcaa0ff24f94cf6dc7f259ca51d1620fc945b1d","HEAD"],text=True).splitlines()
+          assert set(actual)==set(expected), actual
+          PY
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Actual synthetic Drift readback and targeted formatter regressions
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub --no-fatal-infos lib/services/synthetic_doctor_report.dart test/features/journal/d6_exact_report_test.dart
+          export D6_EXACT_OUT="$RUNNER_TEMP/d6-exact/proof/fixtures"
+          mkdir -p "$D6_EXACT_OUT"
+          flutter test --no-pub --reporter expanded test/features/journal/d6_exact_report_test.dart test/services/synthetic_doctor_report_test.dart test/features/journal/d6_personal_export_fixture_test.dart
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Real PDF rendering and independent exact oracle
+        run: |
+          set -euo pipefail
+          export D6_EXACT_ROOT="$RUNNER_TEMP/d6-exact"
+          mkdir -p "$D6_EXACT_ROOT/assets/fonts"
+          cp frontend/assets/fonts/{Inter,NotoSansArabic}.ttf "$D6_EXACT_ROOT/assets/fonts/"
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps chromium
+          env GITHUB_SHA="$EXPECTED_SHA" python frontend/tool/d6_exact_report_verify.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: d6-exact-report-proof
+          path: ${{ runner.temp }}/d6-exact/proof/
+          if-no-files-found: error
+          retention-days: 14
