@@ -72,10 +72,11 @@ class FoodCategoryRail extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     // The horizontally scrollable rail does not truncate a full chip label.
     // Measure text at the actual locale and scale before fixing its height.
-    double textHeight(String value, double size, FontWeight weight) {
+    double textHeight(String value, double size, FontWeight weight, {bool pictogram = false}) {
       final painter = TextPainter(
         text: TextSpan(text: value, style: inherited.merge(
-          TextStyle(fontSize: size, fontWeight: weight),
+          TextStyle(fontSize: size, fontWeight: weight,
+            fontFamilyFallback: pictogram ? kMealVisualFontFallbacks : null),
         )),
         textDirection: Directionality.of(context),
         textScaler: scaler,
@@ -88,12 +89,12 @@ class FoodCategoryRail extends StatelessWidget {
 
     var contentHeight = math.max(
       textHeight(_allLabel(locale), 12, FontWeight.w700),
-      textHeight('✦', 15, inherited.fontWeight ?? FontWeight.w400),
+      textHeight('✦', 15, inherited.fontWeight ?? FontWeight.w400, pictogram: true),
     );
     for (final category in primaryCategories) {
       contentHeight = math.max(contentHeight, math.max(
         textHeight(mealFoodCategoryLabel(category, locale), 12, FontWeight.w700),
-        textHeight(_visual(category), 15, inherited.fontWeight ?? FontWeight.w400),
+        textHeight(_visual(category), 15, inherited.fontWeight ?? FontWeight.w400, pictogram: true),
       ));
     }
     final railHeight = math.max(48.0, contentHeight + 12).ceilToDouble();
@@ -143,7 +144,7 @@ class FoodCategoryRail extends StatelessWidget {
                       ExcludeSemantics(
                         child: Text(
                           visual,
-                          style: const TextStyle(fontSize: 15),
+                          style: const TextStyle(fontSize: 15, fontFamilyFallback: kMealVisualFontFallbacks),
                         ),
                       ),
                       const SizedBox(width: 7),

@@ -4,7 +4,7 @@ on:
     branches: [qualification/d9-main-delta-20261213]
 permissions:
   contents: read
-# WebKit-only retry; Chromium 24/24 retained from c8c3a36c, no product changes.
+# WebKit-only first-render qualification; source delta affects both engines.
 # Explicit scope is synthetic (734); all other unexpected database calls still fail.
 jobs:
   phase4-d9-b-current-panel:
@@ -31,11 +31,20 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA c8c3a36c60c75b13856118b2872d57dfeb511da0"
-          test "$(git rev-list --parents -n 1 HEAD^)" = "c8c3a36c60c75b13856118b2872d57dfeb511da0 1b5c28879fc8fedd365800fac49dd3792f66ea83"
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/d9-delta.yml'
-          test "$(git diff --name-only 1b5c28879fc8fedd365800fac49dd3792f66ea83 HEAD)" = "$(printf '%s\n' '.github/workflows/d9-delta.yml' 'frontend/test/tool/d9_b/meal_before.dart')"
-          git diff --check 1b5c28879fc8fedd365800fac49dd3792f66ea83 HEAD
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA fc3b83930e36ea3b346267ca0bbbc9935175f4da"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' '.github/workflows/d9-delta.yml' 'frontend/assets/fonts/d9_local/OFL.txt' 'frontend/assets/fonts/d9_local/emoji0.woff2' 'frontend/assets/fonts/d9_local/emoji6.woff2' 'frontend/assets/fonts/d9_local/emoji7.woff2' 'frontend/assets/fonts/d9_local/provenance.json' 'frontend/lib/core/theme/app_theme.dart' 'frontend/lib/features/journal/widgets/food_category_rail.dart' 'frontend/lib/features/journal/widgets/food_pictogram.dart' 'frontend/lib/features/journal/widgets/meal_capture_panel.dart' 'frontend/lib/features/journal/widgets/meal_habits_card.dart' 'frontend/lib/features/journal/widgets/nutrition_portion_editor.dart' 'frontend/pubspec.yaml')"
+          git diff --check HEAD^ HEAD
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path('frontend/assets/fonts/d9_local')
+          receipt = json.loads((root / 'provenance.json').read_text())
+          assert len(receipt['fonts']) == 3 and receipt['license'] == 'OFL-1.1'
+          assert hashlib.sha256((root / 'emoji0.woff2').read_bytes()).hexdigest() == '928e12b560823ba9fe0de01abbdbf35c40fb4c4f27700d4b27b884240df84e1a'
+          assert hashlib.sha256((root / 'emoji6.woff2').read_bytes()).hexdigest() == '1880e91255718a7d7b4587a5525bc46b2e37b32d788850f09cc1bdf2ffd74851'
+          assert hashlib.sha256((root / 'emoji7.woff2').read_bytes()).hexdigest() == 'ff36706720fd0d853059b1025d7d0928fa71d9eba8fd2a4afe86191fc3657eef'
+          assert hashlib.sha256((root / 'OFL.txt').read_bytes()).hexdigest() == receipt['license_sha256'] == 'ac564676d10054a8445923dfc2dfb13c042d97888bd27c1b6ec6dfe89a9d8d62'
+          PY
           python3 - <<'PY'
           import json
           for p in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
@@ -63,15 +72,22 @@ jobs:
           test "$(git hash-object frontend/lib/core/data/meal_food_catalog.dart)" = 5de0e41acf458c34ac215cdda376ab314348e801
           test "$(git hash-object frontend/lib/core/data/nutrition_catalog.dart)" = 0ec4a881f530f75b4c837a27699142043a4ca366
           test "$(git hash-object frontend/lib/services/meal_food_favorites_repository.dart)" = 60eff4111f97bd0652fa8f3a61d2a8a1825cdeac
-          test "$(git hash-object frontend/lib/features/journal/widgets/nutrition_portion_editor.dart)" = 3c2dc4281a251efd8427c0d90f7cfcc1e2078d5c
-          test "$(git hash-object frontend/lib/features/journal/widgets/meal_capture_panel.dart)" = e29b278cb2232d0c4c99bac0b3b1dce4dad78f40
+          test "$(git rev-parse HEAD^:frontend/lib/features/journal/widgets/nutrition_portion_editor.dart)" = 3c2dc4281a251efd8427c0d90f7cfcc1e2078d5c
+          test "$(git rev-parse HEAD^:frontend/lib/features/journal/widgets/meal_capture_panel.dart)" = e29b278cb2232d0c4c99bac0b3b1dce4dad78f40
           test "$(git hash-object frontend/test/tool/d8_c/feedback_flow.dart)" = 549338b8ffda999f4a351d0ec89e32b67cd58769
           test "$(git hash-object frontend/test/core/data/nutrition_catalog_test.dart)" = 154a9c38698733d243b4453e2a3c932d047d02a5
           test "$(git rev-parse '1e5d78f316375e2846b4c9c978c714d34223d1f4:frontend/lib/features/journal/widgets/meal_capture_panel.dart')" = 97b94efab15deaa8b3ef34fbc29ab64d1a99a865
-          echo "HISTORICAL_PANEL_BLOB=97b94efab15deaa8b3ef34fbc29ab64d1a99a865 CURRENT_PANEL_BLOB=e29b278cb2232d0c4c99bac0b3b1dce4dad78f40"
+          echo "HISTORICAL_PANEL_BLOB=97b94efab15deaa8b3ef34fbc29ab64d1a99a865 PARENT_PANEL_BLOB=e29b278cb2232d0c4c99bac0b3b1dce4dad78f40"
           test "$(git hash-object frontend/test/tool/d9_a/portion_observation.dart)" = 30e2b5529729b00a1024d9748d4c496e1e352407
           test "$(git hash-object frontend/lib/core/data/nutrition_catalog.dart)" = 0ec4a881f530f75b4c837a27699142043a4ca366
-          test "$(git hash-object frontend/lib/features/journal/widgets/nutrition_portion_editor.dart)" = 3c2dc4281a251efd8427c0d90f7cfcc1e2078d5c
+          test "$(git rev-parse HEAD^:frontend/lib/features/journal/widgets/nutrition_portion_editor.dart)" = 3c2dc4281a251efd8427c0d90f7cfcc1e2078d5c
+          test "$(git hash-object frontend/lib/core/theme/app_theme.dart)" = 652331659ab7d6decbcfbb1ded247bcb815ebe0d
+          test "$(git hash-object frontend/lib/features/journal/widgets/food_category_rail.dart)" = c9e9981b12f4df5f5d77f842c9ee32dc5eb68917
+          test "$(git hash-object frontend/lib/features/journal/widgets/food_pictogram.dart)" = f58cd403417e5f1d3f10c8e301fb3ec3667dc9e5
+          test "$(git hash-object frontend/lib/features/journal/widgets/meal_capture_panel.dart)" = 555a621e511106304990e2a532e560b0ef291878
+          test "$(git hash-object frontend/lib/features/journal/widgets/meal_habits_card.dart)" = 8364f24f1056a2f459f659d59290c023ef78887b
+          test "$(git hash-object frontend/lib/features/journal/widgets/nutrition_portion_editor.dart)" = 156dc6fdce10198915b0f0b96bb70a2a967e509f
+          test "$(git hash-object frontend/pubspec.yaml)" = f434cfa736b48106ac6b23c7a9bcca1847c27a53
           echo "SOURCE_SHA=$EXPECTED_SHA"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
@@ -152,6 +168,35 @@ jobs:
           D9A_WEB: ${{ runner.temp }}/d9-a-web
         run: |
           "$RUNNER_TEMP/d9-a-venv/bin/python" frontend/tool/d9_b_before_probe.py
+      - name: Require stable first paint outside the asynchronous habits action
+        run: |
+          "$RUNNER_TEMP/d9-a-venv/bin/python" - <<'PY'
+          import hashlib, json, math, os
+          from pathlib import Path
+          from PIL import Image, ImageChops
+          p = Path(os.environ['RUNNER_TEMP']) / 'd9-a-proof'
+          rows = json.loads((p / 'matrix.json').read_text())
+          assert len(rows) == 24 and len({r['case'] for r in rows}) == 24
+          out = []
+          for r in rows:
+              assert r['verdict'] == 'PASS'
+              assert not r['blocked'] and not r['pageErrors'] and not r['downloads'] and not r['localFonts']
+              assert r['storageBefore'] == r['storageAfter'] and not r['baselineLayoutErrors']
+              assert len(r['frames']) == 2
+              for f in r['frames']:
+                  assert hashlib.sha256((p / f['file']).read_bytes()).hexdigest() == f['sha256']
+              states = r['states']
+              assert all(not t['exceeded'] for state in states.values() for t in state['texts'])
+              images = [Image.open(p / f['file']).convert('RGB') for f in r['frames']]
+              bbox = ImageChops.difference(*images).getbbox()
+              rects = [states[k]['meal-habits-action'] for k in ('initial','settled')]
+              bounds = (math.floor(min(x['x'] for x in rects)), math.floor(min(x['y'] for x in rects)), math.ceil(max(x['x']+x['w'] for x in rects)), math.ceil(max(x['y']+x['h'] for x in rects)))
+              inside = bbox is None or (bbox[0]>=bounds[0] and bbox[1]>=bounds[1] and bbox[2]<=bounds[2] and bbox[3]<=bounds[3])
+              out.append(dict(case=r['case'], diff=bbox, action_union=bounds, inside=inside))
+          (p / 'first-paint.json').write_text(json.dumps(out,indent=2))
+          assert all(r['inside'] for r in out), out
+          print('D9_FIRST_PAINT_STABLE',len(out))
+          PY
       - name: Preserve synthetic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

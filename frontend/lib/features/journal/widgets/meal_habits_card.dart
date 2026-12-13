@@ -99,7 +99,11 @@ class MealHabitsCard extends StatelessWidget {
         tapTargetSize: MaterialTapTargetSize.padded,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        textStyle: TextStyle(
+          fontSize: 12, fontWeight: FontWeight.w600,
+          fontFamily: locale.languageCode == 'ar' ? 'NotoSansArabic' : null,
+          fontFamilyFallback: kOfflineFontFallbacks,
+        ),
       ).copyWith(side: WidgetStateProperty.resolveWith((states) =>
         BorderSide(color: states.contains(WidgetState.disabled)
             ? AminaTheme.divider(context) : border),
