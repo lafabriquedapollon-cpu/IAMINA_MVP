@@ -24,6 +24,9 @@ int forbiddenCalls = 0;
 
 class FixtureHistory implements AppDatabase {
   @override
+  PatientVaultScope get patientVaultScope => PatientVaultScope.nativeDjango(734);
+
+  @override
   Future<List<LogEntryData>> getRecentLogs({int limit = 100}) async {
     historyReads++;
     return const [];
