@@ -3686,3 +3686,85 @@ jobs:
           path: ${{ runner.temp }}/d9-a-proof/
           if-no-files-found: error
           retention-days: 14
+
+  # D5 numerical preparation only; no model, migration, database or runtime activation.
+  rattrapage-d5-numeric:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.head_ref == 'integration/rattrapage-d5-num-20261213' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Attest exact numerical-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
+          git diff --check c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD
+          test "$(git diff --name-only c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD | wc -l)" -eq 9
+          test "$(git hash-object backend/diabetes/contracts/glucose_boundary_candidate.py)" = c170588f0cff926756714b81e494899fd6aa4cf5
+          test "$(git hash-object backend/diabetes/contracts/glucose_quantity_candidate.py)" = dde2e2c393c3efbb2e45559a31db00003fbee8b3
+          test "$(git hash-object docs/security/D5_07_UNIFICATION_PREPARATION.md)" = 964c7bcd11aec9324700c23bbde0d99bb2b83231
+          test "$(git hash-object docs/security/D5_11_BOUNDARY_CANDIDATE.md)" = ac7f9bc9df681e46b996ebb5d9dbb2d04baec106
+          test "$(git hash-object frontend/lib/core/domain/glucose_boundary_candidate.dart)" = f4184e2fcf6c4981e7d0c73bfa552bc1c57b83c9
+          test "$(git hash-object frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart)" = 1b08016092780a0318e230f11dfaa428ea17a29c
+          test "$(git hash-object frontend/test/fixtures/d5_11_boundaries.json)" = 7540a3ca513913dca9491c6d884088f2678d9bb3
+          test "$(git hash-object scripts/tests/test_d5_07_unification_preparation.py)" = 3a12238f1368a8db9d23b8bb4d26ae081bab08ea
+          python3 - <<'PY'
+          import subprocess
+          expected = set(["backend/diabetes/contracts/glucose_boundary_candidate.py","backend/diabetes/contracts/glucose_quantity_candidate.py","docs/security/D5_07_UNIFICATION_PREPARATION.md","docs/security/D5_11_BOUNDARY_CANDIDATE.md","frontend/lib/core/domain/glucose_boundary_candidate.dart","frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart","frontend/test/fixtures/d5_11_boundaries.json","scripts/tests/test_d5_07_unification_preparation.py",".github/workflows/rehome-smoke.yml"])
+          actual = set(subprocess.check_output(["git","diff","--name-only","c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4","HEAD"],text=True).splitlines())
+          assert actual == expected, actual
+          PY
+          echo "D5_NUM_SCOPE_PASS source=$EXPECTED_SHA donor=76cb85cda73125184bb574f364ba9fa9fc03c5ef"
+      - name: Existing exact Decimal and display oracles
+        run: |
+          set -euo pipefail
+          python3 scripts/d5_01_verify_oracles.py
+          python3 scripts/d5_05_verify_display_oracles.py
+          python3 scripts/tests/test_d5_07_unification_preparation.py
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Dart VM and Chrome shared numerical boundary fixtures
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          fixtures="$(python3 -c 'import json; print(json.dumps(json.load(open("test/fixtures/d5_11_boundaries.json")), separators=(",",":")))')"
+          flutter test --no-pub --reporter expanded --dart-define="D5_11_FIXTURES=$fixtures" test/core/domain/d5_11_glucose_boundary_candidate_test.dart
+          export CHROME_EXECUTABLE="$(command -v google-chrome || command -v chromium)"
+          test -x "$CHROME_EXECUTABLE"
+          flutter test --no-pub --platform chrome --reporter expanded --dart-define="D5_11_FIXTURES=$fixtures" test/core/domain/d5_11_glucose_boundary_candidate_test.dart
+      - name: Python exact boundary parity, no Django application or database
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d5-numeric"
+          "$RUNNER_TEMP/d5-numeric/bin/python" -m pip install 'Django>=5.1'
+          PYTHONPATH=backend "$RUNNER_TEMP/d5-numeric/bin/python" - <<'PY'
+          import json
+          from fractions import Fraction
+          from pathlib import Path
+          from diabetes.contracts.glucose_boundary_candidate import classify_token
+          cases = json.loads(Path("frontend/test/fixtures/d5_11_boundaries.json").read_text())
+          assert len(cases) == len({c["id"] for c in cases}) == 53
+          for case in cases:
+              result = classify_token(case["raw"], case["unit"])
+              assert (result[1] if result else None) == case["band"], case["id"]
+              if result:
+                  assert Fraction(result[0]) == Fraction(case["exact"]), case["id"]
+          print("D5_NUM_PYTHON_BOUNDARY_PASS 53/53 (no storage or runtime)")
+          PY
