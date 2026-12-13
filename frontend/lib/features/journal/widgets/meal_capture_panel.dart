@@ -394,7 +394,7 @@ class _MealCapturePanelState extends State<MealCapturePanel>
                     avatar: ExcludeSemantics(
                       child: Text(
                         item.visual,
-                        style: const TextStyle(fontSize: 15),
+                        style: const TextStyle(fontSize: 15, fontFamilyFallback: kMealVisualFontFallbacks),
                       ),
                     ),
                     label: Text(item.plainLabelFor(locale)),

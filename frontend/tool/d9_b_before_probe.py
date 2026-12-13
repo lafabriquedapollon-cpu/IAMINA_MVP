@@ -2,12 +2,13 @@
 import hashlib
 import http.server
 import json
+import math
 import os
 import threading
 from functools import partial
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
-from PIL import Image
+from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 ENGINE = os.environ["D9B_ENGINE"]
@@ -17,6 +18,7 @@ PROOF = Path(os.environ["RUNNER_TEMP"]) / "d9-a-proof"
 PROOF.mkdir(exist_ok=True)
 assert ENGINE in ("chromium", "webkit") and (ROOT / "index.html").is_file()
 records = []
+FUE = os.environ.get('D9B_FUE') == '1'
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -99,6 +101,79 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             assert len(img.convert('RGB').getcolors(w*h) or []) > 30
         receipt['frames'].append(dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), size=[w,h]))
         receipt['states'][stage] = state
+    def first_paint():
+        before, after = (Image.open(PROOF / f['file']).convert('RGB') for f in receipt['frames'])
+        bbox = ImageChops.difference(before, after).getbbox()
+        rects = [receipt['states'][stage]['meal-habits-action'] for stage in ('initial','settled')]
+        bounds = (math.floor(min(x['x'] for x in rects)), math.floor(min(x['y'] for x in rects)),
+                  math.ceil(max(x['x']+x['w'] for x in rects)), math.ceil(max(x['y']+x['h'] for x in rects)))
+        assert bbox is None or (bbox[0]>=bounds[0] and bbox[1]>=bounds[1] and bbox[2]<=bounds[2] and bbox[3]<=bounds[3]), (bbox,bounds)
+        assert all(not t['exceeded'] for state in receipt['states'].values() for t in state['texts'])
+        receipt['firstPaint'] = {'diff':bbox, 'actionUnion':bounds}
+    def journey():
+        actions = receipt['actions'] = []
+        def state_wait(expr):
+            page.wait_for_function('()=>{const s=JSON.parse(d9bRead());return ('+expr+');}', timeout=15000)
+        def reveal(key):
+            for _ in range(24):
+                r = ui().get(key)
+                if r and r['y'] >= 2 and r['y']+r['h'] <= h-2 and r['x'] >= 0 and r['x']+r['w'] <= w:
+                    return r
+                if r:
+                    page.mouse.move(w/2,h/2)
+                    page.mouse.wheel(0,max(-500,min(500,r['y']+r['h']/2-h/2)))
+                else:
+                    page.mouse.move(w/2,h/2)
+                    page.mouse.wheel(0,250)
+                page.wait_for_timeout(100)
+            raise AssertionError(('not reachable',key,ui()))
+        def tap(key):
+            r=reveal(key)
+            x,y=r['x']+r['w']/2,r['y']+r['h']/2
+            assert r.get('enabled',True),key
+            if w < 600:
+                page.touchscreen.tap(x,y)
+            else:
+                page.mouse.click(x,y)
+            actions.append(key)
+        def type_value(key,value):
+            tap(key)
+            page.keyboard.press('ControlOrMeta+A')
+            page.keyboard.press('Backspace')
+            if value: page.keyboard.insert_text(value)
+        state_wait("s.habitsPhase==='off' && s['meal-habits-action'].enabled")
+        tap('meal-habits-action')
+        state_wait("s.habitsPhase==='on' && s.selected.length===0")
+        tap('meal-habits-action')
+        state_wait("s.habitsPhase==='off' && s['meal-habits-action'].enabled")
+        tap('meal-category-all')
+        state_wait("Object.keys(s).some(k=>k.startsWith('meal-search-') && k!=='meal-search-empty')")
+        type_value('meal-food-search','oeuf' if lang=='fr' else '\u0628\u064a\u0636')
+        wait('meal-search-egg')
+        tap('meal-favorite-egg')
+        state_wait("s.favorites.includes('egg')")
+        tap('meal-search-egg')
+        state_wait("s.selected.length===1 && s.selected[0]==='egg'")
+        wait('nutrition-grams-egg')
+        type_value('nutrition-grams-egg','42')
+        state_wait("s.portionCount===1")
+        type_value('nutrition-grams-egg','')
+        state_wait("s.portionCount===0")
+        type_value('meal-food-search','oeuf' if lang=='fr' else '\u0628\u064a\u0636')
+        wait('meal-search-egg')
+        tap('meal-search-egg')
+        state_wait("s.selected.length===0")
+        wait('meal-food-search-clear')
+        tap('meal-food-search-clear')
+        wait('meal-favorite-row-egg')
+        tap('meal-photo-button')
+        state_wait("s.snackbar===true && s.forbiddenCalls===0 && !s['meal-photo-proposal']")
+        assert page.evaluate('d9bAdmission(false)')
+        state_wait("!s.admitted && !s['meal-habits-card'] && !s['meal-favorite-row-egg']")
+        assert page.evaluate('d9bAdmission(true)')
+        state_wait("s.admitted && s.habitsPhase==='off' && s['meal-favorite-row-egg']")
+        assert ui()['selected']==[] and ui()['portionCount']==0
+        receipt['journey'] = 'PASS'
     def storage():
         return page.evaluate("""async () => ({
           local:localStorage.length,session:sessionStorage.length,
@@ -116,6 +191,10 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         shot('initial')
         page.wait_for_load_state('networkidle')
         shot('settled')
+        if FUE:
+            first_paint()
+            journey()
+            assert not local_fonts and ui()['forbiddenCalls']==0 and ui()['errors']==0
         final=storage()
         receipt['storageBefore']=initial
         receipt['storageAfter']=final
@@ -163,15 +242,16 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=s
             try:
                 origin=f'http://127.0.0.1:{server.server_port}'
                 for lang in ('fr','ar'):
-                    for w,h,large in ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False)):
-                        for scenario in ('empty','selected','favorite'):
+                    sizes = ((390,844,False),(768,1024,False),(1280,900,False)) if FUE else ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False))
+                    for w,h,large in sizes:
+                        for scenario in (('empty',) if FUE else ('empty','selected','favorite')):
                             run_case(browser,origin,lang,w,h,large,scenario)
             finally:
                 browser.close()
     finally:
         server.shutdown()
         thread.join()
-assert len(records)==24
+assert len(records)==(6 if FUE else 24)
 from collections import Counter
 refusals=Counter((x.get('origin'),x.get('pathDigest')) if isinstance(x,dict) else ('other',x)
                  for r in records for x in r.get('blocked',[]))

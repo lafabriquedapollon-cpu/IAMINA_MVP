@@ -6,6 +6,7 @@ import 'package:amina/core/theme/amina_visual_language.dart';
 import 'package:amina/core/theme/app_theme.dart';
 import 'package:amina/data/drift/database.dart';
 import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
+import 'package:amina/features/journal/widgets/meal_habits_card.dart';
 import 'package:amina/features/journal/widgets/nutrition_portion_editor.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/data/drift/patient_vault_scope.dart';
@@ -17,12 +18,16 @@ import 'package:provider/provider.dart';
 
 @JS('d9bRead')
 external set read(JSFunction callback);
+@JS('d9bAdmission')
+external set admission(JSFunction callback);
 SemanticsHandle? semantics;
 int errors = 0;
 int historyReads = 0;
 int forbiddenCalls = 0;
 
 class FixtureHistory implements AppDatabase {
+  @override
+  PatientVaultScope get patientVaultScope => PatientVaultScope.nativeDjango(734);
   @override
   Future<List<LogEntryData>> getRecentLogs({int limit = 100}) async {
     historyReads++;
@@ -76,6 +81,7 @@ class _BeforeState extends State<Before> {
   @override
   void initState() {
     super.initState();
+    admission = ((JSBoolean value) { allowed.value = value.toDart; return true.toJS; }).toJS;
     selected = widget.scenario == 'selected' ? ['fries','rice'] : [];
     favorites = FixtureFavorites(widget.scenario == 'favorite');
     meals = PatientMealSession(
@@ -156,11 +162,14 @@ Map<String, Object?> inspect() {
   out['texts'] = texts;
   void visit(Element e) {
     final w = e.widget;
+    if (w is MealHabitsCard) out['habitsPhase'] = w.controller.phase.name;
+    if (w is SnackBar) out['snackbar'] = true;
     if (e is StatefulElement && e.state is _BeforeState) {
       final s = e.state as _BeforeState;
       out['selected'] = List<String>.of(s.selected);
       out['favorites'] = s.favorites.ids.toList()..sort();
       out['portionCount'] = s.portions.length;
+      out['admitted'] = s.allowed.value;
     }
     final r = e.findRenderObject();
     if (r is RenderBox && r.attached && r.hasSize) {
@@ -171,6 +180,7 @@ Map<String, Object?> inspect() {
         final k = w.key;
         if (k is ValueKey<String>) {
           out[k.value] = rect;
+          if (w is OutlinedButton) rect['enabled'] = w.onPressed != null;
           if (k.value == 'fixture') {
             out['direction'] = Directionality.of(e).name;
             out['scale'] = MediaQuery.textScalerOf(e).scale(16) / 16;
