@@ -4,7 +4,7 @@ on:
     branches: [qualification/d9-main-delta-20261213]
 permissions:
   contents: read
-# Two affected panel legs only; prior fixture repair retained; no product changes.
+# WebKit-only retry; Chromium 24/24 retained from c8c3a36c, no product changes.
 # Explicit scope is synthetic (734); all other unexpected database calls still fail.
 jobs:
   phase4-d9-b-current-panel:
@@ -12,8 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - engine: chromium
-            runner: ubuntu-24.04
           - engine: webkit
             runner: macos-15
     runs-on: ${{ matrix.runner }}
@@ -33,7 +31,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 1b5c28879fc8fedd365800fac49dd3792f66ea83"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA c8c3a36c60c75b13856118b2872d57dfeb511da0"
+          test "$(git rev-list --parents -n 1 HEAD^)" = "c8c3a36c60c75b13856118b2872d57dfeb511da0 1b5c28879fc8fedd365800fac49dd3792f66ea83"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/d9-delta.yml'
           test "$(git diff --name-only 1b5c28879fc8fedd365800fac49dd3792f66ea83 HEAD)" = "$(printf '%s\n' '.github/workflows/d9-delta.yml' 'frontend/test/tool/d9_b/meal_before.dart')"
           git diff --check 1b5c28879fc8fedd365800fac49dd3792f66ea83 HEAD
           python3 - <<'PY'
@@ -103,8 +103,40 @@ jobs:
           git diff --exit-code -- pubspec.lock
           flutter analyze --no-pub test/tool/d9_b/meal_before.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=test/tool/d9_b/meal_before.dart --output="$RUNNER_TEMP/d9-a-web"
-      - name: Prepare attested local fallback font in ephemeral QA build
-        run: python3 frontend/tool/d9_b_prepare_fonts.py
+      - name: Prepare attested local fallback fonts for both QA renderer branches
+        run: |
+          set -euo pipefail
+          python3 frontend/tool/d9_b_prepare_fonts.py
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "d9-a-web"
+          receipt_path = Path(os.environ["RUNNER_TEMP"]) / "d9-a-proof/font-preparation.json"
+          p = root / "flutter_bootstrap.js"
+          receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+          assert receipt["source_sha"] == os.environ["EXPECTED_SHA"]
+          assert receipt["runtime_external_access"] is False
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == receipt["bootstrap_sha256"]
+          assert len(receipt["fonts"]) == 6
+          for font in receipt["fonts"]:
+              local_file = (root / font["local_path"]).resolve()
+              assert local_file.is_relative_to(root.resolve())
+              assert font["digest_pinned"] is True
+              assert hashlib.sha256(local_file.read_bytes()).hexdigest() == font["font_sha256"]
+          text = p.read_text(encoding="utf-8")
+          local = 'fontFallbackBaseUrl:"./qa-font-fallback/"'
+          old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
+          new = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true," + local + "}});"
+          assert text.count(old) == 1 and text.count(local) == 1
+          edited = text.replace(old, new)
+          assert edited.count(local) == 2 and edited.count(new) == 1
+          p.write_text(edited, encoding="utf-8")
+          receipt["bootstrap_before_apple_fix_sha256"] = receipt["bootstrap_sha256"]
+          receipt["bootstrap_sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+          receipt["apple_cpu_local_fallback"] = True
+          receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+          print("D9_LOCAL_FONTS_BOTH_LOADERS_PASS", receipt["bootstrap_sha256"])
+          PY
       - name: Install pinned browser harness
         run: |
           set -euo pipefail
