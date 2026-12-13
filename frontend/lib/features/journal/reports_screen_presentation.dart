@@ -232,7 +232,7 @@ class _Metrics extends StatelessWidget {
           _Metric(
             compact: useCompactPhone,
             icon: Icons.analytics_outlined,
-            value: '${stats.display(stats.average)} ${stats.unit}',
+            value: '${stats.averageText} ${stats.unit}',
             label: _t(
               context,
               'Moyenne enregistrée',
@@ -512,7 +512,7 @@ class _Latest extends StatelessWidget {
             runSpacing: 5,
             children: [
               Text(
-                stats.display(latest.bloodSugar),
+                stats.readingText(latest),
                 style: const TextStyle(
                   fontFamily: 'Georgia',
                   fontSize: 46,
@@ -782,6 +782,7 @@ class _Stats {
   final List<LogEntryData> logs;
   final String unit;
   final double average;
+  final D5ReadingSet? readings;
   final int daysCovered;
   final double? low;
   final double? high;
@@ -793,6 +794,7 @@ class _Stats {
     required this.logs,
     required this.unit,
     required this.average,
+    required this.readings,
     required this.daysCovered,
     required this.low,
     required this.high,
@@ -807,9 +809,13 @@ class _Stats {
       ? (mgDl / 18.0).toStringAsFixed(1)
       : mgDl.toStringAsFixed(0);
 
+  String get averageText => readings?.hasVersioned == true ? readings!.averageDisplay(unit) : display(average);
+  String readingText(LogEntryData row) => readings?.display(row,unit) ?? display(row.bloodSugar);
+
   factory _Stats.from(
     List<LogEntryData> logs,
     PatientProfileData? profile,
+    D5ReadingSet? readings,
   ) {
     final unit = profile?.unitPreference ?? 'mg/dL';
     // Legacy goals lack documented owner, source unit and clinical
@@ -845,6 +851,7 @@ class _Stats {
       logs: logs,
       unit: unit,
       average: average,
+      readings: readings,
       daysCovered: daysCovered,
       low: low,
       high: high,

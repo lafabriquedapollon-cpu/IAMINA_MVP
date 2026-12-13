@@ -13,6 +13,8 @@ import '../../../core/data/meal_food_catalog.dart';
 import '../../../core/data/nutrition_catalog.dart';
 import '../../../core/data/ramadan_context.dart';
 import '../../../data/drift/database.dart';
+import '../../../data/drift/d5_dev_capture.dart';
+import '../../../core/domain/glucose_quantity_evidence.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../services/api_client.dart';
 import '../../../services/consent_service.dart';
@@ -78,6 +80,7 @@ String mealVoiceMimeType({required bool isWeb}) =>
 class AddLogSheet extends StatefulWidget {
   final bool isPage;
   final AddLogFocus focus;
+  final D5DevCapture? devCapture;
   final MealVoicePermissionCheck? voicePermissionCheck;
   final MealVoiceStartStream? voiceStartStream;
   final MealVoiceStop? voiceStop;
@@ -88,6 +91,7 @@ class AddLogSheet extends StatefulWidget {
     super.key,
     this.isPage = false,
     this.focus = AddLogFocus.none,
+    this.devCapture,
     this.voicePermissionCheck,
     this.voiceStartStream,
     this.voiceStop,
@@ -117,6 +121,8 @@ class AddLogSheetState extends State<AddLogSheet> {
   String? _entryUnit;
   double? _canonicalUnitSwitchMgdl;
   String? _canonicalUnitSwitchText;
+  GlucoseQuantityEvidence? _devUnitSwitchEvidence;
+  GlucoseQuantityEvidence? _pendingEvidence;
 
   final TextEditingController _mealNoteController = TextEditingController();
   AudioRecorder? _mealVoiceRecorder;
@@ -165,7 +171,16 @@ class AddLogSheetState extends State<AddLogSheet> {
   double? _displayGlucose() =>
       parsePositiveFiniteGlucoseInput(_glucoseController.text);
 
+  GlucoseQuantityEvidence? _devEvidence(String unit) {
+    if (_devUnitSwitchEvidence != null &&
+        _canonicalUnitSwitchText == _glucoseController.text) {
+      return _devUnitSwitchEvidence;
+    }
+    return D5DevCapture.capture(_glucoseController.text, unit);
+  }
+
   double? _mgdlGlucose(String unit) {
+    if (widget.devCapture != null) return _devEvidence(unit)?.canonicalMgDl;
     // Validate the selected unit even when the presentation switch cached a
     // previous canonical value. The cache cannot bypass the numeric gate.
     if (unit != 'mg/dL' && unit != 'mmol/L') return null;
@@ -179,6 +194,22 @@ class AddLogSheetState extends State<AddLogSheet> {
   }
 
   void _setGlucoseFromDial(double mgdl, String unit) {
+    if (widget.devCapture != null) {
+      // The number shown in the selected unit is the new explicit input.
+      // A dial movement is not an invisible higher-precision measurement.
+      final factor = GlucoseConversionContract.mgDlPerMmolL;
+      final text = unit == 'mmol/L' ? (mgdl / factor).toStringAsFixed(1)
+          : mgdl.round().toString();
+      setState(() {
+        _entryUnit = unit;
+        _glucoseController.value = TextEditingValue(text: text,
+          selection: TextSelection.collapsed(offset: text.length));
+        _devUnitSwitchEvidence = null;
+        _canonicalUnitSwitchText = null;
+        _canonicalUnitSwitchMgdl = null;
+      });
+      return;
+    }
     final text = unit == 'mmol/L'
         ? (mgdl / 18.0).toStringAsFixed(1)
         : mgdl.round().toString();
@@ -194,6 +225,18 @@ class AddLogSheetState extends State<AddLogSheet> {
 
   void _changeEntryUnit(String oldUnit) {
     final next = oldUnit == 'mg/dL' ? 'mmol/L' : 'mg/dL';
+    if (widget.devCapture != null) {
+      final evidence = _devEvidence(oldUnit);
+      final display = evidence == null ? null : D5DevCapture.display(evidence, next);
+      setState(() {
+        _entryUnit = next;
+        _glucoseController.text = display ?? '';
+        _devUnitSwitchEvidence = display == null ? null : evidence;
+        _canonicalUnitSwitchText = display;
+        _canonicalUnitSwitchMgdl = null;
+      });
+      return;
+    }
     final sourceMgdl = _mgdlGlucose(oldUnit);
     setState(() {
       _entryUnit = next;
@@ -460,7 +503,10 @@ class AddLogSheetState extends State<AddLogSheet> {
           controller: _glucoseController,
           unit: unit,
           mgdl: _mgdlGlucose(unit),
+          conversionFactor: widget.devCapture == null ? 18.0 : GlucoseConversionContract.mgDlPerMmolL,
           onChanged: (_) => setState(() {
+            if (widget.devCapture != null) _entryUnit = unit;
+            _devUnitSwitchEvidence = null;
             _canonicalUnitSwitchMgdl = null;
             _canonicalUnitSwitchText = null;
           }),
@@ -606,7 +652,10 @@ class AddLogSheetState extends State<AddLogSheet> {
   }
 
   Future<bool> _confirmLowGlucose(double mgdl, AppLocalizations l10n) async {
-    final level = classifyGlucoseEntrySafety(mgdl);
+    final band = _pendingEvidence == null ? null : D5DevCapture.boundary(_pendingEvidence!).band;
+    final level = band == null ? classifyGlucoseEntrySafety(mgdl)
+        : band == 'L2' ? GlucoseEntrySafety.level2Low
+        : band == 'L1' ? GlucoseEntrySafety.level1Low : GlucoseEntrySafety.nonLow;
     if (level == GlucoseEntrySafety.nonLow) return true;
 
     final level2 = level == GlucoseEntrySafety.level2Low;
@@ -664,8 +713,16 @@ class AddLogSheetState extends State<AddLogSheet> {
     });
     try {
       if (_pendingSave == null) {
-        final glucose = _displayGlucose();
-        final mgdl = _mgdlGlucose(unit);
+        final dev = widget.devCapture;
+        if (dev != null && !dev.matches(db)) return;
+        final evidence = dev == null ? null : _devEvidence(unit);
+        if (dev != null && evidence == null) {
+          _message(l10n.journalInvalidGlucose);
+          return;
+        }
+        final projection = evidence == null ? null : D5DevCapture.display(evidence, unit);
+        final glucose = projection == null ? _displayGlucose() : double.tryParse(projection);
+        final mgdl = evidence?.canonicalMgDl ?? _mgdlGlucose(unit);
         if (glucose == null ||
             !glucose.isFinite ||
             mgdl == null ||
@@ -699,6 +756,7 @@ class AddLogSheetState extends State<AddLogSheet> {
         );
         final receipt = PostSaveReceiptData(
           glucose: glucose,
+          glucoseText: projection,
           unit: unit,
           timeLabel: addLogTimeLabel(l10n, _selectedTime),
           measurementContextLabel: _glycemicContext == null
@@ -715,7 +773,11 @@ class AddLogSheetState extends State<AddLogSheet> {
           ],
         );
  
-        if (!await _confirmLowGlucose(mgdl, l10n) || !mounted) return;
+        _pendingEvidence = evidence;
+        if (!await _confirmLowGlucose(mgdl, l10n) || !mounted) {
+          _pendingEvidence = null;
+          return;
+        }
         if (!identical(context.read<AppDatabase>(), db)) return;
         _pendingSave = snapshot;
         _pendingReceipt = receipt;
@@ -728,7 +790,14 @@ class AddLogSheetState extends State<AddLogSheet> {
           !identical(_pendingDb, db)) {
         return;
       }
-      await db.saveManualLogOnce(_pendingSave!);
+      final dev = widget.devCapture;
+      if (_pendingEvidence != null) {
+        if (dev == null || !dev.matches(db)) return; // never fall back to legacy
+        await dev.save(db, _pendingSave!, _pendingEvidence!);
+      } else {
+        if (dev != null) return;
+        await db.saveManualLogOnce(_pendingSave!);
+      }
       if (!mounted || !identical(context.read<AppDatabase>(), db)) return;
       final receipt = _pendingReceipt!;
       _clearDraftForNextEntry();
@@ -746,6 +815,8 @@ class AddLogSheetState extends State<AddLogSheet> {
   void _clearDraftForNextEntry() {
     _saveFailed = false;
     _pendingSave = null;
+    _pendingEvidence = null;
+    _devUnitSwitchEvidence = null;
     _pendingReceipt = null;
     _pendingDb = null;
     _draftUuid = const Uuid().v4();

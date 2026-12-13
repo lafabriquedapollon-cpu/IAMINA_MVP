@@ -215,6 +215,7 @@ class AddLogGlucoseCard extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final ValueChanged<double>? onValueSelected;
   final VoidCallback? onToggleUnit;
+  final double conversionFactor;
 
   const AddLogGlucoseCard({
     super.key,
@@ -224,6 +225,7 @@ class AddLogGlucoseCard extends StatelessWidget {
     required this.onChanged,
     this.onValueSelected,
     this.onToggleUnit,
+    this.conversionFactor = 18.0,
   });
 
   @override
@@ -329,6 +331,7 @@ class AddLogGlucoseCard extends StatelessWidget {
                     controller: controller,
                     unit: unit,
                     valueMgdl: mgdl,
+                    conversionFactor: conversionFactor,
                     onTextChanged: onChanged,
                     onValueSelected: onValueSelected ??
                         (mg) {

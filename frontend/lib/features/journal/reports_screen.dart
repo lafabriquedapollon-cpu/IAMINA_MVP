@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/amina_visual_language.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/drift/database.dart';
+import '../../data/drift/d5_reading_set.dart';
 
 part 'reports_screen_presentation.dart';
 
@@ -47,8 +48,8 @@ class _OfflineReportsScreenState extends State<_OfflineReportsScreen> {
       body: StreamBuilder<PatientProfileData?>(
         stream: db.watchProfile(),
         builder: (context, profileSnapshot) {
-          return StreamBuilder<List<LogEntryData>>(
-            stream: db.watchLogsInRange(start, end),
+          return StreamBuilder<D5ReadingSet>(
+            stream: db.watchLogsInRange(start, end).asyncMap((rows) => D5ReadingSet.load(db,rows)),
             builder: (context, logsSnapshot) {
               if (profileSnapshot.hasError || logsSnapshot.hasError) {
                 return _StatePanel(
@@ -88,10 +89,10 @@ class _OfflineReportsScreenState extends State<_OfflineReportsScreen> {
               }
 
               final logs = List<LogEntryData>.from(
-                logsSnapshot.data ?? const <LogEntryData>[],
+                logsSnapshot.data?.logs ?? const <LogEntryData>[],
               )..sort((a, b) => _recordedAt(a).compareTo(_recordedAt(b)));
 
-              final stats = _Stats.from(logs, profileSnapshot.data);
+              final stats = _Stats.from(logs, profileSnapshot.data, logsSnapshot.data);
               return _ReportView(
                 stats: stats,
                 days: _days,

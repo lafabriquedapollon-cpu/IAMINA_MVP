@@ -3687,11 +3687,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # D5 numerical preparation only; no model, migration, database or runtime activation.
+  # D5 numerical + local synthetic candidate; no Django model, migration or runtime activation.
   rattrapage-d5-numeric:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.head_ref == 'integration/rattrapage-d5-num-20261213' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
@@ -3700,13 +3700,39 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: Attest exact numerical-only delta
+      - name: Attest exact cumulative D5 local delta
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
+          test "$(git rev-parse HEAD^)" = bb5f44448f1109686a7991368099a5d316821202
+          test "$(git rev-parse HEAD^^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
           git diff --check c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD
-          test "$(git diff --name-only c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD | wc -l)" -eq 9
+          test "$(git diff --name-only c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD | wc -l)" -eq 34
+          test "$(git hash-object frontend/lib/data/drift/d5_dev_capture.dart)" = b9068ba2c4f95426a031607ec7319c787f3d8283
+          test "$(git hash-object frontend/lib/data/drift/d5_reading_set.dart)" = 7871cef06e53b7973e62d2e41a47182e8e18dec4
+          test "$(git hash-object frontend/lib/data/drift/database.dart)" = b00669cc6697742519aa88e6508038ac63fa7693
+          test "$(git hash-object frontend/lib/data/drift/glucose_quantity_candidate_store.dart)" = d33dde4f8d1f6d4fd3125f429868eeac25cb0aac
+          test "$(git hash-object frontend/lib/features/dashboard/dashboard_premium_screen.dart)" = 2fba36b1f82923e93ebfb2a5f48f15b50329aa9b
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/add_log_sheet.dart)" = 6dda7c44761e0e6d0939d5b1856dba528cb63455
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/add_log_view.dart)" = 9f6c59715b5b83b07d1164ac1f942a39df2f7e16
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/dashboard_adaptive_kpi_section.dart)" = 90dcf686310f83e2a3fe075b994dfe179c000049
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/dashboard_trend_painter.dart)" = aeae28aa17393f69c6f64206b5b304720a77b003
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/dashboard_trend_section.dart)" = b619878d8ac85fc2a2be9c2531ef11368529851f
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/dashboard_trend_view.dart)" = 5eeae6c1a1b215a2991f4680873f47831dbb3e49
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart)" = fc3a46d933199c7133dae7f0bc6315459ac3c998
+          test "$(git hash-object frontend/lib/features/journal/add_log_screen.dart)" = 6a2a7077d2be6a43709bd8da7cc7875aab087ed0
+          test "$(git hash-object frontend/lib/features/journal/edit_log_screen.dart)" = 43737daa92a72fd5bbd30e5964b3a64e013dcaac
+          test "$(git hash-object frontend/lib/features/journal/journal_screen.dart)" = 2dabb137e8f628ad6310d9a9f02ea7cfaffe68be
+          test "$(git hash-object frontend/lib/features/journal/reports_screen.dart)" = 579729138c33dc5db3f024283e79b9e2b3feae3e
+          test "$(git hash-object frontend/lib/features/journal/reports_screen_presentation.dart)" = ba3f4705f2905a83b80b67d5f2e2fde31010c9bf
+          test "$(git hash-object frontend/lib/features/journal/widgets/post_save_receipt.dart)" = 67cf7145f4f19ebe9a5c7ff9ddb1235e83f0d3cc
+          test "$(git hash-object frontend/test/data/drift/d5_08_synthetic_binding_test.dart)" = 8888c5b49f9227943a8ec4e0d0d0898f33f39a34
+          test "$(git hash-object frontend/test/features/d5_12_dev_capture_test.dart)" = 572551f704a2ce34ae61aa15a144b981a95975c0
+          test "$(git hash-object frontend/test/features/d5_13_dev_consumers_test.dart)" = be5d40bbe420ddc9b4c859f960a58bc9dc749822
+          test "$(git hash-object frontend/tool/d5_14_web_probe.dart)" = 820cfc78c2aa8f3b34f50c2eacfc21540a47ebdf
+          test "$(git hash-object frontend/tool/d5_14_web_probe.py)" = 38bd674fca2e54977bfe3f62bf7cb3d75c1cbbb5
+          test "$(git hash-object scripts/d5_08_verify_drift_wire.py)" = dc786bd7fbd3b49bf34033e0d3f038016697bcd6
+          test "$(git hash-object docs/security/D5_14_CUMULATIVE_FUE.md)" = b0beedfcbdf3ae0d48492e5d45d883a4ad0f4627
           test "$(git hash-object backend/diabetes/contracts/glucose_boundary_candidate.py)" = c170588f0cff926756714b81e494899fd6aa4cf5
           test "$(git hash-object backend/diabetes/contracts/glucose_quantity_candidate.py)" = dde2e2c393c3efbb2e45559a31db00003fbee8b3
           test "$(git hash-object docs/security/D5_07_UNIFICATION_PREPARATION.md)" = 964c7bcd11aec9324700c23bbde0d99bb2b83231
@@ -3717,7 +3743,7 @@ jobs:
           test "$(git hash-object scripts/tests/test_d5_07_unification_preparation.py)" = 3a12238f1368a8db9d23b8bb4d26ae081bab08ea
           python3 - <<'PY'
           import subprocess
-          expected = set(["backend/diabetes/contracts/glucose_boundary_candidate.py","backend/diabetes/contracts/glucose_quantity_candidate.py","docs/security/D5_07_UNIFICATION_PREPARATION.md","docs/security/D5_11_BOUNDARY_CANDIDATE.md","frontend/lib/core/domain/glucose_boundary_candidate.dart","frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart","frontend/test/fixtures/d5_11_boundaries.json","scripts/tests/test_d5_07_unification_preparation.py",".github/workflows/rehome-smoke.yml"])
+          expected = set(["backend/diabetes/contracts/glucose_boundary_candidate.py","backend/diabetes/contracts/glucose_quantity_candidate.py","docs/security/D5_07_UNIFICATION_PREPARATION.md","docs/security/D5_11_BOUNDARY_CANDIDATE.md","frontend/lib/core/domain/glucose_boundary_candidate.dart","frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart","frontend/test/fixtures/d5_11_boundaries.json","scripts/tests/test_d5_07_unification_preparation.py","frontend/lib/data/drift/d5_dev_capture.dart","frontend/lib/data/drift/d5_reading_set.dart","frontend/lib/data/drift/database.dart","frontend/lib/data/drift/glucose_quantity_candidate_store.dart","frontend/lib/features/dashboard/dashboard_premium_screen.dart","frontend/lib/features/dashboard/widgets/add_log_sheet.dart","frontend/lib/features/dashboard/widgets/add_log_view.dart","frontend/lib/features/dashboard/widgets/dashboard_adaptive_kpi_section.dart","frontend/lib/features/dashboard/widgets/dashboard_trend_painter.dart","frontend/lib/features/dashboard/widgets/dashboard_trend_section.dart","frontend/lib/features/dashboard/widgets/dashboard_trend_view.dart","frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart","frontend/lib/features/journal/add_log_screen.dart","frontend/lib/features/journal/edit_log_screen.dart","frontend/lib/features/journal/journal_screen.dart","frontend/lib/features/journal/reports_screen.dart","frontend/lib/features/journal/reports_screen_presentation.dart","frontend/lib/features/journal/widgets/post_save_receipt.dart","frontend/test/data/drift/d5_08_synthetic_binding_test.dart","frontend/test/features/d5_12_dev_capture_test.dart","frontend/test/features/d5_13_dev_consumers_test.dart","frontend/tool/d5_14_web_probe.dart","frontend/tool/d5_14_web_probe.py","scripts/d5_08_verify_drift_wire.py","docs/security/D5_14_CUMULATIVE_FUE.md",".github/workflows/rehome-smoke.yml"])
           actual = set(subprocess.check_output(["git","diff","--name-only","c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4","HEAD"],text=True).splitlines())
           assert actual == expected, actual
           PY
@@ -3768,3 +3794,77 @@ jobs:
                   assert Fraction(result[0]) == Fraction(case["exact"]), case["id"]
           print("D5_NUM_PYTHON_BOUNDARY_PASS 53/53 (no storage or runtime)")
           PY
+      - name: D5 local transactions and retained legacy regressions
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub --no-fatal-infos lib/data/drift/d5_dev_capture.dart lib/data/drift/d5_reading_set.dart lib/data/drift/glucose_quantity_candidate_store.dart lib/features/dashboard lib/features/journal tool/d5_14_web_probe.dart
+          D5_08_WIRE_PATH="$RUNNER_TEMP/d5-wire.json" flutter test --no-pub --reporter expanded test/data/drift/d5_08_synthetic_binding_test.dart
+          flutter test --no-pub --reporter expanded test/data/drift/d5_06_glucose_quantity_candidate_store_test.dart test/features/d5_12_dev_capture_test.dart test/features/d5_13_dev_consumers_test.dart test/features/d4_a_save_once_test.dart test/features/d4_c_page_exit_test.dart test/features/add_log_sheet_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/add_log_decomposition_contract_test.dart test/features/d5_03_dashboard_aggregate_oracle_test.dart test/features/journal/d22_f05_reports_fail_closed_web_test.dart test/data/drift/patient_vault_scope_test.dart test/services/sync_service_test.dart
+          echo "D5_LOCAL_FLUTTER_PASS source=$EXPECTED_SHA"
+      - name: Verify actual Drift envelopes with independent Python consumer
+        run: |
+          set -euo pipefail
+          PYTHONPATH=backend "$RUNNER_TEMP/d5-numeric/bin/python" scripts/d5_08_verify_drift_wire.py "$RUNNER_TEMP/d5-wire.json"
+
+  rattrapage-d5-local-browser:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.head_ref == 'integration/rattrapage-d5-num-20261213' }}
+    needs: rattrapage-d5-numeric
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      D5_WEB_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Attest source and pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Build debug synthetic fixture, never product entrypoint
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter build web --debug --no-pub --no-web-resources-cdn --target=tool/d5_14_web_probe.dart --output="$RUNNER_TEMP/d5-14-web"
+          test -s "$RUNNER_TEMP/d5-14-web/sqlite3.wasm"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Execute existing synthetic browser slices
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
+          python scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d5-14-web" frontend/assets/fonts
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps "$D5_WEB_ENGINE"
+          python -m http.server 7385 --bind 127.0.0.1 --directory "$RUNNER_TEMP/d5-14-web" > "$RUNNER_TEMP/d5-14-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          rc=0
+          for slice in initial consumers mixed gaps accessibility editor; do
+            D5_WEB_SLICE="$slice" python frontend/tool/d5_14_web_probe.py || rc=1
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: d5-local-${{ matrix.engine }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/d5-14-web-proof/
+          if-no-files-found: warn
+          retention-days: 14
