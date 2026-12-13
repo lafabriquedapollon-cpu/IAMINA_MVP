@@ -41,6 +41,9 @@ def exercise(browser, locale, width, height):
     page=ctx.new_page()
     console_errors = []
     page.on("pageerror",lambda error:errors.append(str(error)))
+    case["browser_process_scope"]="per-case" if ENGINE=="webkit" else "per-slice"
+    case["page_crashed"]=False
+    page.on("crash",lambda _:case.update(page_crashed=True))
     page.on("console",lambda msg:console_errors.append(msg.text[:2000]) if msg.type=="error" else None)
     # Diagnostic only: preserve original behavior and rethrow original errors.
     page.add_init_script("""(() => {
@@ -518,21 +521,35 @@ def exercise(browser, locale, width, height):
         ctx.close()
 
 with sync_playwright() as p:
-    browser=getattr(p,ENGINE).launch()
-    # Mobile first: avoid repeating a shared bootstrap failure.
-    for lang in ("fr","ar"):
-        exercise(browser,lang,390,844)
-    if all("BROWSER_BOOT_PASS" in case["checks"] for case in cases):
+    # WebKit web processes must not be shared across independent cases.
+    # No retry, no skipped assertion: a crash remains a failed case.
+    browser=p.chromium.launch() if ENGINE=="chromium" else None
+    def run_case(lang,w,h):
+        if browser is not None:
+            exercise(browser,lang,w,h)
+        else:
+            isolated=p.webkit.launch()
+            try:
+                exercise(isolated,lang,w,h)
+            finally:
+                isolated.close()
+    try:
+        # Mobile first: avoid repeating a shared bootstrap failure.
         for lang in ("fr","ar"):
-            for w,h in ((768,1024),(1280,900)):
-                exercise(browser,lang,w,h)
-    else:
-        for lang in ("fr","ar"):
-            for w,h in ((768,1024),(1280,900)):
-                cases.append({"locale":lang,"viewport":[w,h],"head":HEAD,
-                    "checks":[],"frames":[],"status":"NOT_RUN",
-                    "reason":"Mobile bootstrap gate not met"})
-    browser.close()
+            run_case(lang,390,844)
+        if all("BROWSER_BOOT_PASS" in case["checks"] for case in cases):
+            for lang in ("fr","ar"):
+                for w,h in ((768,1024),(1280,900)):
+                    run_case(lang,w,h)
+        else:
+            for lang in ("fr","ar"):
+                for w,h in ((768,1024),(1280,900)):
+                    cases.append({"locale":lang,"viewport":[w,h],"head":HEAD,
+                        "checks":[],"frames":[],"status":"NOT_RUN",
+                        "reason":"Mobile bootstrap gate not met"})
+    finally:
+        if browser is not None:
+            browser.close()
 # Validate each final on-disk frame, not only bytes at capture time.
 for c in cases:
     seen=set()
@@ -541,5 +558,5 @@ for c in cases:
         seen.add(f["file"])
         assert hashlib.sha256((OUT/f["file"]).read_bytes()).hexdigest()==f["sha256"],f
 (OUT/"report.json").write_text(json.dumps({"head":HEAD,"engine":ENGINE,"scope":SLICE+" synthetic real Web slice only","cases":cases},indent=2),encoding="utf-8")
-assert len(cases)==6 and all(c["status"]=="PASS" for c in cases),json.dumps(cases,ensure_ascii=False)
+assert len(cases)==6 and all(c["status"]=="PASS" and not c.get("page_crashed",False) for c in cases),json.dumps(cases,ensure_ascii=False)
 print("D5_14_"+ENGINE.upper()+"_"+SLICE.upper()+"_WEB_SLICE_PASS 6/6 (not full FUE)")

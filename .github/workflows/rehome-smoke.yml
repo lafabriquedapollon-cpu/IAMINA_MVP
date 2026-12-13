@@ -3704,10 +3704,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = 057c96705992249bb61621267c4fcb3c83561b2c
-          test "$(git rev-parse HEAD^^)" = bb5f44448f1109686a7991368099a5d316821202
-          test "$(git rev-parse HEAD^^^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
-          test "$(git diff --name-only 057c96705992249bb61621267c4fcb3c83561b2c HEAD)" = .github/workflows/rehome-smoke.yml
+          test "$(git rev-parse HEAD^)" = 25dd010bc1dc20bcb7eb64d7cc8d5c120c51b337
+          test "$(git rev-parse HEAD^^)" = 057c96705992249bb61621267c4fcb3c83561b2c
+          test "$(git rev-parse HEAD^^^)" = bb5f44448f1109686a7991368099a5d316821202
+          test "$(git rev-parse HEAD^^^^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
+          test "$(git diff --name-only 25dd010bc1dc20bcb7eb64d7cc8d5c120c51b337 HEAD | wc -l)" -eq 2
+          git diff --exit-code 25dd010bc1dc20bcb7eb64d7cc8d5c120c51b337 HEAD -- . ':!.github/workflows/rehome-smoke.yml' ':!frontend/tool/d5_14_web_probe.py'
+          python3 -m py_compile frontend/tool/d5_14_web_probe.py
           git diff --check c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD
           test "$(git diff --name-only c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD | wc -l)" -eq 34
           test "$(git hash-object frontend/lib/data/drift/d5_dev_capture.dart)" = b9068ba2c4f95426a031607ec7319c787f3d8283
@@ -3732,7 +3735,7 @@ jobs:
           test "$(git hash-object frontend/test/features/d5_12_dev_capture_test.dart)" = 572551f704a2ce34ae61aa15a144b981a95975c0
           test "$(git hash-object frontend/test/features/d5_13_dev_consumers_test.dart)" = be5d40bbe420ddc9b4c859f960a58bc9dc749822
           test "$(git hash-object frontend/tool/d5_14_web_probe.dart)" = 820cfc78c2aa8f3b34f50c2eacfc21540a47ebdf
-          test "$(git hash-object frontend/tool/d5_14_web_probe.py)" = 38bd674fca2e54977bfe3f62bf7cb3d75c1cbbb5
+          test "$(git hash-object frontend/tool/d5_14_web_probe.py)" = 7d53855e6d35327491481376ea6ef8b38348489d
           test "$(git hash-object scripts/d5_08_verify_drift_wire.py)" = dc786bd7fbd3b49bf34033e0d3f038016697bcd6
           test "$(git hash-object docs/security/D5_14_CUMULATIVE_FUE.md)" = b0beedfcbdf3ae0d48492e5d45d883a4ad0f4627
           test "$(git hash-object backend/diabetes/contracts/glucose_boundary_candidate.py)" = c170588f0cff926756714b81e494899fd6aa4cf5
