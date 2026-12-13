@@ -275,6 +275,23 @@ jobs:
             test/services/sync_service_test.dart \
             test/local_device_enrollment_ui_contract_test.dart
 
+      - name: D9 local meal glyphs and synthetic journal regressions
+        run: |
+          set -euo pipefail
+          if test -f tool/d9_meal_font_contract.py; then
+            python3 tool/d9_meal_font_contract.py
+            flutter test --no-pub --reporter expanded \
+              test/features/meal_capture_panel_test.dart \
+              test/features/meal_capture_panel_browse_test.dart \
+              test/features/meal_habits_card_test.dart \
+              test/features/food_category_rail_test.dart \
+              test/features/food_pictogram_test.dart \
+              test/features/d4_a_save_once_test.dart
+          else
+            # Older branches do not contain this contract or its asset set.
+            test ! -e assets/fonts/d9_local
+          fi
+
       - name: D3 consent intent UI and scope retirement, without transport activation
         run: |
           set -euo pipefail
