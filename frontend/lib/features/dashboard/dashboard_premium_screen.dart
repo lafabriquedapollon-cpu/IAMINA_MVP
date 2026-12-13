@@ -8,6 +8,7 @@ import '../../core/localization/dashboard_localized_copy.dart';
 import '../../core/theme/amina_visual_language.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/drift/database.dart';
+import '../../data/drift/d5_reading_set.dart';
 import '../../services/companion_service.dart';
 import 'widgets/dashboard_my_reminders_card.dart';
 import 'widgets/dashboard_responsive_sections.dart';
@@ -94,8 +95,8 @@ class DashboardPremiumScreen extends StatelessWidget {
         const double? low = null;
         const double? high = null;
 
-        return StreamBuilder<List<LogEntryData>>(
-          stream: db.watchRecentLogs(limit: 1),
+        return StreamBuilder<D5ReadingSet>(
+          stream: db.watchRecentLogs(limit: 1).asyncMap((rows) => D5ReadingSet.load(db,rows)),
           builder: (context, logsSnap) {
             if (profileSnap.hasError || logsSnap.hasError) {
               return _PremiumState(
@@ -129,7 +130,7 @@ class DashboardPremiumScreen extends StatelessWidget {
               );
             }
 
-            final logs = [...?logsSnap.data]
+            final logs = [...?logsSnap.data?.logs]
               ..sort(
                 (a, b) => (b.loggedAt ?? b.createdAt).compareTo(
                   a.loggedAt ?? a.createdAt,
@@ -138,6 +139,7 @@ class DashboardPremiumScreen extends StatelessWidget {
 
             return _DashboardBody(
               logs: logs,
+              readings: logsSnap.data,
               unit: unit,
               low: low,
               high: high,
@@ -153,6 +155,7 @@ class DashboardPremiumScreen extends StatelessWidget {
 
 class _DashboardBody extends StatelessWidget {
   final List<LogEntryData> logs;
+  final D5ReadingSet? readings;
   final String unit;
   final double? low;
   final double? high;
@@ -161,6 +164,7 @@ class _DashboardBody extends StatelessWidget {
 
   const _DashboardBody({
     required this.logs,
+    required this.readings,
     required this.unit,
     required this.low,
     required this.high,
@@ -233,7 +237,7 @@ class _DashboardBody extends StatelessWidget {
                           _LatestReadingCard(
                             latest: latest,
                             latestAt: latestAt,
-                            display: _display(latest.bloodSugar),
+                            display: readings?.display(latest,unit) ?? _display(latest.bloodSugar),
                             unit: unit,
                             status: !hasTarget
                                 ? AppLocalizations.of(

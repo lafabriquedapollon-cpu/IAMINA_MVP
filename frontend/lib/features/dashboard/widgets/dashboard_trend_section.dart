@@ -6,6 +6,7 @@ import '../../../core/localization/dashboard_trend_localized_copy.dart';
 import '../../../core/theme/amina_visual_language.dart';
 import '../../../data/drift/dashboard_trend_queries.dart';
 import '../../../data/drift/database.dart';
+import '../../../data/drift/d5_reading_set.dart';
 import 'dashboard_trend_view.dart';
 
 enum _TrendRange { hours24, days7, days14, days30 }
@@ -72,12 +73,12 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
     // Keep trend counts and observations, but never enable range classification.
     final hasTarget = _d22HasVerifiedTargetAuthority;
 
-    return StreamBuilder<List<LogEntryData>>(
-      stream: db.watchDashboardTrendLogs(start, now),
+    return StreamBuilder<D5ReadingSet>(
+      stream: db.watchDashboardTrendLogs(start, now).asyncMap((rows) => D5ReadingSet.load(db,rows)),
       builder: (context, snapshot) {
         final l10n = AppLocalizations.of(context)!;
         final logs = List<LogEntryData>.from(
-          snapshot.data ?? const <LogEntryData>[],
+          snapshot.data?.logs ?? const <LogEntryData>[],
         )..sort((a, b) => _recordedAt(a).compareTo(_recordedAt(b)));
 
         return _TrendShell(
@@ -92,7 +93,7 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
                   text: l10n.dashboardTrendUnavailable,
                 )
               else if (snapshot.connectionState == ConnectionState.waiting &&
-                  logs.isEmpty)
+                  (logs.isEmpty || snapshot.data?.hasVersioned == true))
                 DashboardTrendState(
                   loading: true,
                   text: l10n.dashboardTrendLoading,
@@ -111,9 +112,21 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
                     ),
                   ],
                 )
+              else if (snapshot.data!.hasVersioned && !snapshot.data!.allVersioned)
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _RangeSelector(selected: _range,onChanged: _setRange),
+                  const SizedBox(height: 14),
+                  const Text(D5ReadingSet.unavailable,key: Key('d5-trend-exact-average')),
+                  Text(switch (Localizations.localeOf(context).languageCode) {
+                    'fr' => 'Graphique indisponible · provenances mixtes',
+                    'ar' => 'الرسم البياني غير متاح · مصادر مختلطة',
+                    _ => 'Chart unavailable · mixed provenance',
+                  }),
+                ])
               else
                 _TrendContent(
                   logs: logs,
+                  exact: snapshot.data!.allVersioned ? snapshot.data : null,
                   range: _range,
                   start: start,
                   end: now,
@@ -141,6 +154,7 @@ class _DashboardTrendSectionState extends State<DashboardTrendSection> {
 
 class _TrendContent extends StatelessWidget {
   final List<LogEntryData> logs;
+  final D5ReadingSet? exact;
   final _TrendRange range;
   final DateTime start;
   final DateTime end;
@@ -153,6 +167,7 @@ class _TrendContent extends StatelessWidget {
 
   const _TrendContent({
     required this.logs,
+    required this.exact,
     required this.range,
     required this.start,
     required this.end,
@@ -184,7 +199,7 @@ class _TrendContent extends StatelessWidget {
               );
         final locale = _dashboardTrendDateLocale(context);
         final selected = _selected;
-        final average = logs.fold<double>(
+        final average = exact != null ? null : logs.fold<double>(
               0,
               (sum, log) => sum + log.bloodSugar,
             ) /
@@ -205,6 +220,7 @@ class _TrendContent extends StatelessWidget {
             const SizedBox(height: 14),
             DashboardTrendSummary(
               recent: logs.last,
+              exact: exact,
               average: average,
               inTarget: inTarget,
               count: logs.length,
@@ -240,6 +256,7 @@ class _TrendContent extends StatelessWidget {
                     height: 250,
                     child: DashboardTrendPlot(
                       logs: logs,
+                      exact: exact,
                       medications: medications,
                       start: start,
                       end: end,
@@ -264,10 +281,11 @@ class _TrendContent extends StatelessWidget {
                 ],
               ),
             ),
-            if (selectedLogId != null) ...[
+            if (selectedLogId != null && (exact == null || logs.any((r) => r.id == selectedLogId))) ...[
               const SizedBox(height: 12),
               DashboardTrendSelectionCard(
                 log: selected,
+                exact: exact,
                 unit: unit,
                 locale: locale,
               ),

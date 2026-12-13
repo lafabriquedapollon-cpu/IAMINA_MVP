@@ -104,6 +104,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
     required this.onTextChanged,
     required this.onValueSelected,
     required this.onToggleUnit,
+    this.conversionFactor = 18.0,
   });
 
   final TextEditingController controller;
@@ -112,6 +113,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
   final ValueChanged<String> onTextChanged;
   final ValueChanged<double> onValueSelected;
   final VoidCallback? onToggleUnit;
+  final double conversionFactor;
 
   static const double minScale = 40;
   static const double maxScale = 320;
@@ -125,7 +127,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
 
   String _display(double mg) =>
       unit == 'mmol/L'
-          ? (mg / 18.0).toStringAsFixed(1)
+          ? (mg / conversionFactor).toStringAsFixed(1)
           : mg.round().toString();
 
   void _selectArc(Offset localPoint, Size size) {
@@ -155,7 +157,7 @@ class GlucoseHalfDialInput extends StatelessWidget {
     final selected = reading != null && reading.isFinite
         ? reading.clamp(minScale, maxScale).toDouble() : null;
     final displayed = selected ?? 140.0;
-    final step = unit == 'mmol/L' ? 1.8 : 1.0;
+    final step = unit == 'mmol/L' ? conversionFactor / 10 : 1.0;
 
     double? adjusted(int direction) {
       // No implicit default, and no silent clamp of a directly typed reading.

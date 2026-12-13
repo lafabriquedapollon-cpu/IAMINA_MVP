@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../data/drift/database.dart';
+import '../../data/drift/d5_reading_set.dart';
 import '../../core/data/meal_food_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/clinical_card.dart';
@@ -62,8 +63,8 @@ class _JournalScreenState extends State<JournalScreen> {
           _buildSliverAppBar(context),
           _buildFilterChips(horizontalPadding),
           _buildExternalDataActions(horizontalPadding),
-          StreamBuilder<List<LogEntryData>>(
-            stream: logsStream,
+          StreamBuilder<D5ReadingSet>(
+            stream: logsStream.asyncMap((rows) => D5ReadingSet.load(db, rows)),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return SliverPadding(
@@ -77,7 +78,13 @@ class _JournalScreenState extends State<JournalScreen> {
                 );
               }
 
-              final logs = snapshot.data ?? [];
+              if (snapshot.hasError) {
+                return SliverToBoxAdapter(child: Text(switch (Localizations.localeOf(context).languageCode) {
+                  'fr' => 'Mesures indisponibles', 'ar' => 'القياسات غير متاحة', _ => 'Readings unavailable',
+                }));
+              }
+              final readings = snapshot.data;
+              final logs = readings?.logs ?? [];
               if (logs.isEmpty) {
                 return _buildEmptyJournalSliver(
                   context,
@@ -119,6 +126,7 @@ class _JournalScreenState extends State<JournalScreen> {
                               (log) => _buildEntryCapsule(
                                 log,
                                 unit,
+                                readings!,
                               ),
                             ),
                           ],
@@ -126,7 +134,7 @@ class _JournalScreenState extends State<JournalScreen> {
                       }, childCount: sortedDays.length),
                     ),
                   ),
-                  _buildPersonalResponseSliver(unit, horizontalPadding),
+                  if (!readings!.hasVersioned) _buildPersonalResponseSliver(unit, horizontalPadding),
                 ],
               );
             },
@@ -455,12 +463,10 @@ class _JournalScreenState extends State<JournalScreen> {
   Widget _buildEntryCapsule(
     LogEntryData log,
     String unit,
+    D5ReadingSet readings,
   ) {
     final l10n = AppLocalizations.of(context)!;
-    final val = log.bloodSugar;
-    final displayValue = unit == 'mmol/L'
-        ? (val / 18.0).toStringAsFixed(1)
-        : val.toStringAsFixed(0);
+    final displayValue = readings.display(log, unit);
     final mealLabels = decodeMealItemIds(log.mealItemsJson)
         .map(mealFoodById)
         .whereType<MealFoodItem>()
@@ -483,7 +489,7 @@ class _JournalScreenState extends State<JournalScreen> {
 
     return Dismissible(
       key: ValueKey(log.id),
-      direction: DismissDirection.endToStart,
+      direction: log.syncStatus == 'd5_candidate_local' ? DismissDirection.none : DismissDirection.endToStart,
       background: Container(
         margin: const EdgeInsets.only(bottom: 10),
         alignment: AlignmentDirectional.centerEnd,

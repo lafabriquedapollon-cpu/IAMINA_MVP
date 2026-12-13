@@ -108,18 +108,20 @@ class AppDatabase extends _$AppDatabase {
   // Every table in a vault lives in one isolated physical SQLite/IndexedDB
   // database. A legacy database cannot claim this identity post-hoc.
   final PatientVaultScope? patientVaultScope;
+  final bool isSyntheticTestVault;
 
   // Legacy/testing path: never considered to be patient-isolated.
-  AppDatabase(super.e) : patientVaultScope = null;
+  AppDatabase(super.e) : patientVaultScope = null, isSyntheticTestVault = false;
 
   // Synthetic tests can verify the vault boundaries without writing to disk.
-  AppDatabase.testPatientVault(super.e, this.patientVaultScope);
+  AppDatabase.testPatientVault(super.e, this.patientVaultScope)
+      : isSyntheticTestVault = true;
 
   // Default constructor using drift_flutter's recommended setup
   // LEGACY vault for existing pre-D7 data. Never interpret this historical
   // unscoped storage as belonging to the next authenticated account.
   AppDatabase.defaults()
-    : patientVaultScope = null,
+    : patientVaultScope = null, isSyntheticTestVault = false,
       super(
         driftDatabase(
           name: requireD1LegacyDatabaseAllowed('amina'),
@@ -135,7 +137,7 @@ class AppDatabase extends _$AppDatabase {
   // Integrating the runtime vault switch requires an independent full-flow
   // A→logout→B certification before any real patient use.
   AppDatabase.forPatientVault(PatientVaultScope scope)
-    : patientVaultScope = scope,
+    : patientVaultScope = scope, isSyntheticTestVault = false,
       super(
         driftDatabase(
           name: requireD1LegacyDatabaseAllowed(scope.databaseName),
@@ -427,13 +429,23 @@ class AppDatabase extends _$AppDatabase {
     )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
-  Future<void> updateLog(int id, LogEntriesCompanion data) {
-    return (update(logEntries)..where((t) => t.id.equals(id))).write(data);
-  }
+  // Candidate rows cannot be changed into legacy pending writes or deleted
+  // via the legacy editor. Only the candidate's own tombstone port can erase.
+  Future<void> updateLog(int id, LogEntriesCompanion data) => transaction(() async {
+    final row = await getLogById(id);
+    if (row?.syncStatus == 'd5_candidate_local') {
+      throw StateError('Versioned measurement cannot use legacy edit');
+    }
+    await (update(logEntries)..where((t) => t.id.equals(id))).write(data);
+  });
 
-  Future<void> deleteLog(int id) {
-    return (delete(logEntries)..where((t) => t.id.equals(id))).go();
-  }
+  Future<void> deleteLog(int id) => transaction(() async {
+    final row = await getLogById(id);
+    if (row?.syncStatus == 'd5_candidate_local') {
+      throw StateError('Versioned measurement cannot use legacy delete');
+    }
+    await (delete(logEntries)..where((t) => t.id.equals(id))).go();
+  });
 
   /// RGPD Art. 7 — record explicit AI consent in the local DB.
   /// [granted] true = consent given, false = consent withdrawn.
