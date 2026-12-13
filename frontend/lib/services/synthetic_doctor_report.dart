@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../core/domain/glucose_boundary_candidate.dart';
+import '../core/domain/glucose_quantity_storage_envelope.dart';
 import 'synthetic_report_formatter.dart';
 
 /// Only a non-patient fixture. Never connect to a vault or download/share UI
@@ -11,7 +13,31 @@ final class SyntheticGlucoseObservation {
     required this.recordedAtUtc,
     required this.mgDl,
     this.origin = SyntheticGlucoseOrigin.manual,
-  });
+  }) : exact = null;
+
+  const SyntheticGlucoseObservation._exact({
+    required this.recordedAtUtc,
+    required this.exact,
+  }) : mgDl = null, origin = SyntheticGlucoseOrigin.manual;
+
+  /// Fictional fixture only; this codec is not an admission authority.
+  factory SyntheticGlucoseObservation.exactFromEnvelope({
+    required DateTime recordedAtUtc,
+    required String expectedClientUuid,
+    required Map<String, Object?> envelope,
+  }) {
+    final evidence = GlucoseQuantityStorageEnvelope.decode(
+      expectedClientUuid: expectedClientUuid, envelope: envelope);
+    if (evidence == null) throw const FormatException('Missing exact evidence');
+    final token = envelope['original_value'] as String;
+    final unit = envelope['original_unit'] as String;
+    final boundary = GlucoseBoundaryCandidate.fromToken(token, unit);
+    if (boundary == null) throw const FormatException('Invalid exact boundary');
+    return SyntheticGlucoseObservation._exact(recordedAtUtc: recordedAtUtc,
+      exact: (canonical: boundary.canonicalMgDl, original: token, unit: unit));
+  }
+
+  final ({String canonical, String original, String unit})? exact;
 
   final DateTime recordedAtUtc;
   /// Null means missing, never zero or an estimated/CGM value.
@@ -51,6 +77,10 @@ final class SyntheticDoctorReport {
     if (observations.isEmpty || observations.length > maxObservations) {
       throw ArgumentError('Requires 1 to $maxObservations synthetic observations.');
     }
+    if (observations.any((r) => r.exact != null) &&
+        observations.any((r) => r.exact == null)) {
+      throw ArgumentError('Mixed or unknown synthetic provenance');
+    }
     DateTime? previous;
     for (final row in observations) {
       final at = row.recordedAtUtc;
@@ -73,6 +103,8 @@ final class SyntheticDoctorReport {
     }
   }
 
+  bool get isExact => observations.every((r) => r.exact != null);
+
   /// Byte-stable synthetic fixture; no names, IDs or patient datasource.
   Uint8List format(SyntheticReportFormat format) =>
       SyntheticReportFormatter.build(
@@ -93,12 +125,24 @@ final class SyntheticDoctorReport {
             source: scope,
           ),
           for (final row in observations)
-            SyntheticReportLine(
-              label: row.recordedAtUtc.toIso8601String(),
-              value: row.mgDl?.toString() ?? 'not_available',
-              unit: 'mg/dL',
-              source: 'synthetic_manual',
-            ),
+            if (row.exact != null) ...[
+              SyntheticReportLine(
+                label: '${row.recordedAtUtc.toIso8601String()}:canonical',
+                value: row.exact!.canonical, unit: 'mg/dL', source: 'user_entered'),
+              SyntheticReportLine(
+                label: '${row.recordedAtUtc.toIso8601String()}:original',
+                value: row.exact!.original, unit: row.exact!.unit, source: 'user_entered'),
+              SyntheticReportLine(
+                label: '${row.recordedAtUtc.toIso8601String()}:conversion_policy',
+                value: GlucoseQuantityStorageEnvelope.conversionPolicy,
+                unit: 'version', source: 'user_entered'),
+            ] else
+              SyntheticReportLine(
+                label: row.recordedAtUtc.toIso8601String(),
+                value: row.mgDl?.toString() ?? 'not_available',
+                unit: 'mg/dL',
+                source: 'synthetic_manual',
+              ),
         ],
       );
 }
@@ -149,6 +193,9 @@ final class SyntheticDoctorHtml {
       ..writeln('th{background:#e8f4f0}')
       ..writeln('.missing{font-weight:bold;color:#814337}')
       ..writeln('.footer{margin-top:23px;border-top:1px solid #a0bcb4;padding-top:13px}')
+      ..write(report.isExact
+          ? 'tr{break-inside:avoid} .exact-token{font-size:9pt;overflow-wrap:anywhere} .exact-policy{font-size:8pt;overflow-wrap:anywhere}\n'
+          : '')
       ..writeln('</style></head><body>')
       ..writeln('<header class="masthead">')
       ..writeln('<h1>${label('Rapport de suivi', 'Follow-up report', 'تقرير متابعة')}</h1>')
@@ -164,7 +211,7 @@ final class SyntheticDoctorHtml {
       ..writeln('<h2>${label('Mesures manuelles synthétiques', 'Synthetic manual readings', 'قياسات يدوية تجريبية')}</h2>')
       ..writeln('<table><thead><tr>')
       ..writeln('<th scope="col">${label('Date UTC', 'UTC date', 'التاريخ UTC')}</th>')
-      ..writeln('<th scope="col">${label('Valeur', 'Value', 'القيمة')}</th>')
+      ..writeln('<th scope="col">${report.isExact ? label('Valeur canonique / source', 'Canonical / source value', 'القيمة المعيارية / الأصلية') : label('Valeur', 'Value', 'القيمة')}</th>')
       ..writeln('<th scope="col">${label('Source', 'Source', 'المصدر')}</th>')
       ..writeln('</tr></thead><tbody>');
 
@@ -172,10 +219,14 @@ final class SyntheticDoctorHtml {
       html
         ..writeln('<tr>')
         ..writeln('<td class="ltr" dir="ltr">${row.recordedAtUtc.toIso8601String()}</td>')
-        ..writeln(row.mgDl == null
-            ? '<td class="ltr missing" dir="ltr">N/A</td>'
-            : '<td class="ltr" dir="ltr">${row.mgDl} mg/dL</td>')
-        ..writeln('<td>${label('Manuel / synthétique', 'Manual / synthetic', 'يدوي / تجريبي')}</td>')
+        ..writeln(row.exact != null
+            ? '<td class="ltr exact-token" dir="ltr"><div>${row.exact!.canonical} mg/dL</div><div>${row.exact!.original} ${row.exact!.unit}</div></td>'
+            : row.mgDl == null
+                ? '<td class="ltr missing" dir="ltr">N/A</td>'
+                : '<td class="ltr" dir="ltr">${row.mgDl} mg/dL</td>')
+        ..writeln(row.exact != null
+            ? '<td>${label('Manuel / synthétique', 'Manual / synthetic', 'يدوي / تجريبي')}<div class="ltr exact-policy" dir="ltr">user_entered</div><div class="ltr exact-policy" dir="ltr">${GlucoseQuantityStorageEnvelope.conversionPolicy}</div></td>'
+            : '<td>${label('Manuel / synthétique', 'Manual / synthetic', 'يدوي / تجريبي')}</td>')
         ..writeln('</tr>');
     }
     html
