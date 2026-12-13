@@ -3704,8 +3704,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD^)" = bb5f44448f1109686a7991368099a5d316821202
-          test "$(git rev-parse HEAD^^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
+          test "$(git rev-parse HEAD^)" = 057c96705992249bb61621267c4fcb3c83561b2c
+          test "$(git rev-parse HEAD^^)" = bb5f44448f1109686a7991368099a5d316821202
+          test "$(git rev-parse HEAD^^^)" = c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4
+          test "$(git diff --name-only 057c96705992249bb61621267c4fcb3c83561b2c HEAD)" = .github/workflows/rehome-smoke.yml
           git diff --check c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD
           test "$(git diff --name-only c18c8ffdf8950c7cd779e5e8ce2c4f64232fa2f4 HEAD | wc -l)" -eq 34
           test "$(git hash-object frontend/lib/data/drift/d5_dev_capture.dart)" = b9068ba2c4f95426a031607ec7319c787f3d8283
@@ -3851,14 +3853,36 @@ jobs:
           set -euo pipefail
           python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
           python scripts/prepare_d1_runtime_fonts.py "$RUNNER_TEMP/d5-14-web" frontend/assets/fonts
+          # The tracked bootstrap has two branches. The existing helper
+          # configures the default loader only; preserve the Apple CPU flag
+          # and apply the same attested local fallback to its loader.
+          python - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "d5-14-web"
+          p = root / "flutter_bootstrap.js"
+          text = p.read_text(encoding="utf-8")
+          local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
+          old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
+          new = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true," + local + "}});"
+          assert text.count(old) == 1 and text.count(local) == 1
+          assert hashlib.sha256((root / "assets/engine-font-fallback/notosansarabic/v28/nwpxtLGrOAZMl5nJ_wfgRg3DrWFZWsnVBJ_sS6tlqHHFlhQ5l3sQWIHPqzCfyGyvvnCBFQLaig.woff2").read_bytes()).hexdigest() == "d383af9d4bce176d3d619bdc9b35c8d494ac15e410ce7efafc4ed9621bbc3d19"
+          edited = text.replace(old, new)
+          assert edited.count(local) == 2 and edited.count(new) == 1
+          p.write_text(edited, encoding="utf-8")
+          print("D5_LOCAL_FONT_BOTH_LOADERS_PASS", hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
           python -m pip install playwright==1.55.0 Pillow==11.3.0
           python -m playwright install --with-deps "$D5_WEB_ENGINE"
           python -m http.server 7385 --bind 127.0.0.1 --directory "$RUNNER_TEMP/d5-14-web" > "$RUNNER_TEMP/d5-14-http.log" 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
           rc=0
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "D5_LOCAL_BROWSER_SOURCE=$EXPECTED_SHA PR_EVENT_SHA=$GITHUB_SHA"
           for slice in initial consumers mixed gaps accessibility editor; do
-            D5_WEB_SLICE="$slice" python frontend/tool/d5_14_web_probe.py || rc=1
+            GITHUB_SHA="$EXPECTED_SHA" D5_WEB_SLICE="$slice" python frontend/tool/d5_14_web_probe.py || rc=1
           done
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
