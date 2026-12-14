@@ -5,6 +5,7 @@ import io
 import json
 import mimetypes
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from PIL import Image
@@ -148,27 +149,55 @@ def refuse(page,requests):
     assert not [p for p in requests if p.endswith((".js",".wasm"))],requests
     return {"refused":True}
 
+def wait_observed(page, predicate, label, seconds=15):
+    # Poll read-only witnesses through DevTools; no in-page string eval or
+    # changes to the tested application's CSP.
+    deadline = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < deadline:
+        last = predicate()
+        if last:
+            return last
+        page.wait_for_timeout(250)
+    raise AssertionError(label + " timeout; state=" + str(state(page))[:3500])
+
 def meal_flow(page,requests):
     s=wait_screen(page,"add")
     assert_safe(s)
     assert s["mealSynthetic"],s
     before=rows(page)
     assert before["count"]==63,before
+    def stage(label):
+        print("MEAL_STAGE",engine,label,json.dumps({
+            "rows":rows(page),"keys":state(page)["keys"],
+            "saveBox":state(page)["boxes"].get("save-log-button"),
+        },ensure_ascii=False),flush=True)
+        page.screenshot(path=str(proof/(engine+"-meal-"+label+".png")))
     fill_key(page,"glucose-input","137")
+    stage("glucose")
     for query,food in (("pomme","apple"),("banane","banana")):
         fill_key(page,"meal-food-search",query)
         click_key(page,"meal-search-"+food)
+        wait_observed(page,lambda: "meal-selected-"+food in state(page)["keys"],"selected "+food)
+    stage("selected")
     for food in ("apple","banana"):
         fill_key(page,"nutrition-grams-"+food,"100")
+    # Finish the current edit before touching the fixed action bar.
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(600)
+    stage("before-save")
     click_key(page,"save-log-button")
-    page.wait_for_function("JSON.parse(window.iaminaHostedState()).keys.includes('post-save-receipt')",timeout=12000)
+    stage("after-click")
+    wait_observed(page,lambda: "post-save-receipt" in state(page)["keys"],"receipt")
     after=rows(page)
     assert after["count"]==64 and after["lastGlucose"]==137 and after["withMeal"]==1 and after["withPortions"]==1,after
+    assert_safe(state(page))
+    stage("receipt")
     click_key(page,"post-save-view-journal")
     assert_safe(wait_screen(page,"journal"))
     snap(page,engine+"-meal-saved")
     page.reload(wait_until="domcontentloaded")
-    page.wait_for_function("typeof window.iaminaHostedRows === 'function'",timeout=45000)
+    wait_observed(page,lambda: page.evaluate("() => typeof window.iaminaHostedRows === 'function'"),"reload",45)
     assert rows(page)["count"]==63,"Memory reset failed"
     return {"before":before,"after":after,"reload":rows(page)}
 
