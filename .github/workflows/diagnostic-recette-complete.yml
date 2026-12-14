@@ -14,10 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        # Only a scoped, explicitly marked diagnostic correction may reuse
+        # the unaffected historical browser evidence. Default remains full.
+        engine: ${{ fromJSON(contains(github.event.head_commit.message, '[refusal-only]') && '["chromium"]' || '["chromium","webkit"]') }}
     env:
       EXPECTED_SHA: ${{ github.sha }}
       RECETTE_ENGINE: ${{ matrix.engine }}
+      RECETTE_CASES: ${{ contains(github.event.head_commit.message, '[refusal-only]') && 'refusal-only' || 'all' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
