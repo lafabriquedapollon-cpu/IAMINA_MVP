@@ -16,7 +16,7 @@ jobs:
       matrix:
         # Only a scoped, explicitly marked diagnostic correction may reuse
         # the unaffected historical browser evidence. Default remains full.
-        engine: ${{ fromJSON(contains(github.event.head_commit.message, '[refusal-only]') && '["chromium"]' || '["chromium","webkit"]') }}
+        engine: [chromium, webkit]
     env:
       EXPECTED_SHA: ${{ github.sha }}
       RECETTE_ENGINE: ${{ matrix.engine }}
