@@ -63,7 +63,12 @@ class FoodCategoryRail extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _buildRail(context, constraints.maxWidth),
+  );
+
+  Widget _buildRail(BuildContext context, double railWidth) {
     final locale = Localizations.localeOf(context);
     final dark = AminaTheme.isDark(context);
     final accent = dark ? AminaTheme.teal400 : AminaTheme.teal700;
@@ -72,11 +77,12 @@ class FoodCategoryRail extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     // The horizontally scrollable rail does not truncate a full chip label.
     // Measure text at the actual locale and scale before fixing its height.
-    double textHeight(
+    Size measureText(
       String value,
       double size,
       FontWeight weight, {
       bool pictogram = false,
+      double maxWidth = double.infinity,
     }) {
       final painter = TextPainter(
         text: TextSpan(
@@ -92,38 +98,35 @@ class FoodCategoryRail extends StatelessWidget {
         textDirection: Directionality.of(context),
         textScaler: scaler,
         locale: locale,
-      )..layout();
-      final height = painter.height;
+      )..layout(maxWidth: maxWidth);
+      final measured = painter.size;
       painter.dispose();
-      return height;
+      return measured;
     }
 
-    var contentHeight = math.max(
-      textHeight(_allLabel(locale), 12, FontWeight.w700),
-      textHeight(
-        '✦',
+    // A focused chip must fit the viewport, including at 200% text scale.
+    // Measure the same wrapped label in both weights; preserve full text and
+    // increase the rail height rather than shrinking or clipping the label.
+    var contentHeight = 0.0;
+    for (final category in <MealFoodCategory?>[null, ...primaryCategories]) {
+      final visual = category == null ? '✦' : _visual(category);
+      final label = category == null
+          ? _allLabel(locale)
+          : mealFoodCategoryLabel(category, locale);
+      final iconSize = measureText(
+        visual,
         15,
         inherited.fontWeight ?? FontWeight.w400,
         pictogram: true,
-      ),
-    );
-    for (final category in primaryCategories) {
-      contentHeight = math.max(
-        contentHeight,
-        math.max(
-          textHeight(
-            mealFoodCategoryLabel(category, locale),
-            12,
-            FontWeight.w700,
-          ),
-          textHeight(
-            _visual(category),
-            15,
-            inherited.fontWeight ?? FontWeight.w400,
-            pictogram: true,
-          ),
-        ),
       );
+      final labelWidth = math.max(1.0, railWidth - 26 - 7 - iconSize.width - 2);
+      contentHeight = math.max(contentHeight, iconSize.height);
+      for (final weight in [FontWeight.w600, FontWeight.w700]) {
+        contentHeight = math.max(
+          contentHeight,
+          measureText(label, 12, weight, maxWidth: labelWidth).height,
+        );
+      }
     }
     final railHeight = math.max(48.0, contentHeight + 12).ceilToDouble();
 
@@ -145,89 +148,98 @@ class FoodCategoryRail extends StatelessWidget {
                 if (index > 0) const SizedBox(width: 8),
                 FocusTraversalOrder(
                   order: NumericFocusOrder(index.toDouble()),
-                  child: Builder(
-                    builder: (context) {
-                      final category = index == 0
-                          ? null
-                          : primaryCategories[index - 1];
-                      final active = category == null
-                          ? (allSelected || selected == null)
-                          : selected == category;
-                      final label = category == null
-                          ? _allLabel(locale)
-                          : mealFoodCategoryLabel(category, locale);
-                      final visual = category == null ? '✦' : _visual(category);
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: railWidth),
+                    child: Builder(
+                      builder: (context) {
+                        final category = index == 0
+                            ? null
+                            : primaryCategories[index - 1];
+                        final active = category == null
+                            ? (allSelected || selected == null)
+                            : selected == category;
+                        final label = category == null
+                            ? _allLabel(locale)
+                            : mealFoodCategoryLabel(category, locale);
+                        final visual = category == null
+                            ? '✦'
+                            : _visual(category);
 
-                      return Semantics(
-                        button: true,
-                        selected: active,
-                        child: Material(
-                          color: active ? accent : AminaTheme.surface(context),
-                          shape: StadiumBorder(
-                            side: BorderSide(
-                              color: active
-                                  ? accent
-                                  : AminaTheme.divider(context),
-                            ),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            key: Key(
-                              category == null
-                                  ? 'meal-category-all'
-                                  : 'meal-category-${category.name}',
-                            ),
-                            onFocusChange: (focused) {
-                              if (focused) {
-                                // Keep the entire focused chip visible in both LTR and RTL.
-                                // The rail is bounded (16 items), so every chip is mounted.
-                                Scrollable.ensureVisible(
-                                  context,
-                                  alignment: 0.5,
-                                );
-                              }
-                            },
-                            onTap: () => onChanged(category),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 13,
+                        return Semantics(
+                          button: true,
+                          selected: active,
+                          child: Material(
+                            color: active
+                                ? accent
+                                : AminaTheme.surface(context),
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: active
+                                    ? accent
+                                    : AminaTheme.divider(context),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  ExcludeSemantics(
-                                    child: Text(
-                                      visual,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontFamilyFallback:
-                                            kMealVisualFontFallbacks,
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: Key(
+                                category == null
+                                    ? 'meal-category-all'
+                                    : 'meal-category-${category.name}',
+                              ),
+                              onFocusChange: (focused) {
+                                if (focused) {
+                                  // Keep the entire focused chip visible in both LTR and RTL.
+                                  // The rail is bounded (16 items), so every chip is mounted.
+                                  Scrollable.ensureVisible(
+                                    context,
+                                    alignment: 0.5,
+                                  );
+                                }
+                              },
+                              onTap: () => onChanged(category),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    ExcludeSemantics(
+                                      child: Text(
+                                        visual,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontFamilyFallback:
+                                              kMealVisualFontFallbacks,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    label,
-                                    key: Key(
-                                      'meal-category-label-${category?.name ?? 'all'}',
+                                    const SizedBox(width: 7),
+                                    Flexible(
+                                      child: Text(
+                                        label,
+                                        key: Key(
+                                          'meal-category-label-${category?.name ?? 'all'}',
+                                        ),
+                                        style: TextStyle(
+                                          color: active
+                                              ? selectedText
+                                              : AminaTheme.textPrimary(context),
+                                          fontSize: 12,
+                                          fontWeight: active
+                                              ? FontWeight.w700
+                                              : FontWeight.w600,
+                                        ),
+                                      ),
                                     ),
-                                    style: TextStyle(
-                                      color: active
-                                          ? selectedText
-                                          : AminaTheme.textPrimary(context),
-                                      fontSize: 12,
-                                      fontWeight: active
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
               ],

@@ -85,72 +85,91 @@ void main() {
       const Size(768, 1024),
       const Size(1280, 900),
     ]) {
-      testWidgets(
-        'all category chips are keyboard reachable and visible ($language, $size)',
-        (tester) async {
-          tester.view.physicalSize = size;
-          final semantics = tester.ensureSemantics();
-          try {
-            tester.view.devicePixelRatio = 1;
-            addTearDown(tester.view.resetPhysicalSize);
-            addTearDown(tester.view.resetDevicePixelRatio);
-            final activated = <MealFoodCategory?>[];
-            await tester.pumpWidget(
-              MaterialApp(
-                locale: Locale(language),
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                supportedLocales: const [Locale('fr'), Locale('ar')],
-                home: Scaffold(
-                  body: FoodCategoryRail(
-                    selected: null,
-                    onChanged: activated.add,
+      for (final scale in size.width == 390 ? [1.0, 2.0] : [1.0]) {
+        testWidgets(
+          'all category chips are keyboard reachable and visible ($language, $size, $scale)',
+          (tester) async {
+            tester.view.physicalSize = size;
+            final semantics = tester.ensureSemantics();
+            try {
+              tester.view.devicePixelRatio = 1;
+              addTearDown(tester.view.resetPhysicalSize);
+              addTearDown(tester.view.resetDevicePixelRatio);
+              final activated = <MealFoodCategory?>[];
+              await tester.pumpWidget(
+                MaterialApp(
+                  locale: Locale(language),
+                  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                  supportedLocales: const [Locale('fr'), Locale('ar')],
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(scale)),
+                    child: child!,
+                  ),
+                  home: Scaffold(
+                    body: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: FoodCategoryRail(
+                        selected: null,
+                        onChanged: activated.add,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            );
-            await tester.pumpAndSettle();
-            final categories = <MealFoodCategory?>[
-              null,
-              ...FoodCategoryRail.primaryCategories,
-            ];
-            final rail = find.byKey(const Key('meal-category-rail'));
-            for (final category in categories) {
-              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-              await tester.pumpAndSettle();
-              final chip = find.byKey(
-                Key('meal-category-${category?.name ?? 'all'}'),
               );
-              final viewport = tester.getRect(rail);
-              final rect = tester.getRect(chip);
-              expect(rect.left, greaterThanOrEqualTo(viewport.left - 1));
-              expect(rect.right, lessThanOrEqualTo(viewport.right + 1));
-              expect(rect.height, greaterThanOrEqualTo(48));
-              final label = tester
-                  .widget<Text>(
-                    find.byKey(
-                      Key('meal-category-label-${category?.name ?? 'all'}'),
-                    ),
-                  )
-                  .data!;
-              expect(find.bySemanticsLabel(label), findsOneWidget);
-
-              await tester.sendKeyEvent(LogicalKeyboardKey.enter);
               await tester.pumpAndSettle();
-              expect(activated.last, category);
+              final categories = <MealFoodCategory?>[
+                null,
+                ...FoodCategoryRail.primaryCategories,
+              ];
+              final rail = find.byKey(const Key('meal-category-rail'));
+              for (final category in categories) {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.pumpAndSettle();
+                final chip = find.byKey(
+                  Key('meal-category-${category?.name ?? 'all'}'),
+                );
+                final viewport = tester.getRect(rail);
+                final rect = tester.getRect(chip);
+                expect(rect.left, greaterThanOrEqualTo(viewport.left - 1));
+                expect(rect.right, lessThanOrEqualTo(viewport.right + 1));
+                expect(rect.height, greaterThanOrEqualTo(48));
+                final labelFinder = find.byKey(
+                  Key('meal-category-label-${category?.name ?? 'all'}'),
+                );
+                final labelRect = tester.getRect(labelFinder);
+                expect(rect.contains(labelRect.topLeft), isTrue);
+                expect(labelRect.right, lessThanOrEqualTo(rect.right + 1));
+                expect(labelRect.bottom, lessThanOrEqualTo(rect.bottom + 1));
+                expect(tester.takeException(), isNull);
+                final label = tester
+                    .widget<Text>(
+                      find.byKey(
+                        Key('meal-category-label-${category?.name ?? 'all'}'),
+                      ),
+                    )
+                    .data!;
+                expect(find.bySemanticsLabel(label), findsOneWidget);
+
+                await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+                await tester.pumpAndSettle();
+                expect(activated.last, category);
+              }
+              expect(activated, categories);
+              await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+              await tester.pumpAndSettle();
+              await tester.sendKeyEvent(LogicalKeyboardKey.space);
+              await tester.pumpAndSettle();
+              expect(activated.last, categories[categories.length - 2]);
+            } finally {
+              semantics.dispose();
             }
-            expect(activated, categories);
-            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-            await tester.pumpAndSettle();
-            await tester.sendKeyEvent(LogicalKeyboardKey.space);
-            await tester.pumpAndSettle();
-            expect(activated.last, categories[categories.length - 2]);
-          } finally {
-            semantics.dispose();
-          }
-        },
-      );
+          },
+        );
+      }
     }
   }
 }
