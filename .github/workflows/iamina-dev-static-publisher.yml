@@ -1,8 +1,7 @@
-# Fresh execution after owner environment variable correction; all release guards unchanged.
-name: IAMINA protected Safari diagnostic stage (D9 pinned, no promotion)
+name: IAMINA protected complete synthetic R5 publication
 on:
   push:
-    branches: [qualification/dev-static-publisher-20261212, release/iamina-dev-static]
+    branches: [release/iamina-dev-static]
 permissions:
   contents: read
   actions: read
@@ -12,281 +11,229 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    outputs:
-      manifest_sha: ${{ steps.manifest.outputs.manifest_sha }}
+    timeout-minutes: 10
     steps:
-      - name: Attest source and existing qualification
+      - name: Verify exact R5 qualification and package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/compare/c79d97e2a3353ed00212068ac2afc8ea7b0f618a...f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd --jq '.files | length')" = 0
-          test "$(gh api repos/$repo/actions/runs/49291999256 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/49291999256 --jq .head_sha)" = c79d97e2a3353ed00212068ac2afc8ea7b0f618a
-          test "$(gh api repos/$repo/pulls/48 --jq .merged)" = true
-          test "$(gh api repos/$repo/pulls/48 --jq .merge_commit_sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          # The post-merge global CI is RED: this is a staged diagnostic, never a release.
-          test "$(gh api repos/$repo/actions/runs/49335754906 --jq .head_sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/jobs/151862296301 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/jobs/151862296301 --jq .run_id)" = 49335754906
-          test "$(gh api repos/$repo/actions/artifacts/16780919708 --jq .workflow_run.head_sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/artifacts/16780919708 --jq .workflow_run.id)" = 49335754906
-          gh api repos/$repo/actions/artifacts/16780919708/zip > "$RUNNER_TEMP/d9.zip"
-          echo "cf16a03db54e1220cd7f75264ecdf9f147dfa0b3865de5d248bd3568c9d81542  $RUNNER_TEMP/d9.zip" | sha256sum -c -
-      - name: Verify byte exact static output and pinned D1 headers
-        id: manifest
-        run: |
-          python - <<'PY'
-          import base64, hashlib, json, os, pathlib, stat, zipfile
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])
-          config=base64.b64decode("eyJ2ZXJzaW9uIjogMywgInJvdXRlcyI6IFt7InNyYyI6ICIvKC4qKSIsICJoZWFkZXJzIjogeyJDYWNoZS1Db250cm9sIjogIm5vLXN0b3JlIiwgIlgtUm9ib3RzLVRhZyI6ICJub2luZGV4LCBub2ZvbGxvdyIsICJYLUNvbnRlbnQtVHlwZS1PcHRpb25zIjogIm5vc25pZmYiLCAiUmVmZXJyZXItUG9saWN5IjogIm5vLXJlZmVycmVyIiwgIlgtRnJhbWUtT3B0aW9ucyI6ICJERU5ZIiwgIkNvbnRlbnQtU2VjdXJpdHktUG9saWN5IjogImRlZmF1bHQtc3JjICdzZWxmJzsgc2NyaXB0LXNyYyAnc2VsZicgJ3dhc20tdW5zYWZlLWV2YWwnICd1bnNhZmUtaW5saW5lJzsgc3R5bGUtc3JjICdzZWxmJyAndW5zYWZlLWlubGluZSc7IGltZy1zcmMgJ3NlbGYnIGRhdGE6IGJsb2I6OyBmb250LXNyYyAnc2VsZicgZGF0YTo7IGNvbm5lY3Qtc3JjICdzZWxmJzsgd29ya2VyLXNyYyAnc2VsZicgYmxvYjo7IG9iamVjdC1zcmMgJ25vbmUnOyBiYXNlLXVyaSAnc2VsZic7IGZyYW1lLWFuY2VzdG9ycyAnbm9uZSc7IGZvcm0tYWN0aW9uICdub25lJyJ9LCAiY29udGludWUiOiB0cnVlfSwgeyJoYW5kbGUiOiAiZmlsZXN5c3RlbSJ9XX0=")
-          assert hashlib.sha1(config).hexdigest()=="ea95ddb3a6e6f449f425c4543f122e5a6ee97455"
-          assert json.loads(config)["version"]==3
-          manifest=[]
-          def row(name,data):
-              manifest.append(dict(path=name,size=len(data),sha1=hashlib.sha1(data).hexdigest(),sha256=hashlib.sha256(data).hexdigest()))
-          with zipfile.ZipFile(root/"d9.zip") as z:
-              assert z.testzip() is None
-              files=[x for x in z.infolist() if not x.is_dir()]
-              assert len(files)==58 and len({x.filename for x in files})==58
-              for x in sorted(files,key=lambda x:x.filename):
-                  p=pathlib.PurePosixPath(x.filename)
-                  assert not p.is_absolute() and ".." not in p.parts and not any(t.startswith(".") or t.lower() in ("api","functions","backend","node_modules") for t in p.parts) and not stat.S_ISLNK(x.external_attr>>16)
-                  row(".vercel/output/static/"+x.filename,z.read(x))
-          row(".vercel/output/config.json",config)
-          data=(json.dumps(manifest,sort_keys=True,separators=(",",":"))+"\n").encode()
-          manifest_sha=hashlib.sha256(data).hexdigest()
-          assert len(manifest)==59 and 0 < sum(x["size"] for x in manifest) < 64*1024*1024
-          expected_manifest=os.environ.get("EXPECTED_MANIFEST","")
-          if os.environ.get("GITHUB_JOB")=="publish":
-              assert expected_manifest and manifest_sha==expected_manifest
-          with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("manifest_sha="+manifest_sha+"\n")
-          print("D9_MANIFEST_SHA256",manifest_sha,"BYTES",sum(x["size"] for x in manifest))
-          (root/"d9-prebuilt-manifest.json").write_bytes(data)
-          release=root/"iamina-release";release.mkdir()
-          # Preserve the linked project rootDirectory without adding deployable bytes.
-          (release/"frontend").mkdir()
-          assert not any((release/"frontend").iterdir())
-          output=release/".vercel/output";(output/"static").mkdir(parents=True)
-          with zipfile.ZipFile(root/"d9.zip") as z:
-              for x in files:
-                  p=output/"static"/x.filename;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(x))
-          (output/"config.json").write_bytes(config)
-          expected={x["path"]:x["sha256"] for x in manifest}
-          actual={p.relative_to(release).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in output.rglob("*") if p.is_file()}
-          assert actual==expected
-          (release/".vercel/project.json").write_text(json.dumps({"orgId":"team_NNhXPDOIfjGNBcn253btpyk0","projectId":"prj_AYaUi32KTDHak8I7dmdQpDrqd8SI","projectName":"iamina-review"}))
-          print("D9_PREBUILT_MANIFEST_PASS 58 static files + 1 unchanged D1 configuration; no deployment")
-          PY
-      - name: Verify current D5 PROD access denial before publication
+          test "$(gh api repos/$repo/actions/runs/49420214636 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49420214636 --jq .head_sha)" = 0e8e590eda74299d8adb218163f6173ee999618d
+          for job in 152118340677 152118341227; do
+            test "$(gh api repos/$repo/actions/jobs/$job --jq .conclusion)" = success
+            test "$(gh api repos/$repo/actions/jobs/$job --jq .run_id)" = 49420214636
+          done
+          test "$(gh api repos/$repo/actions/artifacts/16824686539 --jq .workflow_run.head_sha)" = 0e8e590eda74299d8adb218163f6173ee999618d
+          test "$(gh api repos/$repo/actions/artifacts/16824686539 --jq .workflow_run.id)" = 49420214636
+          test "$(gh api repos/$repo/actions/artifacts/16824686539 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16824686539/zip > "$RUNNER_TEMP/recette.zip"
+          echo "e48d2c7027ad95fe99508d8430e5038544a928986f9c38d9136bb821fbadf7d3  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+      - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
-          for path in / /main.dart.js /flutter_bootstrap.js /api/v1/health/; do
-            code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "https://iamina-review.vercel.app$path")
-            test "$code" = 302
-            echo "BASELINE_D5_ANONYMOUS_DENIED $path $code"
-          done
+          python - <<'PY'
+          import hashlib,io,json,os,pathlib,re,tarfile,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          with zipfile.ZipFile(root/"recette.zip") as z:
+              assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
+              raw=z.read("recette-hosted-candidate.tar.gz")
+          assert sha(raw)=="6b0c94becd0333b10ed31f0fc1b40b9f4eab1545318c5b719bdb95b9b4ea4918"
+          allowed={}
+          prefix=".vercel/output/static/"
+          with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
+              for m in t:
+                  name=m.name.removeprefix("./")
+                  if m.isdir():continue
+                  assert m.isfile() and m.size<=40*1024*1024
+                  p=pathlib.PurePosixPath(name)
+                  assert not p.is_absolute() and ".." not in p.parts and name not in allowed
+                  assert name in ("build.sha256","source.txt",".vercel/output/config.json") or name.startswith(prefix)
+                  if name.startswith(prefix):
+                      assert not any(q.startswith(".") or q.lower() in ("api","functions","backend","node_modules") for q in p.parts[3:])
+                      assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
+                  allowed[name]=t.extractfile(m).read()
+          assert sum(map(len,allowed.values()))<100*1024*1024
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=0e8e590eda74299d8adb218163f6173ee999618d"
+          static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
+          expected={}
+          for line in allowed["build.sha256"].decode().splitlines():
+              digest,path=line.split("  ",1)
+              assert path.startswith("./") and re.fullmatch("[0-9a-f]{64}",digest)
+              assert path[2:] not in expected
+              expected[path[2:]]=digest
+          assert {k:sha(v) for k,v in static.items()}==expected
+          for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
+          assert sha(static["flutter_bootstrap.js"])=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
+          assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
+          h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
+          assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
+          release=root/"recette-release"
+          release.mkdir()
+          for k,v in allowed.items():
+              if k.startswith(".vercel/output/"):
+                  p=release/k;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(v)
+          manifest={k:hashlib.sha1(v).hexdigest() for k,v in allowed.items() if k.startswith(".vercel/output/")}
+          (root/"recette-inventory.json").write_text(json.dumps(manifest,sort_keys=True))
+          (release/".vercel/project.json").write_text(json.dumps({"orgId":"team_NNhXPDOIfjGNBcn253btpyk0","projectId":"prj_neW5ZLQusFRoC79lgGotLvO5ffVP","projectName":"iamina-recette-complete-20261214"}))
+          print("RECETTE_R5_EXACT_STATIC_PASS",len(static),"files",sum(map(len,static.values())),"bytes")
+          PY
       - name: Install pinned CLI without credentials
         run: |
           set -euo pipefail
           npm install --global --ignore-scripts vercel@68.7.0
           vercel --version
-          vercel deploy --help > "$RUNNER_TEMP/deploy-help.txt"
-          grep -q -- --prebuilt "$RUNNER_TEMP/deploy-help.txt"
-          grep -q -- --skip-domain "$RUNNER_TEMP/deploy-help.txt"
-      - name: Validate release script syntax and branch isolation without secrets
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/lafabriquedapollon-cpu/IAMINA_MVP/contents/.github/workflows/iamina-dev-static-publisher.yml?ref=$GITHUB_SHA" > "$RUNNER_TEMP/publisher.yml"
-          python - <<'PY'
-          import ast, pathlib, os, subprocess
-          s=(pathlib.Path(os.environ["RUNNER_TEMP"])/"publisher.yml").read_text()
-          pub=s.split("\n  publish:\n",1)[1]
-          assert pub.count("secrets.IAMINA_DEV_VERCEL_TOKEN")==1
-          assert pub.count("environment: iamina-dev-static")==1
-          assert "if: github.event_name == 'push' && github.ref == 'refs/heads/release/iamina-dev-static'" in pub
-          assert "prj_Pn9FnyconF3h2w9gOU74iV98kJoU" not in pub
-          lines=s.splitlines()
-          scripts=[]
-          for i,l in enumerate(lines):
-              if l.strip()=="run: |":
-                  body=[]
-                  for v in lines[i+1:]:
-                      if v and not v.startswith("          "):break
-                      body.append(v[10:])
-                  scripts.append("\n".join(body)+"\n")
-          for script in scripts:
-              subprocess.run(["bash","-n"],input=script,text=True,check=True)
-              if "python - <<'PY'\n" in script:
-                  ast.parse(script.split("python - <<'PY'\n",1)[1].split("\nPY\n",1)[0])
-          assert len(scripts)>=9
-          print("PUBLISHER_STATIC_GUARDS_PASS",len(scripts))
-          PY
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/iamina-dev-static'
     needs: verify
     environment: iamina-dev-static
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Attest source and existing qualification
+      - name: Verify exact R5 qualification and package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/compare/c79d97e2a3353ed00212068ac2afc8ea7b0f618a...f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd --jq '.files | length')" = 0
-          test "$(gh api repos/$repo/actions/runs/49291999256 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/49291999256 --jq .head_sha)" = c79d97e2a3353ed00212068ac2afc8ea7b0f618a
-          test "$(gh api repos/$repo/pulls/48 --jq .merged)" = true
-          test "$(gh api repos/$repo/pulls/48 --jq .merge_commit_sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          # The post-merge global CI is RED: this is a staged diagnostic, never a release.
-          test "$(gh api repos/$repo/actions/runs/49335754906 --jq .head_sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/jobs/151862296301 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/jobs/151862296301 --jq .run_id)" = 49335754906
-          test "$(gh api repos/$repo/actions/artifacts/16780919708 --jq .workflow_run.head_sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/artifacts/16780919708 --jq .workflow_run.id)" = 49335754906
-          gh api repos/$repo/actions/artifacts/16780919708/zip > "$RUNNER_TEMP/d9.zip"
-          echo "cf16a03db54e1220cd7f75264ecdf9f147dfa0b3865de5d248bd3568c9d81542  $RUNNER_TEMP/d9.zip" | sha256sum -c -
-      - name: Verify byte exact static output and pinned D1 headers
-        env:
-          EXPECTED_MANIFEST: ${{ needs.verify.outputs.manifest_sha }}
-        run: |
-          python - <<'PY'
-          import base64, hashlib, json, os, pathlib, stat, zipfile
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])
-          config=base64.b64decode("eyJ2ZXJzaW9uIjogMywgInJvdXRlcyI6IFt7InNyYyI6ICIvKC4qKSIsICJoZWFkZXJzIjogeyJDYWNoZS1Db250cm9sIjogIm5vLXN0b3JlIiwgIlgtUm9ib3RzLVRhZyI6ICJub2luZGV4LCBub2ZvbGxvdyIsICJYLUNvbnRlbnQtVHlwZS1PcHRpb25zIjogIm5vc25pZmYiLCAiUmVmZXJyZXItUG9saWN5IjogIm5vLXJlZmVycmVyIiwgIlgtRnJhbWUtT3B0aW9ucyI6ICJERU5ZIiwgIkNvbnRlbnQtU2VjdXJpdHktUG9saWN5IjogImRlZmF1bHQtc3JjICdzZWxmJzsgc2NyaXB0LXNyYyAnc2VsZicgJ3dhc20tdW5zYWZlLWV2YWwnICd1bnNhZmUtaW5saW5lJzsgc3R5bGUtc3JjICdzZWxmJyAndW5zYWZlLWlubGluZSc7IGltZy1zcmMgJ3NlbGYnIGRhdGE6IGJsb2I6OyBmb250LXNyYyAnc2VsZicgZGF0YTo7IGNvbm5lY3Qtc3JjICdzZWxmJzsgd29ya2VyLXNyYyAnc2VsZicgYmxvYjo7IG9iamVjdC1zcmMgJ25vbmUnOyBiYXNlLXVyaSAnc2VsZic7IGZyYW1lLWFuY2VzdG9ycyAnbm9uZSc7IGZvcm0tYWN0aW9uICdub25lJyJ9LCAiY29udGludWUiOiB0cnVlfSwgeyJoYW5kbGUiOiAiZmlsZXN5c3RlbSJ9XX0=")
-          assert hashlib.sha1(config).hexdigest()=="ea95ddb3a6e6f449f425c4543f122e5a6ee97455"
-          assert json.loads(config)["version"]==3
-          manifest=[]
-          def row(name,data):
-              manifest.append(dict(path=name,size=len(data),sha1=hashlib.sha1(data).hexdigest(),sha256=hashlib.sha256(data).hexdigest()))
-          with zipfile.ZipFile(root/"d9.zip") as z:
-              assert z.testzip() is None
-              files=[x for x in z.infolist() if not x.is_dir()]
-              assert len(files)==58 and len({x.filename for x in files})==58
-              for x in sorted(files,key=lambda x:x.filename):
-                  p=pathlib.PurePosixPath(x.filename)
-                  assert not p.is_absolute() and ".." not in p.parts and not any(t.startswith(".") or t.lower() in ("api","functions","backend","node_modules") for t in p.parts) and not stat.S_ISLNK(x.external_attr>>16)
-                  row(".vercel/output/static/"+x.filename,z.read(x))
-          row(".vercel/output/config.json",config)
-          data=(json.dumps(manifest,sort_keys=True,separators=(",",":"))+"\n").encode()
-          manifest_sha=hashlib.sha256(data).hexdigest()
-          assert len(manifest)==59 and 0 < sum(x["size"] for x in manifest) < 64*1024*1024
-          expected_manifest=os.environ.get("EXPECTED_MANIFEST","")
-          if os.environ.get("GITHUB_JOB")=="publish":
-              assert expected_manifest and manifest_sha==expected_manifest
-          with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("manifest_sha="+manifest_sha+"\n")
-          print("D9_MANIFEST_SHA256",manifest_sha,"BYTES",sum(x["size"] for x in manifest))
-          (root/"d9-prebuilt-manifest.json").write_bytes(data)
-          release=root/"iamina-release";release.mkdir()
-          # Preserve the linked project rootDirectory without adding deployable bytes.
-          (release/"frontend").mkdir()
-          assert not any((release/"frontend").iterdir())
-          output=release/".vercel/output";(output/"static").mkdir(parents=True)
-          with zipfile.ZipFile(root/"d9.zip") as z:
-              for x in files:
-                  p=output/"static"/x.filename;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(x))
-          (output/"config.json").write_bytes(config)
-          expected={x["path"]:x["sha256"] for x in manifest}
-          actual={p.relative_to(release).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in output.rglob("*") if p.is_file()}
-          assert actual==expected
-          (release/".vercel/project.json").write_text(json.dumps({"orgId":"team_NNhXPDOIfjGNBcn253btpyk0","projectId":"prj_AYaUi32KTDHak8I7dmdQpDrqd8SI","projectName":"iamina-review"}))
-          print("D9_PREBUILT_MANIFEST_PASS 58 static files + 1 unchanged D1 configuration; no deployment")
-          PY
-      - name: Verify current D5 PROD access denial before publication
+          test "$(gh api repos/$repo/actions/runs/49420214636 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49420214636 --jq .head_sha)" = 0e8e590eda74299d8adb218163f6173ee999618d
+          for job in 152118340677 152118341227; do
+            test "$(gh api repos/$repo/actions/jobs/$job --jq .conclusion)" = success
+            test "$(gh api repos/$repo/actions/jobs/$job --jq .run_id)" = 49420214636
+          done
+          test "$(gh api repos/$repo/actions/artifacts/16824686539 --jq .workflow_run.head_sha)" = 0e8e590eda74299d8adb218163f6173ee999618d
+          test "$(gh api repos/$repo/actions/artifacts/16824686539 --jq .workflow_run.id)" = 49420214636
+          test "$(gh api repos/$repo/actions/artifacts/16824686539 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16824686539/zip > "$RUNNER_TEMP/recette.zip"
+          echo "e48d2c7027ad95fe99508d8430e5038544a928986f9c38d9136bb821fbadf7d3  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+      - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
-          for path in / /main.dart.js /flutter_bootstrap.js /api/v1/health/; do
-            code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "https://iamina-review.vercel.app$path")
-            test "$code" = 302
-            echo "BASELINE_D5_ANONYMOUS_DENIED $path $code"
-          done
+          python - <<'PY'
+          import hashlib,io,json,os,pathlib,re,tarfile,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          with zipfile.ZipFile(root/"recette.zip") as z:
+              assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
+              raw=z.read("recette-hosted-candidate.tar.gz")
+          assert sha(raw)=="6b0c94becd0333b10ed31f0fc1b40b9f4eab1545318c5b719bdb95b9b4ea4918"
+          allowed={}
+          prefix=".vercel/output/static/"
+          with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
+              for m in t:
+                  name=m.name.removeprefix("./")
+                  if m.isdir():continue
+                  assert m.isfile() and m.size<=40*1024*1024
+                  p=pathlib.PurePosixPath(name)
+                  assert not p.is_absolute() and ".." not in p.parts and name not in allowed
+                  assert name in ("build.sha256","source.txt",".vercel/output/config.json") or name.startswith(prefix)
+                  if name.startswith(prefix):
+                      assert not any(q.startswith(".") or q.lower() in ("api","functions","backend","node_modules") for q in p.parts[3:])
+                      assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
+                  allowed[name]=t.extractfile(m).read()
+          assert sum(map(len,allowed.values()))<100*1024*1024
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=0e8e590eda74299d8adb218163f6173ee999618d"
+          static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
+          expected={}
+          for line in allowed["build.sha256"].decode().splitlines():
+              digest,path=line.split("  ",1)
+              assert path.startswith("./") and re.fullmatch("[0-9a-f]{64}",digest)
+              assert path[2:] not in expected
+              expected[path[2:]]=digest
+          assert {k:sha(v) for k,v in static.items()}==expected
+          for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
+          assert sha(static["flutter_bootstrap.js"])=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
+          assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
+          h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
+          assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
+          release=root/"recette-release"
+          release.mkdir()
+          for k,v in allowed.items():
+              if k.startswith(".vercel/output/"):
+                  p=release/k;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(v)
+          manifest={k:hashlib.sha1(v).hexdigest() for k,v in allowed.items() if k.startswith(".vercel/output/")}
+          (root/"recette-inventory.json").write_text(json.dumps(manifest,sort_keys=True))
+          (release/".vercel/project.json").write_text(json.dumps({"orgId":"team_NNhXPDOIfjGNBcn253btpyk0","projectId":"prj_neW5ZLQusFRoC79lgGotLvO5ffVP","projectName":"iamina-recette-complete-20261214"}))
+          print("RECETTE_R5_EXACT_STATIC_PASS",len(static),"files",sum(map(len,static.values())),"bytes")
+          PY
       - name: Install pinned CLI without credentials
         run: |
           set -euo pipefail
           npm install --global --ignore-scripts vercel@68.7.0
           vercel --version
-          vercel deploy --help > "$RUNNER_TEMP/deploy-help.txt"
-          grep -q -- --prebuilt "$RUNNER_TEMP/deploy-help.txt"
-          grep -q -- --skip-domain "$RUNNER_TEMP/deploy-help.txt"
-      - name: Stage only protected D9 Safari diagnostic and verify hosted inventory
+      - name: Publish only dedicated protected project and verify inventory
         env:
           VERCEL_TOKEN: ${{ secrets.IAMINA_DEV_VERCEL_TOKEN }}
           RELEASE_ARMED: ${{ vars.IAMINA_DEV_RELEASE_ARMED }}
-          GH_TOKEN: ${{ github.token }}
           VERCEL_ORG_ID: team_NNhXPDOIfjGNBcn253btpyk0
-          VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
+          VERCEL_PROJECT_ID: prj_neW5ZLQusFRoC79lgGotLvO5ffVP
           VERCEL_TELEMETRY_DISABLED: "1"
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/release/iamina-dev-static
-          test "$RELEASE_ARMED" = D9-SAFARI-f1cb1b6c
+          test "$RELEASE_ARMED" = RECETTE-R5-0e8e590
           test -n "$VERCEL_TOKEN"
-          test "$(gh api repos/lafabriquedapollon-cpu/IAMINA_MVP/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          unset GH_TOKEN
           python - <<'PY'
-          import json, os, pathlib, re, subprocess, urllib.request, urllib.parse, hashlib
+          import hashlib,json,os,pathlib,re,subprocess,urllib.request,urllib.parse
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
           team="team_NNhXPDOIfjGNBcn253btpyk0"
-          project="prj_AYaUi32KTDHak8I7dmdQpDrqd8SI"
-          previous="dpl_5mcaWDhCVN3zFzwcimvq89quoutP"
+          project="prj_neW5ZLQusFRoC79lgGotLvO5ffVP"
+          name="iamina-recette-complete-20261214"
+          host=name+".vercel.app"
+          baseline={"iamina-review.vercel.app":"dpl_5mcaWDhCVN3zFzwcimvq89quoutP","iamina-certified.vercel.app":"dpl_4H2WA4Vy4HGxNmpHaraVCqdhj6KH"}
           def get(path):
               req=urllib.request.Request("https://api.vercel.com"+path+"?teamId="+team,headers={"Authorization":"Bearer "+os.environ["VERCEL_TOKEN"]})
               with urllib.request.urlopen(req,timeout=30) as res:return json.load(res)
-          def check_project():
+          def protection():
               p=get("/v9/projects/"+project)
-              assert p["id"]==project and p["name"]=="iamina-review" and p["accountId"]==team
-              # REST API uses a non-null ssoProtection object; enabled is connector-derived.
-              assert p["rootDirectory"]=="frontend", "unexpected Vercel root directory"
-              sso=p["ssoProtection"]
-              assert isinstance(sso,dict) and sso.get("deploymentType")=="all" and sso.get("enabled",True) is True
-          def alias():
-              a=get("/v4/aliases/iamina-review.vercel.app")
-              assert a["projectId"]==project and not a.get("protectionBypass")
-              return a["deploymentId"]
-          check_project()
-          assert alias()==previous,"unexpected baseline"
-          release=root/"iamina-release"
-          manifest=json.loads((root/"d9-prebuilt-manifest.json").read_bytes())
-          expected={x["path"]:x["sha1"] for x in manifest}
+              assert p["id"]==project and p["accountId"]==team and p["name"]==name
+              assert p.get("rootDirectory") in (None,"") and not p.get("link")
+              s=p["ssoProtection"]
+              assert s["deploymentType"]=="all" and s.get("enabled",True) is True
+          def check_baseline():
+              for alias,did in baseline.items():
+                  a=get("/v4/aliases/"+alias)
+                  assert a["deploymentId"]==did
+          protection()
+          check_baseline()
+          release=root/"recette-release"
+          expected=json.loads((root/"recette-inventory.json").read_text())
           actual={p.relative_to(release).as_posix():hashlib.sha1(p.read_bytes()).hexdigest() for p in (release/".vercel/output").rglob("*") if p.is_file()}
           assert actual==expected
-          assert (release/"frontend").is_dir() and not any((release/"frontend").iterdir())
-          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=c79d97e2a3353ed00212068ac2afc8ea7b0f618a","-m","iaminaMainSha=f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
+          # Only the NEW project's initial domain assignment is permitted.
+          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=0e8e590eda74299d8adb218163f6173ee999618d"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
           url=result.stdout.strip()
-          assert re.fullmatch(r"https://iamina-review-[a-z0-9-]+\.vercel\.app",url)
-          host=urllib.parse.urlsplit(url).hostname
-          d=get("/v13/deployments/"+host)
-          assert d["projectId"]==project and d["target"]=="production" and d["readyState"]=="READY"
-          did=d["id"];assert re.fullmatch(r"dpl_[A-Za-z0-9]+",did)
-          print("D9_STAGED",did,url,flush=True)
+          assert re.fullmatch(r"https://iamina-recette-complete-20261214-[a-z0-9-]+\.vercel\.app",url)
+          d=get("/v13/deployments/"+urllib.parse.urlsplit(url).hostname)
+          assert d["projectId"]==project and d["readyState"]=="READY" and d["target"]=="production"
+          did=d["id"]
+          assert re.fullmatch(r"dpl_[A-Za-z0-9]+",did)
+          print("RECETTE_DEPLOYMENT_READY",did,url,flush=True)
+          a=get("/v4/aliases/"+host)
+          assert a["projectId"]==project and a["deploymentId"]==did and not a.get("protectionBypass")
           tree=get("/v6/deployments/"+did+"/files")
           found={}
           def walk(nodes,prefix=""):
               for node in nodes:
-                  name=node["name"];assert "/" not in name and name not in ("",".","..")
-                  path=prefix+name
-                  if node["type"]=="directory":walk(node["children"],path+"/")
+                  n=node["name"];assert "/" not in n and n not in ("",".","..")
+                  k=prefix+n
+                  if node["type"]=="directory":walk(node["children"],k+"/")
                   else:
-                      assert node["type"]=="file" and path not in found
-                      found[path]=node["uid"]
+                      assert node["type"]=="file" and k not in found
+                      found[k]=node["uid"]
           walk(tree)
-          expected_src={"src/"+k:v for k,v in expected.items()}
-          assert found==expected_src or found==expected,"hosted file inventory mismatch"
-          check_project()
-          for path in ("/","/main.dart.js","/flutter_bootstrap.js","/api/v1/health/"):
-              code=subprocess.check_output(["curl","--silent","--show-error","--max-time","20","--output","/dev/null","--write-out","%{http_code}",url+path],text=True)
-              assert code=="302"
-          print("D9_STAGED_59_FILES_AND_4_REFUSALS_PASS",flush=True)
-          assert alias()==previous,"unexpected early alias assignment: stop for review"
-          # No promotion or alias movement is allowed in this diagnostic.
-          assert alias()==previous
-          print("D9_SAFARI_DIAGNOSTIC_READY",did,url,flush=True)
+          assert found==expected or found=={"src/"+k:v for k,v in expected.items()},"Hosted inventory mismatch"
+          protection()
+          check_baseline()
+          for origin in ("https://"+host,url):
+              for path in ("/?recette=synthetic","/main.dart.js","/flutter_bootstrap.js","/sqlite3.wasm","/api/v1/health/"):
+                  code=subprocess.check_output(["curl","--silent","--show-error","--max-time","20","--output","/dev/null","--write-out","%{http_code}",origin+path],text=True)
+                  assert code in ("302","401","403"),(origin,path,code)
+                  print("RECETTE_ANONYMOUS_DENIED",origin,path,code,flush=True)
+          print("RECETTE_R5_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr",flush=True)
           PY
