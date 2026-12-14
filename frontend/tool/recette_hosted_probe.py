@@ -52,14 +52,15 @@ def click_key(page, key):
     for _ in range(16):
         x,y,w,h = state(page)["boxes"][key]
         cx,cy = x+w/2,y+h/2
-        if 4 < cx < 386 and 50 < cy < 775:
+        viewport = page.viewport_size
+        if 4 < cx < viewport["width"] - 4 and 4 < cy < viewport["height"] - 4:
             page.mouse.click(cx,cy)
             page.wait_for_timeout(300)
             return
         page.mouse.move(195, 410)
-        page.mouse.wheel(0, 430 if cy > 775 else -430)
+        page.mouse.wheel(0, 430 if cy >= viewport["height"] - 4 else -430)
         page.wait_for_timeout(300)
-    raise AssertionError("Control not visible: " + key)
+    raise AssertionError("Control not visible: " + key + " bounds=" + str(state(page)["boxes"].get(key)) + " viewport=" + str(page.viewport_size))
 
 def fill_key(page, key, text):
     click_key(page,key)
@@ -71,12 +72,23 @@ def rows(page):
     return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
 
 def run_case(browser, name, url, locale, fn):
-    external, requests, errors, denied = [], [], [], []
+    external, requests, errors, denied, console = [], [], [], [], []
     ctx = browser.new_context(viewport={"width":390,"height":844},
         locale=locale, service_workers="allow")
     def guard(route):
         u = urlsplit(route.request.url)
         host_origin = u.scheme + "://" + u.netloc
+        if u.scheme == "blob":
+            inner = urlsplit(u.path)
+            blob_origin = inner.scheme + "://" + inner.netloc
+            if (blob_origin == origin and inner.username is None and inner.password is None
+                    and route.request.method == "GET"):
+                requests.append("blob:local")
+                route.continue_()
+                return
+            external.append("blocked-blob:" + blob_origin)
+            route.abort()
+            return
         requests.append(u.path)
         if host_origin not in (origin, "https://recette-refused.invalid"):
             external.append(u.hostname)
@@ -95,6 +107,7 @@ def run_case(browser, name, url, locale, fn):
     ctx.route("**/*",guard)
     page = ctx.new_page()
     page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
+    page.on("console",lambda msg:console.append(msg.text[:500]) if msg.type in ("error","warning") and len(console)<30 else None)
     record={"case":name,"status":"FAIL"}
     try:
         response=page.goto(url,wait_until="domcontentloaded",timeout=30000)
@@ -107,7 +120,7 @@ def run_case(browser, name, url, locale, fn):
         with contextlib.suppress(Exception):
             page.screenshot(path=str(proof/(name+"-failure.png")))
     finally:
-        record.update(external=external,errors=errors,requests=requests,denied=denied)
+        record.update(external=external,errors=errors,requests=requests,denied=denied,console=console)
         results.append(record)
         ctx.close()
         print(name,record["status"],json.dumps(record,ensure_ascii=False),flush=True)
