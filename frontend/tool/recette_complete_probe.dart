@@ -91,9 +91,29 @@ bool _eligible() =>
     Uri.base.host == '127.0.0.1' &&
     AuditAccessPolicy.isAllowed(Uri.base);
 
-void _refused() => runApp(const MaterialApp(
-      home: Scaffold(body: Center(child: Text('RECETTE_REFUSEE'))),
-    ));
+// Read-only witness for the refusal widget, never an admission callback.
+@JS('iaminaRecetteRefusal')
+external set _refusal(JSFunction callback);
+
+void _refused() {
+  final label = GlobalKey();
+  runApp(MaterialApp(
+    home: Scaffold(body: Center(child: Text('RECETTE_REFUSEE', key: label))),
+  ));
+  _refusal = (() {
+    final context = label.currentContext;
+    final widget = context?.widget;
+    final render = context?.findRenderObject();
+    if (widget is! Text || render is! RenderBox ||
+        !render.attached || !render.hasSize) return '{}'.toJS;
+    final offset = render.localToGlobal(Offset.zero);
+    return jsonEncode({
+      'text': widget.data,
+      'x': offset.dx, 'y': offset.dy,
+      'width': render.size.width, 'height': render.size.height,
+    }).toJS;
+  }).toJS;
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
