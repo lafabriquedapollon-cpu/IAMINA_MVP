@@ -6,6 +6,7 @@ import math
 import os
 import threading
 from functools import partial
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
 from PIL import Image, ImageChops
@@ -19,6 +20,14 @@ PROOF.mkdir(exist_ok=True)
 assert ENGINE in ("chromium", "webkit") and (ROOT / "index.html").is_file()
 records = []
 FUE = os.environ.get('D9B_FUE') == '1'
+PHASE = os.environ.get('D9B_PHASE') == '1'
+assert not (FUE and PHASE)
+if PHASE:
+    assert ENGINE == 'webkit'
+    from d9_b_phase_oracle import check_state, phase_transition, same_frame, negative_witness, rect, restricted_difference
+    from d2_guest_ui_fue import static_response, serve
+    from h4_egress_guard import attach_direct_transport_guard
+    from h4_websocket_guard import attach_websocket_guard
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -61,7 +70,14 @@ def exercise(browser, origin, lang, w, h, large, scenario):
                 "localStatic": static if local else False,
             })
             route.abort()
-    ctx.route("**/*", guard)
+    if PHASE:
+        # Match the previously qualified virtual HTTPS fixture; every HTTP
+        # request is fulfilled from the built files, never from Vercel.
+        ctx.route("**/*", lambda route: static_response(route, ROOT, origin, blocked))
+        attach_direct_transport_guard(ctx, blocked)
+        attach_websocket_guard(ctx, blocked)
+    else:
+        ctx.route("**/*", guard)
     page = ctx.new_page()
     page.on("pageerror", lambda _: errors.append("pageerror"))
     page.on("download", lambda _: downloads.append("download"))
@@ -101,6 +117,8 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             assert len(img.convert('RGB').getcolors(w*h) or []) > 30
         receipt['frames'].append(dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), size=[w,h]))
         receipt['states'][stage] = state
+        if PHASE:
+            receipt.setdefault('postStates', {})[stage] = ui()
     def first_paint():
         before, after = (Image.open(PROOF / f['file']).convert('RGB') for f in receipt['frames'])
         bbox = ImageChops.difference(before, after).getbbox()
@@ -110,6 +128,43 @@ def exercise(browser, origin, lang, w, h, large, scenario):
         assert bbox is None or (bbox[0]>=bounds[0] and bbox[1]>=bounds[1] and bbox[2]<=bounds[2] and bbox[3]<=bounds[3]), (bbox,bounds)
         assert all(not t['exceeded'] for state in receipt['states'].values() for t in state['texts'])
         receipt['firstPaint'] = {'diff':bbox, 'actionUnion':bounds}
+    def phase_journey():
+        def raf():
+            page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        def ready(phase, enabled):
+            page.wait_for_function(
+                "([p,e])=>{const s=JSON.parse(d9bRead());return s.habitsPhase===p && s['meal-habits-action']?.enabled===e && s.historyReads===1 && s.generationHeld===(p==='preparing')}",
+                arg=[phase, enabled], timeout=6000)
+        def phase_shot(stage, phase):
+            raf()
+            shot(stage)
+            before = receipt['states'][stage]
+            after = receipt['postStates'][stage]
+            check_state(before, phase)
+            check_state(after, phase)
+            assert before['habitsTexts'] == after['habitsTexts']
+            assert before['meal-habits-card'] == after['meal-habits-card']
+            assert before['meal-habits-action'] == after['meal-habits-action']
+            return Image.open(PROOF / receipt['frames'][-1]['file']).convert('RGB'), before
+        ready('preparing', False)
+        p1, before = phase_shot('preparing-a', 'preparing')
+        p2, _ = phase_shot('preparing-b', 'preparing')
+        same_frame(p1, p2)
+        assert page.evaluate('d9bReleasePreparation()') is True
+        ready('off', True)
+        early, _ = phase_shot('off-initial', 'off')
+        page.wait_for_timeout(350)
+        o1, after = phase_shot('off-a', 'off')
+        o2, _ = phase_shot('off-b', 'off')
+        same_frame(o1, o2)
+        bbox = phase_transition(p1, o1, before, after)
+        early_diff = ImageChops.difference(early, o1).getbbox()
+        if early_diff is not None:
+            restricted_difference(early, o1, [rect(after['meal-habits-action'])])
+        receipt['phaseOracle'] = dict(transitionDiff=bbox, offInitialDiff=early_diff,
+                                     negativeRejected=negative_witness(p1, o1, before, after),
+                                     samePhaseStable=True)
+        assert not local_fonts and not blocked and not errors and not downloads
     def journey():
         actions = receipt['actions'] = []
         def state_wait(expr):
@@ -182,19 +237,25 @@ def exercise(browser, origin, lang, w, h, large, scenario):
           caches:typeof caches==='undefined'?null:(await caches.keys()).length
         })""")
     try:
-        page.goto(origin + '/?' + urlencode(dict(lang=lang,large=int(large),scenario=scenario)),wait_until='load')
+        params = dict(lang=lang, large=int(large), scenario=scenario)
+        if PHASE:
+            params['holdPreparation'] = 1
+        page.goto(origin + '/?' + urlencode(params),wait_until='load')
         wait('fixture')
         initial=storage()
         assert initial['local']==initial['session']==initial['cookies']==0
         if scenario == 'favorite':
             wait('meal-favorite-row-rice')
-        shot('initial')
-        page.wait_for_load_state('networkidle')
-        shot('settled')
-        if FUE:
-            first_paint()
-            journey()
-            assert not local_fonts and ui()['forbiddenCalls']==0 and ui()['errors']==0
+        if PHASE:
+            phase_journey()
+        else:
+            shot('initial')
+            page.wait_for_load_state('networkidle')
+            shot('settled')
+            if FUE:
+                first_paint()
+                journey()
+                assert not local_fonts and ui()['forbiddenCalls']==0 and ui()['errors']==0
         final=storage()
         receipt['storageBefore']=initial
         receipt['storageAfter']=final
@@ -240,21 +301,25 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=s
         with sync_playwright() as pw:
             browser=getattr(pw,ENGINE).launch()
             try:
-                origin=f'http://127.0.0.1:{server.server_port}'
-                for lang in ('fr','ar'):
-                    sizes = ((390,844,False),(768,1024,False),(1280,900,False)) if FUE else ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False))
-                    for w,h,large in sizes:
-                        for scenario in (('empty',) if FUE else ('empty','selected','favorite')):
-                            run_case(browser,origin,lang,w,h,large,scenario)
+                endpoint = serve(ROOT) if PHASE else nullcontext(f'http://127.0.0.1:{server.server_port}')
+                with endpoint as origin:
+                    if PHASE:
+                        run_case(browser,origin,'ar',1280,900,False,'selected')
+                    else:
+                        for lang in ('fr','ar'):
+                            sizes = ((390,844,False),(768,1024,False),(1280,900,False)) if FUE else ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False))
+                            for w,h,large in sizes:
+                                for scenario in (('empty',) if FUE else ('empty','selected','favorite')):
+                                    run_case(browser,origin,lang,w,h,large,scenario)
             finally:
                 browser.close()
     finally:
         server.shutdown()
         thread.join()
-assert len(records)==(6 if FUE else 24)
+assert len(records)==(1 if PHASE else 6 if FUE else 24)
 from collections import Counter
 refusals=Counter((x.get('origin'),x.get('pathDigest')) if isinstance(x,dict) else ('other',x)
                  for r in records for x in r.get('blocked',[]))
 print('D9B_BEFORE_BLOCKED',json.dumps([dict(origin=k[0],pathDigest=k[1],count=v) for k,v in refusals.items()]),flush=True)
 assert all(r['verdict']=='PASS' for r in records), (sum(r['verdict']=='PASS' for r in records),len(records))
-print('D9B_BEFORE_PASS',SOURCE,ENGINE,len(records),flush=True)
+print('D9B_PHASE_ORACLE_PASS' if PHASE else 'D9B_BEFORE_PASS',SOURCE,ENGINE,len(records),flush=True)
