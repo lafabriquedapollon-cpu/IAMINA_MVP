@@ -85,6 +85,8 @@ flutter:
     - assets/images/
     - assets/icons/
     - assets/food/pictograms/v1/
+    - assets/fonts/d9_local/OFL.txt
+    - assets/fonts/d9_local/provenance.json
 
   fonts:
     # Locally vendored OFL fonts — no network dependency for English/French,
@@ -107,6 +109,15 @@ flutter:
     - family: NotoSansSymbols2
       fonts:
         - asset: assets/fonts/NotoSansSymbols2.ttf
+    - family: D9Emoji0
+      fonts:
+        - asset: assets/fonts/d9_local/emoji0.woff2
+    - family: D9Emoji6
+      fonts:
+        - asset: assets/fonts/d9_local/emoji6.woff2
+    - family: D9Emoji7
+      fonts:
+        - asset: assets/fonts/d9_local/emoji7.woff2
     - family: Georgia
       fonts:
         - asset: assets/fonts/IAMINASerif-Bold-subset.ttf

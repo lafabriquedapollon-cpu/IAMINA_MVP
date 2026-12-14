@@ -10,6 +10,14 @@ const List<String> kOfflineFontFallbacks = <String>[
   'NotoSansSymbols2',
 ];
 
+// Meal pictograms use the local, eagerly registered Web font subsets.
+const List<String> kMealVisualFontFallbacks = <String>[
+  'D9Emoji0',
+  'D9Emoji6',
+  'D9Emoji7',
+  ...kOfflineFontFallbacks,
+];
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tweaks State

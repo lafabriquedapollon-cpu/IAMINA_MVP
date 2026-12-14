@@ -2,12 +2,14 @@
 import hashlib
 import http.server
 import json
+import math
 import os
 import threading
 from functools import partial
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
-from PIL import Image
+from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 ENGINE = os.environ["D9B_ENGINE"]
@@ -17,6 +19,15 @@ PROOF = Path(os.environ["RUNNER_TEMP"]) / "d9-a-proof"
 PROOF.mkdir(exist_ok=True)
 assert ENGINE in ("chromium", "webkit") and (ROOT / "index.html").is_file()
 records = []
+FUE = os.environ.get('D9B_FUE') == '1'
+PHASE = os.environ.get('D9B_PHASE') == '1'
+assert not (FUE and PHASE)
+if PHASE:
+    assert ENGINE == 'webkit'
+    from d9_b_phase_oracle import check_state, phase_transition, same_frame, negative_witness, rect, restricted_difference
+    from d2_guest_ui_fue import static_response, serve
+    from h4_egress_guard import attach_direct_transport_guard
+    from h4_websocket_guard import attach_websocket_guard
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -59,7 +70,14 @@ def exercise(browser, origin, lang, w, h, large, scenario):
                 "localStatic": static if local else False,
             })
             route.abort()
-    ctx.route("**/*", guard)
+    if PHASE:
+        # Match the previously qualified virtual HTTPS fixture; every HTTP
+        # request is fulfilled from the built files, never from Vercel.
+        ctx.route("**/*", lambda route: static_response(route, ROOT, origin, blocked))
+        attach_direct_transport_guard(ctx, blocked)
+        attach_websocket_guard(ctx, blocked)
+    else:
+        ctx.route("**/*", guard)
     page = ctx.new_page()
     page.on("pageerror", lambda _: errors.append("pageerror"))
     page.on("download", lambda _: downloads.append("download"))
@@ -99,6 +117,118 @@ def exercise(browser, origin, lang, w, h, large, scenario):
             assert len(img.convert('RGB').getcolors(w*h) or []) > 30
         receipt['frames'].append(dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), size=[w,h]))
         receipt['states'][stage] = state
+        if PHASE:
+            receipt.setdefault('postStates', {})[stage] = ui()
+    def first_paint():
+        before, after = (Image.open(PROOF / f['file']).convert('RGB') for f in receipt['frames'])
+        bbox = ImageChops.difference(before, after).getbbox()
+        rects = [receipt['states'][stage]['meal-habits-action'] for stage in ('initial','settled')]
+        bounds = (math.floor(min(x['x'] for x in rects)), math.floor(min(x['y'] for x in rects)),
+                  math.ceil(max(x['x']+x['w'] for x in rects)), math.ceil(max(x['y']+x['h'] for x in rects)))
+        assert bbox is None or (bbox[0]>=bounds[0] and bbox[1]>=bounds[1] and bbox[2]<=bounds[2] and bbox[3]<=bounds[3]), (bbox,bounds)
+        assert all(not t['exceeded'] for state in receipt['states'].values() for t in state['texts'])
+        receipt['firstPaint'] = {'diff':bbox, 'actionUnion':bounds}
+    def phase_journey():
+        def raf():
+            page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        def ready(phase, enabled):
+            page.wait_for_function(
+                "([p,e])=>{const s=JSON.parse(d9bRead());return s.habitsPhase===p && s['meal-habits-action']?.enabled===e && s.historyReads===1 && s.generationHeld===(p==='preparing')}",
+                arg=[phase, enabled], timeout=6000)
+        def phase_shot(stage, phase):
+            raf()
+            shot(stage)
+            before = receipt['states'][stage]
+            after = receipt['postStates'][stage]
+            check_state(before, phase)
+            check_state(after, phase)
+            assert before['habitsTexts'] == after['habitsTexts']
+            assert before['meal-habits-card'] == after['meal-habits-card']
+            assert before['meal-habits-action'] == after['meal-habits-action']
+            return Image.open(PROOF / receipt['frames'][-1]['file']).convert('RGB'), before
+        ready('preparing', False)
+        p1, before = phase_shot('preparing-a', 'preparing')
+        p2, _ = phase_shot('preparing-b', 'preparing')
+        same_frame(p1, p2)
+        assert page.evaluate('d9bReleasePreparation()') is True
+        ready('off', True)
+        early, _ = phase_shot('off-initial', 'off')
+        page.wait_for_timeout(350)
+        o1, after = phase_shot('off-a', 'off')
+        o2, _ = phase_shot('off-b', 'off')
+        same_frame(o1, o2)
+        bbox = phase_transition(p1, o1, before, after)
+        early_diff = ImageChops.difference(early, o1).getbbox()
+        if early_diff is not None:
+            restricted_difference(early, o1, [rect(after['meal-habits-action'])])
+        receipt['phaseOracle'] = dict(transitionDiff=bbox, offInitialDiff=early_diff,
+                                     negativeRejected=negative_witness(p1, o1, before, after),
+                                     samePhaseStable=True)
+        assert not local_fonts and not blocked and not errors and not downloads
+    def journey():
+        actions = receipt['actions'] = []
+        def state_wait(expr):
+            page.wait_for_function('()=>{const s=JSON.parse(d9bRead());return ('+expr+');}', timeout=15000)
+        def reveal(key):
+            for _ in range(24):
+                r = ui().get(key)
+                if r and r['y'] >= 2 and r['y']+r['h'] <= h-2 and r['x'] >= 0 and r['x']+r['w'] <= w:
+                    return r
+                if r:
+                    page.mouse.move(w/2,h/2)
+                    page.mouse.wheel(0,max(-500,min(500,r['y']+r['h']/2-h/2)))
+                else:
+                    page.mouse.move(w/2,h/2)
+                    page.mouse.wheel(0,250)
+                page.wait_for_timeout(100)
+            raise AssertionError(('not reachable',key,ui()))
+        def tap(key):
+            r=reveal(key)
+            x,y=r['x']+r['w']/2,r['y']+r['h']/2
+            assert r.get('enabled',True),key
+            if w < 600:
+                page.touchscreen.tap(x,y)
+            else:
+                page.mouse.click(x,y)
+            actions.append(key)
+        def type_value(key,value):
+            tap(key)
+            page.keyboard.press('ControlOrMeta+A')
+            page.keyboard.press('Backspace')
+            if value: page.keyboard.insert_text(value)
+        state_wait("s.habitsPhase==='off' && s['meal-habits-action'].enabled")
+        tap('meal-habits-action')
+        state_wait("s.habitsPhase==='on' && s.selected.length===0")
+        tap('meal-habits-action')
+        state_wait("s.habitsPhase==='off' && s['meal-habits-action'].enabled")
+        tap('meal-category-all')
+        state_wait("Object.keys(s).some(k=>k.startsWith('meal-search-') && k!=='meal-search-empty')")
+        type_value('meal-food-search','oeuf' if lang=='fr' else '\u0628\u064a\u0636')
+        wait('meal-search-egg')
+        tap('meal-favorite-egg')
+        state_wait("s.favorites.includes('egg')")
+        tap('meal-search-egg')
+        state_wait("s.selected.length===1 && s.selected[0]==='egg'")
+        wait('nutrition-grams-egg')
+        type_value('nutrition-grams-egg','42')
+        state_wait("s.portionCount===1")
+        type_value('nutrition-grams-egg','')
+        state_wait("s.portionCount===0")
+        type_value('meal-food-search','oeuf' if lang=='fr' else '\u0628\u064a\u0636')
+        wait('meal-search-egg')
+        tap('meal-search-egg')
+        state_wait("s.selected.length===0")
+        wait('meal-food-search-clear')
+        tap('meal-food-search-clear')
+        wait('meal-favorite-row-egg')
+        tap('meal-photo-button')
+        state_wait("s.snackbar===true && s.forbiddenCalls===0 && !s['meal-photo-proposal']")
+        assert page.evaluate('d9bAdmission(false)')
+        state_wait("!s.admitted && !s['meal-habits-card'] && !s['meal-favorite-row-egg']")
+        assert page.evaluate('d9bAdmission(true)')
+        state_wait("s.admitted && s.habitsPhase==='off' && s['meal-favorite-row-egg']")
+        assert ui()['selected']==[] and ui()['portionCount']==0
+        receipt['journey'] = 'PASS'
     def storage():
         return page.evaluate("""async () => ({
           local:localStorage.length,session:sessionStorage.length,
@@ -107,15 +237,25 @@ def exercise(browser, origin, lang, w, h, large, scenario):
           caches:typeof caches==='undefined'?null:(await caches.keys()).length
         })""")
     try:
-        page.goto(origin + '/?' + urlencode(dict(lang=lang,large=int(large),scenario=scenario)),wait_until='load')
+        params = dict(lang=lang, large=int(large), scenario=scenario)
+        if PHASE:
+            params['holdPreparation'] = 1
+        page.goto(origin + '/?' + urlencode(params),wait_until='load')
         wait('fixture')
         initial=storage()
         assert initial['local']==initial['session']==initial['cookies']==0
         if scenario == 'favorite':
             wait('meal-favorite-row-rice')
-        shot('initial')
-        page.wait_for_load_state('networkidle')
-        shot('settled')
+        if PHASE:
+            phase_journey()
+        else:
+            shot('initial')
+            page.wait_for_load_state('networkidle')
+            shot('settled')
+            if FUE:
+                first_paint()
+                journey()
+                assert not local_fonts and ui()['forbiddenCalls']==0 and ui()['errors']==0
         final=storage()
         receipt['storageBefore']=initial
         receipt['storageAfter']=final
@@ -161,20 +301,25 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=s
         with sync_playwright() as pw:
             browser=getattr(pw,ENGINE).launch()
             try:
-                origin=f'http://127.0.0.1:{server.server_port}'
-                for lang in ('fr','ar'):
-                    for w,h,large in ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False)):
-                        for scenario in ('empty','selected','favorite'):
-                            run_case(browser,origin,lang,w,h,large,scenario)
+                endpoint = serve(ROOT) if PHASE else nullcontext(f'http://127.0.0.1:{server.server_port}')
+                with endpoint as origin:
+                    if PHASE:
+                        run_case(browser,origin,'ar',1280,900,False,'selected')
+                    else:
+                        for lang in ('fr','ar'):
+                            sizes = ((390,844,False),(768,1024,False),(1280,900,False)) if FUE else ((390,844,False),(390,844,True),(768,1024,False),(1280,900,False))
+                            for w,h,large in sizes:
+                                for scenario in (('empty',) if FUE else ('empty','selected','favorite')):
+                                    run_case(browser,origin,lang,w,h,large,scenario)
             finally:
                 browser.close()
     finally:
         server.shutdown()
         thread.join()
-assert len(records)==24
+assert len(records)==(1 if PHASE else 6 if FUE else 24)
 from collections import Counter
 refusals=Counter((x.get('origin'),x.get('pathDigest')) if isinstance(x,dict) else ('other',x)
                  for r in records for x in r.get('blocked',[]))
 print('D9B_BEFORE_BLOCKED',json.dumps([dict(origin=k[0],pathDigest=k[1],count=v) for k,v in refusals.items()]),flush=True)
 assert all(r['verdict']=='PASS' for r in records), (sum(r['verdict']=='PASS' for r in records),len(records))
-print('D9B_BEFORE_PASS',SOURCE,ENGINE,len(records),flush=True)
+print('D9B_PHASE_ORACLE_PASS' if PHASE else 'D9B_BEFORE_PASS',SOURCE,ENGINE,len(records),flush=True)

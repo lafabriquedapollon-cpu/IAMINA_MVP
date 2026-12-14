@@ -155,6 +155,7 @@ class _FoodPortionCardState extends State<_FoodPortionCard> {
           Text(
             widget.foodLabel,
             style: TextStyle(
+              fontFamilyFallback: kMealVisualFontFallbacks,
               color: AminaTheme.textPrimary(context),
               fontSize: 13,
               fontWeight: FontWeight.w700,

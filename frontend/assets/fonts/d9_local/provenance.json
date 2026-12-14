@@ -1,0 +1,29 @@
+{
+  "license": "OFL-1.1",
+  "license_source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notocoloremoji/OFL.txt",
+  "license_sha256": "ac564676d10054a8445923dfc2dfb13c042d97888bd27c1b6ec6dfe89a9d8d62",
+  "flutter_registry_sha256": "943175bcbce99ea2655d021008fa75dbcced31e5ee207203bada3d133e46e887",
+  "fonts": [
+    {
+      "file": "emoji0.woff2",
+      "family": "Noto Color Emoji 0",
+      "source": "https://fonts.gstatic.com/s/notocoloremoji/v32/Yq6P-KqIXTD0t4D9z1ESnKM3-HpFabsE4tq3luCC7p-aXxcn.0.woff2",
+      "sha256": "928e12b560823ba9fe0de01abbdbf35c40fb4c4f27700d4b27b884240df84e1a",
+      "bytes": 709292
+    },
+    {
+      "file": "emoji6.woff2",
+      "family": "Noto Color Emoji 6",
+      "source": "https://fonts.gstatic.com/s/notocoloremoji/v32/Yq6P-KqIXTD0t4D9z1ESnKM3-HpFabsE4tq3luCC7p-aXxcn.6.woff2",
+      "sha256": "1880e91255718a7d7b4587a5525bc46b2e37b32d788850f09cc1bdf2ffd74851",
+      "bytes": 120752
+    },
+    {
+      "file": "emoji7.woff2",
+      "family": "Noto Color Emoji 7",
+      "source": "https://fonts.gstatic.com/s/notocoloremoji/v32/Yq6P-KqIXTD0t4D9z1ESnKM3-HpFabsE4tq3luCC7p-aXxcn.7.woff2",
+      "sha256": "ff36706720fd0d853059b1025d7d0928fa71d9eba8fd2a4afe86191fc3657eef",
+      "bytes": 205180
+    }
+  ]
+}

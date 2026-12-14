@@ -89,6 +89,11 @@ source = bootstrap.read_text(encoding="utf-8")
 old = "_flutter.loader.load();"
 assert source.count(old) == 1
 source = source.replace(old, '_flutter.loader.load({config:{fontFallbackBaseUrl:"./qa-font-fallback/"}});')
+if os.environ.get("D9B_PHASE") == "1":
+    # Preserve the Apple CPU rasterizer and stage its fallback locally too.
+    apple = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
+    assert source.count(apple) == 1
+    source = source.replace(apple, '_flutter.loader.load({config: {canvasKitForceCpuOnly: true,fontFallbackBaseUrl:"./qa-font-fallback/"}});')
 bootstrap.write_text(source, encoding="utf-8")
 PROOF.mkdir(exist_ok=True)
 receipt = {
