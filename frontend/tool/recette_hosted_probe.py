@@ -73,7 +73,7 @@ def rows(page):
     return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
 
 def run_case(browser, name, url, locale, fn):
-    external, requests, errors, denied, console = [], [], [], [], []
+    external, requests, errors, denied, console, font_errors, missing = [], [], [], [], [], [], []
     ctx = browser.new_context(viewport={"width":390,"height":844},
         locale=locale, service_workers="allow")
     def guard(route):
@@ -101,6 +101,7 @@ def run_case(browser, name, url, locale, fn):
             return
         p = (root / (u.path.lstrip("/") or "index.html")).resolve()
         if not p.is_relative_to(root) or not p.is_file():
+            missing.append(u.path)
             route.fulfill(status=404, headers=headers, body="Not found")
             return
         mime = "application/wasm" if p.suffix == ".wasm" else (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
@@ -108,20 +109,27 @@ def run_case(browser, name, url, locale, fn):
     ctx.route("**/*",guard)
     page = ctx.new_page()
     page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
-    page.on("console",lambda msg:console.append(msg.text[:500]) if msg.type in ("error","warning") and len(console)<30 else None)
+    def capture_console(msg):
+        text = msg.text
+        if msg.type in ("error","warning") and len(console)<30:
+            console.append(text[:500])
+        if ("fonts.gstatic.com" in text or "Failed to load font" in text or
+                "engine-font-fallback/" in text and msg.type == "error"):
+            font_errors.append(text[:700])
+    page.on("console",capture_console)
     record={"case":name,"status":"FAIL"}
     try:
         response=page.goto(url,wait_until="domcontentloaded",timeout=30000)
         assert response and response.status == 200
         record["state"]=fn(page,requests)
-        assert not external and not errors and not denied,(external,errors,denied)
+        assert not external and not errors and not denied and not font_errors and not missing,(external,errors,denied,font_errors,missing)
         record["status"]="PASS"
     except Exception as exc:
         record["error"]=str(exc)[:1500]
         with contextlib.suppress(Exception):
             page.screenshot(path=str(proof/(name+"-failure.png")))
     finally:
-        record.update(external=external,errors=errors,requests=requests,denied=denied,console=console)
+        record.update(external=external,errors=errors,requests=requests,denied=denied,console=console,font_errors=font_errors,missing=missing)
         results.append(record)
         ctx.close()
         print(name,record["status"],json.dumps(record,ensure_ascii=False),flush=True)
