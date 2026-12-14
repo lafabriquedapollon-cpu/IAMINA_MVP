@@ -1,3 +1,4 @@
+# Fresh execution after owner environment variable correction; all release guards unchanged.
 name: IAMINA protected Safari diagnostic stage (D9 pinned, no promotion)
 on:
   push:
