@@ -18,8 +18,6 @@ jobs:
     env:
       EXPECTED_SHA: ${{ github.sha }}
       RECETTE_ENGINE: ${{ matrix.engine }}
-      RECETTE_WEB: ${{ runner.temp }}/recette-web
-      RECETTE_PROOF: ${{ runner.temp }}/recette-proof
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -35,6 +33,9 @@ jobs:
           for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
               assert json.load(open(name))['git']['deploymentEnabled'] is False, name
           PY
+          export RECETTE_WEB="$RUNNER_TEMP/recette-web"
+          export RECETTE_PROOF="$RUNNER_TEMP/recette-proof"
+          printf 'RECETTE_WEB=%s\nRECETTE_PROOF=%s\n' "$RECETTE_WEB" "$RECETTE_PROOF" >> "$GITHUB_ENV"
           mkdir -p "$RECETTE_PROOF"
           echo "SOURCE_SHA=$EXPECTED_SHA" | tee "$RECETTE_PROOF/source.txt"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
