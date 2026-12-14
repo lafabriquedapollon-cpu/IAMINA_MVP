@@ -20,7 +20,7 @@ jobs:
     env:
       EXPECTED_SHA: ${{ github.sha }}
       RECETTE_ENGINE: ${{ matrix.engine }}
-      RECETTE_CASES: ${{ contains(github.event.head_commit.message, '[refusal-only]') && 'refusal-only' || 'all' }}
+      RECETTE_CASES: ${{ contains(github.event.head_commit.message, '[refusal-only]') && 'bootstrap-refusal' || 'all' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -73,6 +73,42 @@ jobs:
           test -s "$RECETTE_WEB/assets/assets/images/iamina_logo_horizontal.png"
           test -s "$RECETTE_WEB/sqlite3.wasm"
           git diff --exit-code -- pubspec.lock
+          # Modify ONLY the ephemeral diagnostic output. Keep the Dart guard
+          # as defense in depth, including direct requests for the JS bundle.
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path(os.environ["RECETTE_WEB"]) / "index.html"
+          source = p.read_text()
+          lock = '<script src="iamina_app_lock.js"></script>'
+          boot = '<script src="flutter_bootstrap.js" async></script>'
+          assert source.count(lock) == source.count(boot) == 1
+          assert source.index(lock) < source.index(boot)
+          assert source.count('<body>') == 1
+          source = source.replace(lock, '').replace(boot, '')
+          gate = """<div id="recette-refusal" role="alert" style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;color:#000;font:16px sans-serif"><span id="recette-refusal-label">RECETTE_REFUSEE</span></div>
+          <script>
+          (() => {
+            const query = new URLSearchParams(location.search);
+            const audit = query.getAll('audit');
+            if (location.protocol !== 'http:' || location.hostname !== '127.0.0.1' ||
+                audit.length !== 1 || audit[0] !== 'visual-cert') return;
+            const refusal = document.getElementById('recette-refusal');
+            const lock = document.createElement('script');
+            lock.src = 'iamina_app_lock.js';
+            lock.onload = () => {
+              const boot = document.createElement('script');
+              boot.src = 'flutter_bootstrap.js';
+              refusal.remove();
+              document.body.appendChild(boot);
+            };
+            document.body.appendChild(lock);
+          })();
+          </script>"""
+          source = source.replace('<body>', '<body>\n' + gate, 1)
+          source = source.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">', 1)
+          p.write_text(source)
+          PY
           (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
