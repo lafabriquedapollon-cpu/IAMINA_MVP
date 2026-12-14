@@ -97,8 +97,26 @@ external set _refusal(JSFunction callback);
 
 void _refused() {
   final label = GlobalKey();
-  runApp(MaterialApp(
-    home: Scaffold(body: Center(child: Text('RECETTE_REFUSEE', key: label))),
+  // A refusal must render without resolving an untrusted browser locale,
+  // initializing MaterialApp, or constructing any patient-facing services.
+  runApp(Directionality(
+    textDirection: TextDirection.ltr,
+    child: ColoredBox(
+      color: Colors.white,
+      child: Center(
+        child: Text(
+          'RECETTE_REFUSEE',
+          key: label,
+          locale: const Locale('fr'),
+          style: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 16,
+            color: Colors.black,
+            locale: Locale('fr'),
+          ),
+        ),
+      ),
+    ),
   ));
   _refusal = (() {
     final context = label.currentContext;
