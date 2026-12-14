@@ -72,12 +72,23 @@ class FoodCategoryRail extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     // The horizontally scrollable rail does not truncate a full chip label.
     // Measure text at the actual locale and scale before fixing its height.
-    double textHeight(String value, double size, FontWeight weight, {bool pictogram = false}) {
+    double textHeight(
+      String value,
+      double size,
+      FontWeight weight, {
+      bool pictogram = false,
+    }) {
       final painter = TextPainter(
-        text: TextSpan(text: value, style: inherited.merge(
-          TextStyle(fontSize: size, fontWeight: weight,
-            fontFamilyFallback: pictogram ? kMealVisualFontFallbacks : null),
-        )),
+        text: TextSpan(
+          text: value,
+          style: inherited.merge(
+            TextStyle(
+              fontSize: size,
+              fontWeight: weight,
+              fontFamilyFallback: pictogram ? kMealVisualFontFallbacks : null,
+            ),
+          ),
+        ),
         textDirection: Directionality.of(context),
         textScaler: scaler,
         locale: locale,
@@ -89,85 +100,140 @@ class FoodCategoryRail extends StatelessWidget {
 
     var contentHeight = math.max(
       textHeight(_allLabel(locale), 12, FontWeight.w700),
-      textHeight('✦', 15, inherited.fontWeight ?? FontWeight.w400, pictogram: true),
+      textHeight(
+        '✦',
+        15,
+        inherited.fontWeight ?? FontWeight.w400,
+        pictogram: true,
+      ),
     );
     for (final category in primaryCategories) {
-      contentHeight = math.max(contentHeight, math.max(
-        textHeight(mealFoodCategoryLabel(category, locale), 12, FontWeight.w700),
-        textHeight(_visual(category), 15, inherited.fontWeight ?? FontWeight.w400, pictogram: true),
-      ));
+      contentHeight = math.max(
+        contentHeight,
+        math.max(
+          textHeight(
+            mealFoodCategoryLabel(category, locale),
+            12,
+            FontWeight.w700,
+          ),
+          textHeight(
+            _visual(category),
+            15,
+            inherited.fontWeight ?? FontWeight.w400,
+            pictogram: true,
+          ),
+        ),
+      );
     }
     final railHeight = math.max(48.0, contentHeight + 12).ceilToDouble();
 
     return SizedBox(
       height: railHeight,
-      child: ListView.separated(
+      child: SingleChildScrollView(
         key: const Key('meal-category-rail'),
         scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.zero,
-        itemCount: primaryCategories.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final category = index == 0 ? null : primaryCategories[index - 1];
-          final active = category == null
-              ? (allSelected || selected == null)
-              : selected == category;
-          final label = category == null
-              ? _allLabel(locale)
-              : mealFoodCategoryLabel(category, locale);
-          final visual = category == null ? '✦' : _visual(category);
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (
+                var index = 0;
+                index <= primaryCategories.length;
+                index++
+              ) ...[
+                if (index > 0) const SizedBox(width: 8),
+                FocusTraversalOrder(
+                  order: NumericFocusOrder(index.toDouble()),
+                  child: Builder(
+                    builder: (context) {
+                      final category = index == 0
+                          ? null
+                          : primaryCategories[index - 1];
+                      final active = category == null
+                          ? (allSelected || selected == null)
+                          : selected == category;
+                      final label = category == null
+                          ? _allLabel(locale)
+                          : mealFoodCategoryLabel(category, locale);
+                      final visual = category == null ? '✦' : _visual(category);
 
-          return Semantics(
-            button: true,
-            selected: active,
-            label: label,
-            child: Material(
-              color: active ? accent : AminaTheme.surface(context),
-              shape: StadiumBorder(
-                side: BorderSide(
-                  color: active ? accent : AminaTheme.divider(context),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: Key(
-                  category == null
-                      ? 'meal-category-all'
-                      : 'meal-category-${category.name}',
-                ),
-                onTap: () => onChanged(category),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      ExcludeSemantics(
-                        child: Text(
-                          visual,
-                          style: const TextStyle(fontSize: 15, fontFamilyFallback: kMealVisualFontFallbacks),
+                      return Semantics(
+                        button: true,
+                        selected: active,
+                        child: Material(
+                          color: active ? accent : AminaTheme.surface(context),
+                          shape: StadiumBorder(
+                            side: BorderSide(
+                              color: active
+                                  ? accent
+                                  : AminaTheme.divider(context),
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            key: Key(
+                              category == null
+                                  ? 'meal-category-all'
+                                  : 'meal-category-${category.name}',
+                            ),
+                            onFocusChange: (focused) {
+                              if (focused) {
+                                // Keep the entire focused chip visible in both LTR and RTL.
+                                // The rail is bounded (16 items), so every chip is mounted.
+                                Scrollable.ensureVisible(
+                                  context,
+                                  alignment: 0.5,
+                                );
+                              }
+                            },
+                            onTap: () => onChanged(category),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  ExcludeSemantics(
+                                    child: Text(
+                                      visual,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontFamilyFallback:
+                                            kMealVisualFontFallbacks,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    label,
+                                    key: Key(
+                                      'meal-category-label-${category?.name ?? 'all'}',
+                                    ),
+                                    style: TextStyle(
+                                      color: active
+                                          ? selectedText
+                                          : AminaTheme.textPrimary(context),
+                                      fontSize: 12,
+                                      fontWeight: active
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 7),
-                      Text(
-                        label,
-                        key: Key('meal-category-label-${category?.name ?? 'all'}'),
-                        style: TextStyle(
-                          color: active
-                              ? selectedText
-                              : AminaTheme.textPrimary(context),
-                          fontSize: 12,
-                          fontWeight: active
-                              ? FontWeight.w700
-                              : FontWeight.w600,
-                        ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
                 ),
-              ),
-            ),
-          );
-        },
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
