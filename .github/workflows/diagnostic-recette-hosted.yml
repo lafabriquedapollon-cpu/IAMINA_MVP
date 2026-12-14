@@ -122,10 +122,55 @@ jobs:
           }
           Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers,sort_keys=True))
           PY
-          (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
+      - name: Reuse pinned D1 and D9 local fallback fonts - no runtime downloads
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
+          python scripts/prepare_d1_runtime_fonts.py "$RECETTE_WEB" frontend/assets/fonts
+          python - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          proof = Path(os.environ["RECETTE_PROOF"])
+          fallback = root / "assets/engine-font-fallback"
+          source = Path("frontend/assets/fonts/d9_local")
+          provenance = json.loads((source / "provenance.json").read_text())
+          assert provenance["license"] == "OFL-1.1"
+          assert hashlib.sha256((source / "OFL.txt").read_bytes()).hexdigest() == provenance["license_sha256"]
+          assert {f["file"] for f in provenance["fonts"]} == {"emoji0.woff2","emoji6.woff2","emoji7.woff2"}
+          fonts = []
+          for item in provenance["fonts"]:
+              prefix = "https://fonts.gstatic.com/s/"
+              assert item["source"].startswith(prefix)
+              relative = item["source"][len(prefix):]
+              assert relative.startswith("notocoloremoji/v32/") and relative.endswith(".woff2")
+              src = source / item["file"]
+              data = src.read_bytes()
+              assert data[:4] == b"wOF2" and len(data) == item["bytes"]
+              assert hashlib.sha256(data).hexdigest() == item["sha256"]
+              dst = fallback / relative
+              assert dst.resolve().is_relative_to(fallback.resolve())
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_bytes(data)
+              shutil.copyfile(source / "OFL.txt", dst.parent / "OFL.txt")
+              fonts.append({"path":str(dst.relative_to(root)), "sha256":item["sha256"]})
+          p = root / "flutter_bootstrap.js"
+          js = p.read_text()
+          local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
+          old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
+          assert js.count(old) == 1 and js.count(local) == 1
+          js = js.replace(old, "_flutter.loader.load({config: {canvasKitForceCpuOnly: true,"+local+"}});")
+          assert js.count(local) == 2
+          p.write_text(js)
+          receipt = {"emoji":fonts,"bootstrap_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
+                     "source_sha":os.environ["EXPECTED_SHA"]}
+          (proof / "font-preparation.json").write_text(json.dumps(receipt,indent=2))
+          print("RECETTE_LOCAL_FONTS_READY",json.dumps(receipt),flush=True)
+          PY
+          (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
       - name: Test real UI and D9 meal under simulated HTTPS, with network isolation
         run: |
           set -euo pipefail
