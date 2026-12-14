@@ -252,6 +252,7 @@ Future<void> main() async {
       final screens = <String>{};
       final logos = <String>{};
       final keys = <String>{};
+      final boxes = <String, List<double>>{};
       void inspect(Element element) {
         final w = element.widget;
         if (w is MainShell) screens.add('shell');
@@ -269,12 +270,21 @@ Future<void> main() async {
           if (name.contains('iamina_logo')) logos.add(name);
         }
         final key = w.key;
-        if (key is ValueKey<String>) keys.add(key.value);
+        if (key is ValueKey<String>) {
+          keys.add(key.value);
+          final render = element.findRenderObject();
+          if (render is RenderBox && render.attached && render.hasSize) {
+            final pos = render.localToGlobal(Offset.zero);
+            if (pos.dx.isFinite && pos.dy.isFinite) {
+              boxes[key.value] = [pos.dx, pos.dy, render.size.width, render.size.height];
+            }
+          }
+        }
         element.visitChildren(inspect);
       }
       root.currentContext?.visitChildElements(inspect);
       return jsonEncode({
-        'screens': screens.toList(), 'logos': logos.toList(), 'keys': keys.toList(),
+        'screens': screens.toList(), 'logos': logos.toList(), 'keys': keys.toList(), 'boxes': boxes,
         'route': router.routeInformationProvider.value.uri.path,
         'locale': locale.locale.languageCode, 'syntheticDb': db.isSyntheticTestVault,
         'audit': auth.isAuditSession, 'remote': auth.hasRemoteApiCredential,
@@ -285,10 +295,10 @@ Future<void> main() async {
     }).toJS;
     Future<JSString> readRows() async {
       final rows = await db.getRecentLogs(limit: 1000);
-      return jsonEncode({'count': rows.length, 'withMeal': rows.where((r) =>
-        r.mealItemsJson != null && r.mealItemsJson!.isNotEmpty).length,
+      return jsonEncode({'count': rows.length, 'lastGlucose': rows.isEmpty ? null : rows.first.bloodSugar, 'withMeal': rows.where((r) =>
+        r.mealItemsJson != null && r.mealItemsJson!.isNotEmpty && r.mealItemsJson != '[]').length,
         'withPortions': rows.where((r) =>
-          r.mealPortionsJson != null && r.mealPortionsJson!.isNotEmpty).length,
+          r.mealPortionsJson != null && r.mealPortionsJson!.isNotEmpty && r.mealPortionsJson != '[]').length,
       }).toJS;
     }
     _rows = (() => readRows().toJS).toJS;
