@@ -1,0 +1,178 @@
+"""Qualify the exact synthetic candidate under a simulated HTTPS origin.
+All requests are fulfilled locally or blocked. This is not Vercel evidence."""
+import contextlib
+import io
+import json
+import mimetypes
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+root = Path(os.environ["RECETTE_WEB"]).resolve()
+proof = Path(os.environ["RECETTE_PROOF"])
+proof.mkdir(parents=True, exist_ok=True)
+engine = os.environ["RECETTE_ENGINE"]
+origin = os.environ["RECETTE_ORIGIN"]
+headers = json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
+results = []
+routes = [
+    ("/dashboard", "dashboard"), ("/journal", "journal"),
+    ("/summary", "reports"), ("/settings", "settings"),
+    ("/ajouter?focus=meal", "add"), ("/onboarding", "onboarding"),
+    ("/companion", "companion"), ("/companion/chat", "unavailable"),
+    ("/importer", "unavailable"), ("/cgm", "unavailable"),
+    ("/login", "unavailable"),
+]
+
+def state(page):
+    return page.evaluate("JSON.parse(window.iaminaHostedState())")
+
+def wait_screen(page, name):
+    page.wait_for_function(
+        """name => typeof window.iaminaHostedState === 'function' &&
+        JSON.parse(window.iaminaHostedState()).screens.includes(name)""",
+        arg=name, timeout=45000)
+    page.wait_for_timeout(600)
+    return state(page)
+
+def assert_safe(s):
+    assert s["syntheticDb"] and not s["audit"] and not s["remote"], s
+    assert not s["clinicalTransport"] and not s["realUnlock"], s
+    assert not s["authRequests"] and not s["errors"], s
+
+def snap(page, name):
+    data = page.screenshot(path=str(proof / (name + ".png")))
+    assert len(Image.open(io.BytesIO(data)).convert("RGB").resize((100,100)).getcolors(10001) or []) >= 12
+
+def click_key(page, key):
+    page.wait_for_function(
+        "key => !!JSON.parse(window.iaminaHostedState()).boxes[key]", arg=key, timeout=12000)
+    for _ in range(16):
+        x,y,w,h = state(page)["boxes"][key]
+        cx,cy = x+w/2,y+h/2
+        if 4 < cx < 386 and 50 < cy < 775:
+            page.mouse.click(cx,cy)
+            page.wait_for_timeout(300)
+            return
+        page.mouse.move(195, 410)
+        page.mouse.wheel(0, 430 if cy > 775 else -430)
+        page.wait_for_timeout(300)
+    raise AssertionError("Control not visible: " + key)
+
+def fill_key(page, key, text):
+    click_key(page,key)
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text(text)
+    page.wait_for_timeout(300)
+
+def rows(page):
+    return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
+
+def run_case(browser, name, url, locale, fn):
+    external, requests, errors, denied = [], [], [], []
+    ctx = browser.new_context(viewport={"width":390,"height":844},
+        locale=locale, service_workers="allow")
+    def guard(route):
+        u = urlsplit(route.request.url)
+        host_origin = u.scheme + "://" + u.netloc
+        requests.append(u.path)
+        if host_origin not in (origin, "https://recette-refused.invalid"):
+            external.append(u.hostname)
+            route.abort()
+            return
+        if route.request.method not in ("GET", "HEAD") or u.path.startswith(("/api","/auth")):
+            denied.append(u.path)
+            route.fulfill(status=403, headers=headers, body="Denied")
+            return
+        p = (root / (u.path.lstrip("/") or "index.html")).resolve()
+        if not p.is_relative_to(root) or not p.is_file():
+            route.fulfill(status=404, headers=headers, body="Not found")
+            return
+        mime = "application/wasm" if p.suffix == ".wasm" else (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
+        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=p.read_bytes())
+    ctx.route("**/*",guard)
+    page = ctx.new_page()
+    page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
+    record={"case":name,"status":"FAIL"}
+    try:
+        response=page.goto(url,wait_until="domcontentloaded",timeout=30000)
+        assert response and response.status == 200
+        record["state"]=fn(page,requests)
+        assert not external and not errors and not denied,(external,errors,denied)
+        record["status"]="PASS"
+    except Exception as exc:
+        record["error"]=str(exc)[:1500]
+        with contextlib.suppress(Exception):
+            page.screenshot(path=str(proof/(name+"-failure.png")))
+    finally:
+        record.update(external=external,errors=errors,requests=requests,denied=denied)
+        results.append(record)
+        ctx.close()
+        print(name,record["status"],json.dumps(record,ensure_ascii=False),flush=True)
+
+def route_check(expected,language,path,name):
+    def f(page,requests):
+        s=wait_screen(page,expected)
+        assert_safe(s)
+        assert s["locale"] == language and s["route"] == path.split("?")[0],s
+        if expected=="dashboard":
+            assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s
+        if expected=="add":
+            assert "meal-section" in s["keys"],s
+            assert s["mealSynthetic"],s
+        snap(page,name)
+        return s
+    return f
+
+def refuse(page,requests):
+    label=page.locator("#recette-refusal-label")
+    label.wait_for(state="visible",timeout=10000)
+    assert label.inner_text()=="RECETTE_REFUSEE"
+    page.wait_for_timeout(700)
+    assert page.evaluate("typeof window.iaminaHostedState")=="undefined"
+    assert not [p for p in requests if p.endswith((".js",".wasm"))],requests
+    return {"refused":True}
+
+def meal_flow(page,requests):
+    s=wait_screen(page,"add")
+    assert_safe(s)
+    assert s["mealSynthetic"],s
+    before=rows(page)
+    assert before["count"]==63,before
+    fill_key(page,"glucose-input","137")
+    for query,food in (("pomme","apple"),("banane","banana")):
+        fill_key(page,"meal-food-search",query)
+        click_key(page,"meal-search-"+food)
+    for food in ("apple","banana"):
+        fill_key(page,"nutrition-grams-"+food,"100")
+    click_key(page,"save-log-button")
+    page.wait_for_function("JSON.parse(window.iaminaHostedState()).keys.includes('post-save-receipt')",timeout=12000)
+    after=rows(page)
+    assert after["count"]==64 and after["lastGlucose"]==137 and after["withMeal"]==1 and after["withPortions"]==1,after
+    click_key(page,"post-save-view-journal")
+    assert_safe(wait_screen(page,"journal"))
+    snap(page,engine+"-meal-saved")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("typeof window.iaminaHostedRows === 'function'",timeout=45000)
+    assert rows(page)["count"]==63,"Memory reset failed"
+    return {"before":before,"after":after,"reload":rows(page)}
+
+try:
+    with sync_playwright() as pw:
+        browser=getattr(pw,engine).launch(headless=True)
+        for lang in ("fr","ar"):
+            for path,expected in routes:
+                name=engine+"-"+lang+"-"+path.replace("/","_").replace("?","_")
+                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#"+path,
+                    lang+"-MA",route_check(expected,lang,path,name))
+        run_case(browser,engine+"-meal-save-reset",origin+"/?recette=synthetic&lang=fr#/ajouter?focus=meal","fr-MA",meal_flow)
+        for idx,url in enumerate((origin+"/",origin+"/?recette=synthetic&recette=synthetic",
+                "https://recette-refused.invalid/?recette=synthetic")):
+            run_case(browser,engine+"-deny-"+str(idx),url,"fr-MA",refuse)
+        browser.close()
+finally:
+    (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
+assert len(results)==26 and all(r["status"]=="PASS" for r in results),results
+print("HOSTED_SYNTHETIC_QUALIFICATION_PASS",engine,len(results),flush=True)
