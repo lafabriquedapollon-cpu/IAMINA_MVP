@@ -18,7 +18,7 @@ proof = pathlib.Path(os.environ["RECETTE_PROOF"]).resolve()
 proof.mkdir(parents=True, exist_ok=True)
 engine = os.environ["RECETTE_ENGINE"]
 mode = os.environ.get("RECETTE_CASES", "all")
-assert mode in ("all", "refusal-only")
+assert mode in ("all", "refusal-only", "bootstrap-refusal")
 CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; "
        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; "
@@ -90,8 +90,8 @@ def audit_state(page, expected, locale, path):
 try:
     with sync_playwright() as playwright:
         browser = getattr(playwright, engine).launch(headless=True)
-        for locale in (("fr", "ar") if mode == "all" else ()):
-            for route, name in routes:
+        for locale in (("fr", "ar") if mode in ("all", "bootstrap-refusal") else ()):
+            for route, name in (routes if mode == "all" else routes[:1]):
                 case = f"{engine}-{locale}-{name}"
                 ctx = browser.new_context(
                     viewport={"width": 390, "height": 844},
@@ -151,15 +151,20 @@ try:
                 response = page.goto(origin + "/", wait_until="domcontentloaded", timeout=30000)
                 assert response and response.status == 200
                 record["navigator"] = page.evaluate("({language: navigator.language, languages: Array.from(navigator.languages)})")
-                page.wait_for_function("""() => typeof window.iaminaRecetteRefusal === 'function' &&
-                  JSON.parse(window.iaminaRecetteRefusal()).text === 'RECETTE_REFUSEE'""", timeout=45000)
+                label = page.locator("#recette-refusal-label")
+                label.wait_for(state="visible", timeout=10000)
+                assert label.inner_text() == "RECETTE_REFUSEE"
+                state = label.evaluate("""el => {
+                  const r = el.getBoundingClientRect();
+                  return {text:el.textContent,x:r.x,y:r.y,width:r.width,height:r.height};
+                }""")
                 page.wait_for_timeout(800)
-                state = page.evaluate("JSON.parse(window.iaminaRecetteRefusal())")
                 record["refusal_widget"] = state
                 assert state["text"] == "RECETTE_REFUSEE"
                 x, y, w, h = [state[key] for key in ("x", "y", "width", "height")]
                 assert w > 0 and h > 0 and x >= 0 and y >= 0 and x+w <= 390 and y+h <= 844, state
                 assert page.evaluate("typeof window.iaminaRecetteRead") == "undefined"
+                assert page.evaluate("typeof window.iaminaRecetteRefusal") == "undefined"
                 data = page.screenshot(path=str(proof / (record["case"] + ".png")))
                 image = Image.open(io.BytesIO(data)).convert("L")
                 crop = image.crop((int(x), int(y), int(x+w+1), int(y+h+1)))
@@ -168,7 +173,7 @@ try:
                 record["refusal_pixels"] = {"dark": dark, "light": light}
                 assert dark >= 10 and light >= 10, "refusal text area has no visible contrast"
                 forbidden = [p for p in requests if p.startswith(("/api", "/auth")) or
-                             p.endswith(("sqlite3.wasm", "drift_worker.js"))]
+                             p.endswith(("sqlite3.wasm", "drift_worker.js", "flutter_bootstrap.js", "main.dart.js", "iamina_app_lock.js", "iamina_service_worker.js")) or p.startswith("/canvaskit/")]
                 assert not external and not errors and not api_hits and not forbidden, (external, errors, api_hits, forbidden)
                 record["status"] = "PASS"
             except Exception as exc:
@@ -188,6 +193,6 @@ finally:
     (proof / "matrix.json").write_text(json.dumps(
         {"engine": engine, "api_hits": api_hits, "cases": results},
         indent=2, ensure_ascii=False))
-expected_count = 3 if mode == "refusal-only" else 17
+expected_count = {"refusal-only": 3, "bootstrap-refusal": 5, "all": 17}[mode]
 assert len(results) == expected_count and all(r["status"] == "PASS" for r in results) and not api_hits, results
-print("RECETTE_LOCAL_REFUSAL_PASS" if mode == "refusal-only" else "RECETTE_LOCAL_REAL_UI_PASS", engine, len(results), flush=True)
+print("RECETTE_LOCAL_BOOTSTRAP_REFUSAL_PASS" if mode == "bootstrap-refusal" else ("RECETTE_LOCAL_REFUSAL_PASS" if mode == "refusal-only" else "RECETTE_LOCAL_REAL_UI_PASS"), engine, len(results), flush=True)
