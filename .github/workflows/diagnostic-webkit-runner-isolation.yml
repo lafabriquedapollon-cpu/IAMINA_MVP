@@ -1,0 +1,256 @@
+name: WebKit runner isolation comparison (no deploy)
+on:
+  push:
+    branches: [diagnostic/webkit-runner-isolation-20261214]
+permissions:
+  contents: read
+jobs:
+  compare-runners:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        trial: [1, 2]
+        arm: [shared, headless-only, headed-only]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: "true"
+      CI: "true"
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+      - name: Attest source and install pinned Flutter SDK
+        env:
+          EXPECTED_SHA: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Resolve exact locked dependencies
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+      - name: Analyze Flutter
+        run: flutter analyze --no-fatal-infos --no-pub
+      - name: Targeted synthetic Flutter VM regressions
+        run: |
+          flutter test --no-pub --reporter expanded \
+            test/data/drift/patient_vault_scope_test.dart \
+            test/data/drift/patient_vault_profile_write_isolation_test.dart \
+            test/services/patient_vault_session_controller_test.dart \
+            test/services/sync_service_test.dart \
+            test/local_device_enrollment_ui_contract_test.dart
+
+      - name: D9 local meal glyphs and synthetic journal regressions
+        run: |
+          set -euo pipefail
+          if test -f tool/d9_meal_font_contract.py; then
+            python3 tool/d9_meal_font_contract.py
+            flutter test --no-pub --reporter expanded \
+              test/features/meal_capture_panel_test.dart \
+              test/features/meal_capture_panel_browse_test.dart \
+              test/features/meal_habits_card_test.dart \
+              test/features/food_category_rail_test.dart \
+              test/features/food_pictogram_test.dart \
+              test/features/d4_a_save_once_test.dart
+          else
+            # Older branches do not contain this contract or its asset set.
+            test ! -e assets/fonts/d9_local
+          fi
+
+      - name: D3 consent intent UI and scope retirement, without transport activation
+        run: |
+          set -euo pipefail
+          test "$(git hash-object lib/services/api_client.dart)" = 9b17d025ca73bf46ae29640436a70fb3ad889e9b
+          test "$(git hash-object lib/services/patient_vault_app_host.dart)" = 1c7189b5d9d1687f757013fdc215b4965c5b4897
+          test "$(git hash-object ../backend/amina/settings.py)" = 5b23a5e11ed1f8e54a4e1f3f3a32ac9db9f38d22
+          flutter test --no-pub --reporter expanded test/features/profile/d3_feature_intents_screen_test.dart test/features/profile/d3_profile_preferences_tile_test.dart test/services/d30_local_only_pilot_transport_test.dart
+
+      - name: Build Web without deployment or CDN
+        run: flutter build web --release --no-pub --no-web-resources-cdn --dart-define=API_BASE_URL=http://127.0.0.1:8000
+      - name: Verify PWA files
+        run: |
+          set -euo pipefail
+          for f in index.html manifest.json flutter_bootstrap.js main.dart.js iamina_service_worker.js sqlite3.wasm drift_worker.js; do
+            test -s "build/web/$f"
+          done
+          echo R2_FLUTTER_BUILD_PASS
+
+
+      - name: Attest compiled build and generated localization drift
+        working-directory: .
+        env:
+          EXPECTED_SHA: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/r2-build-attestation"
+          cat > "$RUNNER_TEMP/r2-build-attest.py" <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          proof = Path(os.environ["RUNNER_TEMP"]) / "r2-build-attestation"
+          expected = os.environ["EXPECTED_SHA"]
+          assert git("rev-parse", "HEAD").decode().strip() == expected
+          allowed = {"frontend/lib/l10n/app_localizations" + suffix + ".dart"
+                     for suffix in ("", "_ar", "_en", "_fr")}
+          changed = sorted(filter(None, git("diff", "HEAD", "--name-only", "-z", "--", "frontend").decode().split("\0")))
+          untracked = sorted(filter(None, git("ls-files", "--others", "--exclude-standard", "-z", "--", "frontend").decode().split("\0")))
+          diff = git("diff", "--binary", "HEAD", "--", "frontend")
+          unexpected = sorted(set(changed) - allowed)
+          # Preserve only metadata for unexpected source changes, not file contents.
+          untracked_hashes = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+                              for p in untracked if Path(p).is_file() and not Path(p).is_symlink()}
+          web = Path("frontend/build/web")
+          files = sorted(p for p in web.rglob("*") if p.is_file())
+          assert files and (web/"main.dart.js").is_file()
+          manifest = {p.relative_to(web).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          receipt = dict(source_sha=expected, changed_paths=changed,
+                         unexpected_paths=unexpected, untracked_paths=untracked,
+                         untracked_sha256=untracked_hashes,
+                         provenance_gate="FAIL" if unexpected or untracked else "PASS",
+                         diff_sha256=hashlib.sha256(diff).hexdigest(),
+                         build_files=manifest)
+          mode = sys.argv[1]
+          if mode == "record":
+              (proof/"generated-localization.diff").write_bytes(
+                  git("diff", "--binary", "HEAD", "--", *sorted(allowed)))
+              (proof/"manifest.json").write_text(json.dumps(receipt,sort_keys=True,indent=2))
+          elif mode in ("verify", "policy"):
+              assert receipt == json.loads((proof/"manifest.json").read_text()), "Build or generated-source drift between browser tests"
+          else:
+              raise AssertionError("Unknown attestation mode")
+          print("R2_BUILD_ATTESTATION", mode, len(files), "files",
+                "provenance", receipt["provenance_gate"],
+                "unexpected_count", len(unexpected), "untracked_count", len(untracked), flush=True)
+          if mode == "policy":
+              assert receipt["provenance_gate"] == "PASS", "Unexpected frontend drift; see retained manifest"
+          PY
+          python3 "$RUNNER_TEMP/r2-build-attest.py" record
+      - name: Install pinned Playwright Chromium and WebKit
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/r2-browser-venv"
+          "$RUNNER_TEMP/r2-browser-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/r2-browser-venv/bin/python" -m playwright install --with-deps chromium webkit
+      - name: Extract unchanged baseline harness and prepare observations
+        id: prepare
+        working-directory: .
+        env:
+          EXPECTED_SHA: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 "$RUNNER_TEMP/r2-build-attest.py" verify
+          mkdir -p "$RUNNER_TEMP/r2-runner-observations"
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import textwrap
+          from pathlib import Path
+          workflow = Path(".github/workflows/rehome-smoke.yml").read_text()
+          marker = '"$RUNNER_TEMP/r2-browser-venv/bin/python" - ' + "<<'PY'\n"
+          assert workflow.count(marker) == 1
+          script = textwrap.dedent(workflow.split(marker,1)[1].split("\n          PY",1)[0])
+          compile(script, "<r2-exact-browser>", "exec")
+          path = Path(os.environ["RUNNER_TEMP"]) / "r2-exact-browser.py"
+          path.write_text(script)
+          print("R2_HARNESS_SHA256="+hashlib.sha256(path.read_bytes()).hexdigest())
+          PY
+          cat > "$RUNNER_TEMP/r2-os-sample.py" <<'PY'
+          import json, os, pathlib, time
+          root = pathlib.Path("/proc")
+          while True:
+              d = {"time_ns":time.time_ns(), "monotonic_ns":time.monotonic_ns()}
+              try:
+                  d["host"] = {l.split(":")[0]:l.split(":",1)[1].strip() for l in (root/"meminfo").read_text().splitlines() if l.startswith(("MemAvailable:","SwapFree:","Shmem:"))}
+                  sh = os.statvfs("/dev/shm")
+                  d["shm_free_bytes"] = sh.f_bavail * sh.f_frsize
+                  for n in ("memory.current","memory.max","memory.events"):
+                      p=pathlib.Path("/sys/fs/cgroup")/n
+                      if p.exists(): d[n]=p.read_text().strip()
+                  procs=[]
+                  for p in root.iterdir():
+                      if not p.name.isdigit(): continue
+                      try:
+                          v=dict(l.split(":",1) for l in (p/"status").read_text().splitlines() if ":" in l)
+                          name=v.get("Name","").strip()
+                          if any(k in name.lower() for k in ("webkit","webprocess","networkprocess","minibrowser","playwright","chrome","chromium","xvfb")):
+                              procs.append({"pid":int(p.name),"name":name,"ppid":v.get("PPid","").strip(),"rss":v.get("VmRSS","").strip(),"peak":v.get("VmHWM","").strip()})
+                      except (OSError,ValueError): pass
+                  d["processes"]=procs
+              except (OSError,ValueError) as e:
+                  d["sample_error"]=type(e).__name__
+              print(json.dumps(d),flush=True)
+              time.sleep(1)
+          PY
+          cat > "$RUNNER_TEMP/r2-observed.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          phase="$1"; shift
+          proof="$RUNNER_TEMP/r2-runner-observations"
+          python3 "$RUNNER_TEMP/r2-os-sample.py" > "$proof/$phase-memory.jsonl" &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
+          export DEBUG=pw:browser
+          "$@" 2>&1 | tee "$proof/$phase-browser.log"
+          SH
+          chmod +x "$RUNNER_TEMP/r2-observed.sh"
+          printf 'ARM=%s TRIAL=%s RUNNER_OS=%s ImageOS=%s ImageVersion=%s\n' "${{ matrix.arm }}" "${{ matrix.trial }}" "$RUNNER_OS" "${ImageOS:-unknown}" "${ImageVersion:-unknown}" | tee "$RUNNER_TEMP/r2-runner-observations/environment.txt"
+      - name: Exact headless baseline (12 required cases)
+        id: headless
+        if: matrix.arm != 'headed-only'
+        timeout-minutes: 8
+        working-directory: .
+        env:
+          EXPECTED_SHA: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 "$RUNNER_TEMP/r2-build-attest.py" verify
+          "$RUNNER_TEMP/r2-observed.sh" headless "$RUNNER_TEMP/r2-browser-venv/bin/python" "$RUNNER_TEMP/r2-exact-browser.py"
+      - name: Exact headed baseline (8 required cases)
+        id: headed
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && matrix.arm != 'headless-only' }}
+        timeout-minutes: 8
+        working-directory: .
+        env:
+          EXPECTED_SHA: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          R2_WEBKIT_HEADED: "1"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 "$RUNNER_TEMP/r2-build-attest.py" verify
+          "$RUNNER_TEMP/r2-observed.sh" headed xvfb-run -a -s "-screen 0 1600x1200x24" "$RUNNER_TEMP/r2-browser-venv/bin/python" "$RUNNER_TEMP/r2-exact-browser.py"
+      - name: Verify final build provenance
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        working-directory: .
+        run: python3 "$RUNNER_TEMP/r2-build-attest.py" policy
+      - name: Preserve exact test and system observations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runner-isolation-${{ matrix.trial }}-${{ matrix.arm }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/r2-browser-proof/
+            ${{ runner.temp }}/r2-webkit-headed-app/
+            ${{ runner.temp }}/r2-build-attestation/
+            ${{ runner.temp }}/r2-runner-observations/
+          if-no-files-found: warn
+          retention-days: 14
