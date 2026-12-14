@@ -130,61 +130,64 @@ try:
                     print(case, record["status"], flush=True)
         # Refusal without the audit marker. Assert actual widget geometry,
         # visible pixels and absence of the admitted probe or vault requests.
-        ctx = browser.new_context(viewport={"width": 390, "height": 844},
-                                  device_scale_factor=1, service_workers="block")
-        external, requests, errors = [], [], []
-        def refuse_request_guard(request_route):
-            url = request_route.request.url
-            requests.append(urlsplit(url).path)
-            if url.startswith(origin + "/") or url.startswith(("data:", "blob:")):
-                request_route.continue_()
-            else:
-                external.append(urlsplit(url).hostname or "non-http")
-                request_route.abort()
-        ctx.route("**/*", refuse_request_guard)
-        page = ctx.new_page()
-        page.on("pageerror", lambda exc: errors.append(str(exc)[:300]))
-        record = {"case": engine + "-refused-no-audit", "status": "FAIL"}
-        try:
-            response = page.goto(origin + "/", wait_until="domcontentloaded", timeout=30000)
-            assert response and response.status == 200
-            page.wait_for_function("""() => typeof window.iaminaRecetteRefusal === 'function' &&
-              JSON.parse(window.iaminaRecetteRefusal()).text === 'RECETTE_REFUSEE'""", timeout=45000)
-            page.wait_for_timeout(800)
-            state = page.evaluate("JSON.parse(window.iaminaRecetteRefusal())")
-            record["refusal_widget"] = state
-            assert state["text"] == "RECETTE_REFUSEE"
-            x, y, w, h = [state[key] for key in ("x", "y", "width", "height")]
-            assert w > 0 and h > 0 and x >= 0 and y >= 0 and x+w <= 390 and y+h <= 844, state
-            assert page.evaluate("typeof window.iaminaRecetteRead") == "undefined"
-            data = page.screenshot(path=str(proof / (record["case"] + ".png")))
-            image = Image.open(io.BytesIO(data)).convert("L")
-            crop = image.crop((int(x), int(y), int(x+w+1), int(y+h+1)))
-            histogram = crop.histogram()
-            dark, light = sum(histogram[:100]), sum(histogram[180:])
-            record["refusal_pixels"] = {"dark": dark, "light": light}
-            assert dark >= 10 and light >= 10, "refusal text area has no visible contrast"
-            forbidden = [p for p in requests if p.startswith(("/api", "/auth")) or
-                         p.endswith(("sqlite3.wasm", "drift_worker.js"))]
-            assert not external and not errors and not api_hits and not forbidden, (external, errors, api_hits, forbidden)
-            record["status"] = "PASS"
-        except Exception as exc:
-            record["error"] = str(exc)[:1000]
-            with contextlib.suppress(Exception):
-                page.screenshot(path=str(proof / (record["case"] + "-failure.png")))
-        finally:
-            record["external"] = external
-            record["page_errors"] = errors
-            record["requests"] = requests
-            results.append(record)
-            print(record["case"], record["status"], json.dumps(record, ensure_ascii=False), flush=True)
-            ctx.close()
-            browser.close()
+        for browser_locale in (None, "fr-MA", "ar-MA"):
+            options = {} if browser_locale is None else {"locale": browser_locale}
+            ctx = browser.new_context(viewport={"width": 390, "height": 844},
+                                      device_scale_factor=1, service_workers="block", **options)
+            external, requests, errors = [], [], []
+            def refuse_request_guard(request_route):
+                url = request_route.request.url
+                requests.append(urlsplit(url).path)
+                if url.startswith(origin + "/") or url.startswith(("data:", "blob:")):
+                    request_route.continue_()
+                else:
+                    external.append(urlsplit(url).hostname or "non-http")
+                    request_route.abort()
+            ctx.route("**/*", refuse_request_guard)
+            page = ctx.new_page()
+            page.on("pageerror", lambda exc: errors.append(str(exc)[:300]))
+            record = {"case": engine + "-refused-no-audit-" + (browser_locale or "default"), "status": "FAIL"}
+            try:
+                response = page.goto(origin + "/", wait_until="domcontentloaded", timeout=30000)
+                assert response and response.status == 200
+                record["navigator"] = page.evaluate("({language: navigator.language, languages: Array.from(navigator.languages)})")
+                page.wait_for_function("""() => typeof window.iaminaRecetteRefusal === 'function' &&
+                  JSON.parse(window.iaminaRecetteRefusal()).text === 'RECETTE_REFUSEE'""", timeout=45000)
+                page.wait_for_timeout(800)
+                state = page.evaluate("JSON.parse(window.iaminaRecetteRefusal())")
+                record["refusal_widget"] = state
+                assert state["text"] == "RECETTE_REFUSEE"
+                x, y, w, h = [state[key] for key in ("x", "y", "width", "height")]
+                assert w > 0 and h > 0 and x >= 0 and y >= 0 and x+w <= 390 and y+h <= 844, state
+                assert page.evaluate("typeof window.iaminaRecetteRead") == "undefined"
+                data = page.screenshot(path=str(proof / (record["case"] + ".png")))
+                image = Image.open(io.BytesIO(data)).convert("L")
+                crop = image.crop((int(x), int(y), int(x+w+1), int(y+h+1)))
+                histogram = crop.histogram()
+                dark, light = sum(histogram[:100]), sum(histogram[180:])
+                record["refusal_pixels"] = {"dark": dark, "light": light}
+                assert dark >= 10 and light >= 10, "refusal text area has no visible contrast"
+                forbidden = [p for p in requests if p.startswith(("/api", "/auth")) or
+                             p.endswith(("sqlite3.wasm", "drift_worker.js"))]
+                assert not external and not errors and not api_hits and not forbidden, (external, errors, api_hits, forbidden)
+                record["status"] = "PASS"
+            except Exception as exc:
+                record["error"] = str(exc)[:1000]
+                with contextlib.suppress(Exception):
+                    page.screenshot(path=str(proof / (record["case"] + "-failure.png")))
+            finally:
+                record["external"] = external
+                record["page_errors"] = errors
+                record["requests"] = requests
+                results.append(record)
+                print(record["case"], record["status"], json.dumps(record, ensure_ascii=False), flush=True)
+                ctx.close()
+        browser.close()
 finally:
     server.shutdown()
     (proof / "matrix.json").write_text(json.dumps(
         {"engine": engine, "api_hits": api_hits, "cases": results},
         indent=2, ensure_ascii=False))
-expected_count = 1 if mode == "refusal-only" else 15
+expected_count = 3 if mode == "refusal-only" else 17
 assert len(results) == expected_count and all(r["status"] == "PASS" for r in results) and not api_hits, results
 print("RECETTE_LOCAL_REFUSAL_PASS" if mode == "refusal-only" else "RECETTE_LOCAL_REAL_UI_PASS", engine, len(results), flush=True)
