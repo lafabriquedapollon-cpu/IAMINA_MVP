@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'package:amina/core/theme/app_theme.dart';
 import 'package:amina/data/drift/database.dart';
-import 'package:amina/data/drift/patient_vault_scope.dart';
 import 'package:amina/features/auth/onboarding_chat_screen.dart';
 import 'package:amina/features/companion/companion_premium_screen.dart';
 import 'package:amina/features/dashboard/dashboard_premium_screen.dart';
@@ -162,7 +161,7 @@ Future<void> main() async {
     return;
   }
   WidgetsFlutterBinding.ensureInitialized();
-  _semantics = SemanticsBinding.instance.ensureSemantics();
+  _semantics ??= SemanticsBinding.instance.ensureSemantics();
   final storage = _MemoryStorage();
   var authRequests = 0;
   final auth = AuthService(storage: storage, httpClient: MockClient((_) async {
