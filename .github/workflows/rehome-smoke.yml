@@ -1225,6 +1225,9 @@ jobs:
 
   dev-protected-build:
     needs: snapshot-source-checks
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
@@ -1278,19 +1281,135 @@ jobs:
           test "$wrong_project" -eq 64
           test "$wrong_env" -eq 64
           test "$missing_project" -eq 64
-      - name: Qualify D2 guest delta on protected DEV artifact
+      - name: Prepare and preflight D2 guest qualification
+        id: d2_prepare
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = 817ff7f4c77f9bcf3482c4fb9f4d4772f749e783
           test "$(git hash-object lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           test "$(git hash-object test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
           test "$(git hash-object test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
-          /tmp/flutter-3.41.7/bin/flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart
+          /tmp/flutter-3.41.7/bin/flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart test/features/navigation/d2_guest_visual_test.dart
           python -m venv "$RUNNER_TEMP/d2-venv"
           "$RUNNER_TEMP/d2-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium webkit
+          export D2_AFTER_WEB="$PWD/build/web"
+          if [[ "$GITHUB_HEAD_REF" = integration/ux-convergence-20261215 ]]; then
+            "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_preflight.py
+          fi
+      - name: Checkout pinned main control for UX attribution
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: d2-main-control
+          persist-credentials: false
+      - name: Build exact main control with identical protected flags
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        working-directory: d2-main-control/frontend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
+          test "$(git hash-object vercel_build.sh)" = 886ea4c0629721d16783e99d1c195a7eba709ad7
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
+          bash vercel_build.sh
+          test -s build/web/main.dart.js
+          if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then
+            echo "Inherited API origin leaked into control bundle" >&2
+            exit 1
+          fi
+          git diff --exit-code -- pubspec.lock
+      - name: Package protected static builds for local diagnostic only
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/d2-main-control" rev-parse HEAD)" = "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import zipfile
+
+          output = Path(os.environ["RUNNER_TEMP"]) / "d2-local-diagnostic"
+          output.mkdir(exist_ok=False)
+          variants = {
+              "control": (Path(os.environ["GITHUB_WORKSPACE"]) / "d2-main-control/frontend/build/web",
+                          "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"),
+              "candidate": (Path("build/web").resolve(), os.environ["EXPECTED_SHA"]),
+          }
+          def digest(path):
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+          manifest = {"purpose": "LOCAL_DIAGNOSTIC_ONLY_NOT_RELEASE_QUALIFIED",
+                      "run_id": os.environ["GITHUB_RUN_ID"],
+                      "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                      "variants": {}}
+          for variant, (root, source_sha) in variants.items():
+              assert (root / "main.dart.js").is_file()
+              assert (root / "index.html").is_file()
+              archive = output / (variant + ".zip")
+              files = {}
+              with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
+                  for file in sorted(root.rglob("*")):
+                      if file.is_symlink():
+                          raise RuntimeError("Unexpected symlink in static build")
+                      if file.is_file():
+                          relative = file.relative_to(root).as_posix()
+                          files[relative] = {"bytes": file.stat().st_size, "sha256": digest(file)}
+                          z.write(file, relative)
+              with zipfile.ZipFile(archive) as z:
+                  assert z.testzip() is None
+              manifest["variants"][variant] = {
+                  "source_sha": source_sha, "archive_sha256": digest(archive),
+                  "main_js_sha256": files["main.dart.js"]["sha256"],
+                  "files": files}
+          (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+          print("D2_LOCAL_DIAGNOSTIC_READY", {k: v["main_js_sha256"] for k, v in manifest["variants"].items()})
+          PY
+      - name: Retain local diagnostic builds (not publication artifacts)
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-local-diagnostic-only-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/d2-local-diagnostic/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compare guest startup and navigation against exact published D5
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          gh api repos/lafabriquedapollon-cpu/IAMINA_MVP/actions/artifacts/16675884747/zip > "$RUNNER_TEMP/d2-before.zip"
+          echo "d65d6122f37d58d74bc6294bd508b4c3b0d729ded528f1c75487b78b14f2ff14  $RUNNER_TEMP/d2-before.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/d2-before"
+          unzip -q "$RUNNER_TEMP/d2-before.zip" -d "$RUNNER_TEMP/d2-before"
+          test -s "$RUNNER_TEMP/d2-before/main.dart.js"
+          export D2_BEFORE_WEB="$RUNNER_TEMP/d2-before"
+          export D2_AFTER_WEB="$PWD/build/web"
+          export D2_CONTROL_WEB="$GITHUB_WORKSPACE/d2-main-control/frontend/build/web"
+          export D2_CONTROL_SHA="f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
+          test "$(git -C "$GITHUB_WORKSPACE/d2-main-control" rev-parse HEAD)" = "$D2_CONTROL_SHA"
+          test -s "$D2_CONTROL_WEB/main.dart.js"
+          "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_perf.py
+      - name: Qualify D2 guest delta on protected DEV artifact
+        if: ${{ !cancelled() && steps.d2_prepare.outcome == 'success' }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           export D2_AFTER_WEB="$PWD/build/web"
           "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_ui_fue.py
       - name: Preserve D2 browser proof
