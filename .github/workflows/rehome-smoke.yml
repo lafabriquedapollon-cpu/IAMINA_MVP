@@ -8,7 +8,7 @@ permissions:
 jobs:
   webkit-attribution:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -56,6 +56,66 @@ jobs:
                   print("VERIFIED", name, source, v["main_js_sha256"], len(v["files"]))
               (base / "manifest.json").write_text(json.dumps(m, indent=2))
           PY
+      - name: Build one isolated logo-composition ablation (not a release)
+        working-directory: frontend
+        env:
+          VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
+          VERCEL_ENV: production
+          API_BASE_URL: https://stale-build-origin.invalid
+          IAMINA_REMOTE_ACCOUNT_ENROLLMENT: "true"
+          IAMINA_REMOTE_ACCOUNT_SIGN_IN: "true"
+          ENABLE_FIREBASE_MIGRATION: "true"
+          IAMINA_D1_SYNTHETIC_ENTRY: "true"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0b601046d4debb9075dbaac38c7017515cceee5c"
+          test "$(git hash-object vercel_build.sh)" = 886ea4c0629721d16783e99d1c195a7eba709ad7
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = 817ff7f4c77f9bcf3482c4fb9f4d4772f749e783
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("lib/features/navigation/d2_guest_shell.dart")
+          data = p.read_bytes()
+          old = b"webHtmlElementStrategy: WebHtmlElementStrategy.prefer,"
+          new = b"webHtmlElementStrategy: WebHtmlElementStrategy.never,"
+          assert data.count(old) == 1 and new not in data
+          p.write_bytes(data.replace(old, new))
+          PY
+          test "$(git diff --name-only)" = "frontend/lib/features/navigation/d2_guest_shell.dart"
+          git diff --check
+          git diff -- lib/features/navigation/d2_guest_shell.dart > "$RUNNER_TEMP/ux-logo-ablation.diff"
+          cat "$RUNNER_TEMP/ux-logo-ablation.diff"
+          git hash-object lib/features/navigation/d2_guest_shell.dart > "$RUNNER_TEMP/ux-logo-ablation.blob"
+          bash vercel_build.sh
+          test -s build/web/main.dart.js
+          if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then exit 1; fi
+          git diff --exit-code -- pubspec.lock
+          test "$(git diff --name-only)" = "frontend/lib/features/navigation/d2_guest_shell.dart"
+          mkdir "$RUNNER_TEMP/ux-inputs/logo_canvas"
+          cp -a build/web/. "$RUNNER_TEMP/ux-inputs/logo_canvas/"
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          base = temp / "ux-inputs"
+          manifest = json.loads((base / "manifest.json").read_text())
+          root = base / "logo_canvas"
+          files = {}
+          for p in sorted(root.rglob("*")):
+              assert not p.is_symlink()
+              if p.is_file():
+                  files[p.relative_to(root).as_posix()] = {"bytes": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+          js = files["main.dart.js"]["sha256"]
+          assert js != manifest["variants"]["candidate"]["main_js_sha256"]
+          manifest["purpose"] = "LOCAL_LOGO_COMPOSITION_ABLATION_NOT_RELEASE_QUALIFIED"
+          manifest["variants"]["logo_canvas"] = {
+              "source_sha": manifest["variants"]["candidate"]["source_sha"],
+              "source_patch": "WebHtmlElementStrategy.prefer -> never (working copy only)",
+              "source_blob_sha": (temp / "ux-logo-ablation.blob").read_text().strip(),
+              "patch_sha256": hashlib.sha256((temp / "ux-logo-ablation.diff").read_bytes()).hexdigest(),
+              "main_js_sha256": js, "files": files}
+          (base / "ablation-manifest.json").write_text(json.dumps(manifest, indent=2))
+          print("UX_LOGO_ABLATION_BUILD", js, len(files), manifest["variants"]["logo_canvas"]["source_blob_sha"])
+          PY
       - name: Install pinned browser diagnostic dependencies
         run: |
           set -euo pipefail
@@ -68,7 +128,7 @@ jobs:
           export PYTHONPATH="$GITHUB_WORKSPACE/frontend/tool"
           cat > "$RUNNER_TEMP/ux-attribution.py" <<'PY'
           """Synthetic guest-only WebKit attribution, not release qualification."""
-          import hashlib, json, os
+          import hashlib, json, os, shutil
           from pathlib import Path
           from statistics import median
           from time import perf_counter
@@ -79,9 +139,11 @@ jobs:
           from h4_websocket_guard import attach_websocket_guard
           
           base = Path(os.environ["RUNNER_TEMP"]) / "ux-inputs"
-          manifest = json.loads((base / "manifest.json").read_text())
+          manifest = json.loads((base / "ablation-manifest.json").read_text())
           PROOF.mkdir(parents=True, exist_ok=True)
           (PROOF / "input-manifest.json").write_text(json.dumps(manifest, indent=2))
+          shutil.copyfile(base / "manifest.json", PROOF / "original-input-manifest.json")
+          shutil.copyfile(Path(os.environ["RUNNER_TEMP"]) / "ux-logo-ablation.diff", PROOF / "logo-ablation.diff")
           origin = "https://iamina-review-d2-ci-fixture.vercel.app"
           rows = []
           
@@ -92,10 +154,19 @@ jobs:
               t = perf_counter()
               target = navigation(page, label)
               expect(target).to_have_count(1)
+              row[prefix + "_count_ms"] = ms(t)
+              phase = perf_counter()
               expect(target).to_be_visible()
+              row[prefix + "_visible_ms"] = ms(phase)
+              phase = perf_counter()
               target.scroll_into_view_if_needed()
+              row[prefix + "_scroll_ms"] = ms(phase)
+              phase = perf_counter()
               a = target.bounding_box()
+              row[prefix + "_box_ms"] = ms(phase)
+              phase = perf_counter()
               page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+              row[prefix + "_raf_ms"] = ms(phase)
               b = target.bounding_box()
               assert a and b and all(abs(a[k] - b[k]) <= 1 for k in ("x", "y", "width", "height")), "unstable target"
               x, y = b["x"] + b["width"]/2, b["y"] + b["height"]/2
@@ -110,7 +181,7 @@ jobs:
               root = base / variant
               locale, home, _, _, profile, add, *rest = COPY[lang]
               languages = rest[-1]
-              blocked, errors = [], []
+              blocked, errors, logo_responses = [], [], []
               row["browser_version"] = browser.version
               with browser.new_context(locale=locale, viewport={"width":390,"height":844},
                                        device_scale_factor=1, has_touch=True, service_workers="block") as ctx:
@@ -119,6 +190,7 @@ jobs:
                   attach_direct_transport_guard(ctx, blocked)
                   page = ctx.new_page()
                   page.on("pageerror", lambda e: errors.append(str(e)[:200]))
+                  page.on("response", lambda r: logo_responses.append(r.status) if "/assets/images/iamina_logo_horizontal.png" in r.url else None)
                   try:
                       page.goto(origin, wait_until="domcontentloaded", timeout=60000)
                       enable_semantics(page)
@@ -140,6 +212,12 @@ jobs:
                           row[prefix + "_total_ms"] = ms(start)
                       row["final_capture"] = shot(page, tag + "-returned-home")
                       assert_direction(page, lang, 390)
+                      if variant != "control":
+                          logo = page.locator('img[src$="/assets/images/iamina_logo_horizontal.png"]')
+                          row["html_logo_count"] = logo.count()
+                          row["logo_response_statuses"] = logo_responses
+                          assert 200 in logo_responses, "logo asset not observed"
+                          assert row["html_logo_count"] == (1 if variant == "candidate" else 0), "unexpected logo composition"
                       assert not blocked and not errors
                       row["result"] = "PASS"
                   finally:
@@ -150,7 +228,9 @@ jobs:
                   for trial in range(3):
                       modes = ("locator", "direct") if (trial + (lang == "ar")) % 2 == 0 else ("direct", "locator")
                       for mode in modes:
-                          variants = ("control", "candidate") if (trial + (mode == "direct") + (lang == "ar")) % 2 == 0 else ("candidate", "control")
+                          order = ("control", "candidate", "logo_canvas")
+                          offset = (trial + (mode == "direct") + (lang == "ar")) % 3
+                          variants = order[offset:] + order[:offset]
                           for variant in variants:
                               row = {"lang":lang, "mode":mode, "variant":variant, "trial":trial,
                                      "result":"FAIL", "source_sha":manifest["variants"][variant]["source_sha"],
@@ -167,18 +247,18 @@ jobs:
           summary = []
           for lang in ("fr", "ar"):
               for mode in ("locator", "direct"):
-                  for variant in ("control", "candidate"):
+                  for variant in ("control", "candidate", "logo_canvas"):
                       selected = [r for r in rows if r["lang"]==lang and r["mode"]==mode and r["variant"]==variant and r["result"]=="PASS"]
                       metrics = ("profile_action_ms", "profile_ready_ms", "profile_total_ms", "home_action_ms", "home_ready_ms", "home_total_ms")
                       if mode == "direct":
-                          metrics += ("profile_prepare_ms", "profile_dispatch_ms", "home_prepare_ms", "home_dispatch_ms")
+                          metrics += tuple(f"{prefix}_{part}_ms" for prefix in ("profile", "home") for part in ("prepare", "dispatch", "count", "visible", "scroll", "box", "raf"))
                       entry = {"lang":lang, "mode":mode, "variant":variant, "pass":len(selected),
                                "medians":{k:median([r[k] for r in selected]) for k in metrics} if selected else {}}
                       summary.append(entry)
                       print("UX_ATTRIBUTION_GROUP", json.dumps(entry), flush=True)
           (PROOF / "attribution-summary.json").write_text(json.dumps(summary, indent=2))
-          assert len(rows) == 24 and all(r["result"]=="PASS" for r in rows), "incomplete diagnostic; not a release result"
-          print("UX_ATTRIBUTION_COMPLETE 24/24 (diagnostic only)", flush=True)
+          assert len(rows) == 36 and all(r["result"]=="PASS" for r in rows), "incomplete diagnostic; not a release result"
+          print("UX_LOGO_ABLATION_COMPLETE 36/36 (diagnostic only)", flush=True)
           PY
           "$RUNNER_TEMP/ux-venv/bin/python" -m py_compile "$RUNNER_TEMP/ux-attribution.py"
           "$RUNNER_TEMP/ux-venv/bin/python" "$RUNNER_TEMP/ux-attribution.py"
@@ -186,7 +266,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ux-webkit-attribution-diagnostic-only
+          name: ux-webkit-logo-ablation-diagnostic-only
           path: ${{ runner.temp }}/d2-browser-proof/
           retention-days: 14
           if-no-files-found: warn
