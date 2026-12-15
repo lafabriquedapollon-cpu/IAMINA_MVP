@@ -1299,6 +1299,28 @@ jobs:
           if [[ "$GITHUB_HEAD_REF" = integration/ux-convergence-20261215 ]]; then
             "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_preflight.py
           fi
+      - name: Checkout pinned main control for UX attribution
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: d2-main-control
+          persist-credentials: false
+      - name: Build exact main control with identical protected flags
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        working-directory: d2-main-control/frontend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
+          test "$(git hash-object vercel_build.sh)" = 886ea4c0629721d16783e99d1c195a7eba709ad7
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
+          bash vercel_build.sh
+          test -s build/web/main.dart.js
+          if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then
+            echo "Inherited API origin leaked into control bundle" >&2
+            exit 1
+          fi
+          git diff --exit-code -- pubspec.lock
       - name: Compare guest startup and navigation against exact published D5
         if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
         env:
@@ -1314,6 +1336,10 @@ jobs:
           test -s "$RUNNER_TEMP/d2-before/main.dart.js"
           export D2_BEFORE_WEB="$RUNNER_TEMP/d2-before"
           export D2_AFTER_WEB="$PWD/build/web"
+          export D2_CONTROL_WEB="$GITHUB_WORKSPACE/d2-main-control/frontend/build/web"
+          export D2_CONTROL_SHA="f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
+          test "$(git -C "$GITHUB_WORKSPACE/d2-main-control" rev-parse HEAD)" = "$D2_CONTROL_SHA"
+          test -s "$D2_CONTROL_WEB/main.dart.js"
           "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_perf.py
       - name: Qualify D2 guest delta on protected DEV artifact
         if: ${{ !cancelled() && steps.d2_prepare.outcome == 'success' }}
