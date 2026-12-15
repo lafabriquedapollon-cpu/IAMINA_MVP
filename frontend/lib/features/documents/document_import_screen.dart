@@ -48,7 +48,6 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           'heic',
           'csv',
           'xlsx',
-          'xls',
           'docx',
           'doc',
         ],
@@ -229,7 +228,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
                   ),
                   const _FormatChip(
                     icon: Icons.table_chart,
-                    label: 'Excel / CSV',
+                    label: 'XLSX / CSV',
                   ),
                   const _FormatChip(icon: Icons.description, label: 'Word'),
                 ],
@@ -287,7 +286,9 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           if (p.errors.isNotEmpty) ...[
             _ErrorCard(message: p.sourceFormat == 'csv'
                 ? l10n.csvClockBlocked
-                : l10n.importBlockedBody),
+                : p.sourceFormat == 'excel'
+                    ? l10n.spreadsheetBlocked
+                    : l10n.importBlockedBody),
             const SizedBox(height: 16),
           ],
           if (p.glucoseReadings.isNotEmpty) ...[

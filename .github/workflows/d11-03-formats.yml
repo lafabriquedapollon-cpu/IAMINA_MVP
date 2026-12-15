@@ -64,9 +64,9 @@ jobs:
       - name: Attest synthetic-only qualification delta
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '3fba3e31ab3ea45cc600dd5982e9e7eda588cf2b'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-formats.yml qualification/d11/formats_manifest.json qualification/d11/generate_formats.py qualification/d11/qualify_formats.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          git diff --exit-code HEAD^ HEAD -- backend frontend vercel.json
+          test "$(git rev-parse HEAD^)" = '95ada5f016dd95e6467b2e89d6797cd1058ada0a'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-formats.yml backend/diabetes/services/documents/extractors/spreadsheet.py backend/diabetes/services/documents/pulper.py frontend/lib/core/localization/document_import_localized_copy.dart frontend/lib/features/documents/document_import_screen.dart qualification/d11/qualify_formats.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git diff --exit-code HEAD^ HEAD -- backend/vercel.json frontend/vercel.json vercel.json backend/diabetes/services/documents/store.py frontend/web
           test ! -e .env
           test ! -e backend/.env
           python3 - <<'PY'
@@ -111,6 +111,11 @@ jobs:
           python ../qualification/d11/generate_formats.py "$RUNNER_TEMP/d11-03"
           python manage.py migrate --noinput
           PYTHONPATH=. python ../qualification/d11/qualify_formats.py
+      - name: Existing Pulper and HTTP regression
+        if: always()
+        working-directory: backend
+        run: |
+          python -m pytest -q -W error::pytest.PytestWarning -W error::DeprecationWarning:ninja.operation diabetes/tests/test_pulper*.py diabetes/tests/test_d11_confirmation_integration.py diabetes/tests/test_document_confirmation_scope.py diabetes/tests/test_document_upload_limits.py diabetes/tests/test_pending_document_erasure.py diabetes/tests/test_document_list_storage_contract.py diabetes/tests/test_document_portability.py --tb=short -rA
       - name: Preserve qualification results even when a gate fails
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -119,3 +124,26 @@ jobs:
           path: ${{ runner.temp }}/d11-03/qualification.json
           if-no-files-found: warn
           retention-days: 14
+
+  flutter-document:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Analyze import implementation and run document tests
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub lib/features/documents/document_import_screen.dart lib/features/documents/document_import_screen_presentation.dart lib/features/documents/document_source_clock_dialog.dart lib/services/api_client.dart lib/data/models/document_models.dart lib/core/localization/document_import_localized_copy.dart
+          flutter test --no-pub --reporter expanded test/features/documents/d11_document_clock_test.dart test/features/documents/document_import_decomposition_contract_test.dart test/features/document_import_truthfulness_contract_test.dart test/document_import_english_localization_contract_test.dart

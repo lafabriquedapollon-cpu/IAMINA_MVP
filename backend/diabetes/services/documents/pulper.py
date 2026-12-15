@@ -136,7 +136,7 @@ def ingest(
 
     extracted_count = len(output.glucose_readings)
     validated = PulperShield.validate(output)
-    if validated.source_format == "csv" and len(validated.glucose_readings) != extracted_count:
+    if validated.source_format in ("csv", "excel") and len(validated.glucose_readings) != extracted_count:
         validated.errors.append("csv_shield_rejected_readings")
     _prune_evidence(validated)
     return validated
@@ -151,7 +151,7 @@ def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: s
         return
     if kind in {"csv", "xlsx", "xls"}:
         output.extractor = "diabetes.spreadsheet"
-        output.extractor_version = "3" if kind == "csv" else _EXTRACTOR_VERSION
+        output.extractor_version = "3" if kind == "csv" else "4"
         _handle_spreadsheet(output, file_bytes, filename, source_timezone=source_timezone, source_date_order=source_date_order)
         return
 
@@ -210,10 +210,12 @@ def _handle_spreadsheet(output: PulperOutput, file_bytes: bytes, filename: str, 
         return
     output.raw_text = raw_summary
     output.document_type = source_type
-    if ext == "csv":
+    if ext in ("csv", "xlsx"):
         output.warnings.append(raw_summary)
         counts = dict(part.split("=", 1) for part in raw_summary.split(";") if "=" in part)
         critical = {"row_width", "glucose_missing_or_conflicting", "unit_missing_or_conflicting", "timestamp_requires_review"}
+        if ext == "xlsx":
+            critical |= {"non_numeric_glucose", "out_of_existing_range"}
         if any(int(counts.get(key, 0)) for key in critical):
             output.errors.append("csv_review_required")
 
@@ -228,17 +230,19 @@ def _handle_spreadsheet(output: PulperOutput, file_bytes: bytes, filename: str, 
         row = reading.get("_source_row")
         glucose_column = reading.get("_glucose_column")
         timestamp_column = reading.get("_timestamp_column")
+        sheet = reading.get("_source_sheet")
+        prefix = f"sheet:{sheet};" if sheet is not None else ""
 
         if row is not None and glucose_column and reading.get("_raw_glucose") is not None:
             evidence["value_mgdl"] = FieldEvidence(
                 raw_value=str(reading["_raw_glucose"]),
-                source_ref=f"row:{row};column:{glucose_column}",
+                source_ref=f"{prefix}row:{row};column:{glucose_column}",
                 verified=True,
             )
         if row is not None and timestamp_column and reading.get("_raw_timestamp") is not None:
             evidence["timestamp"] = FieldEvidence(
                 raw_value=str(reading["_raw_timestamp"]),
-                source_ref=f"row:{row};column:{timestamp_column}",
+                source_ref=f"{prefix}row:{row};column:{timestamp_column}",
                 verified=True,
             )
 

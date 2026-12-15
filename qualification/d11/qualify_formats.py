@@ -35,7 +35,7 @@ print("D11_CORPUS_EXACT_10_OF_10",flush=True)
 report={"source":os.environ["GITHUB_SHA"],"synthetic_only":True,
         "csv_files_verified":10,"csv":[],"office":[],"pdf":[],"gates":{},
         "live_parser_qualified":False,"clinical_qualification":False,
-        "not_qualified":["LinX","Medtronic","vendor locale variants not in corpus","live PDF/lab parser","AGP metrics mapping","OCR"]}
+        "not_qualified":["XLS legacy (blocked; not supported)","LinX","Medtronic","vendor locale variants not in corpus","live PDF/lab parser","AGP metrics mapping","OCR"]}
 counts={"expected":0,"extracted":0,"resolved":0,"unresolved":0,"mismatches":0}
 zone=ZoneInfo("Africa/Casablanca")
 def expected_rows(name,data):
@@ -111,12 +111,13 @@ def csv_case(name):
     for k in counts:counts[k]+=item[k]
     print("CSV",json.dumps(item),flush=True)
 
-def workbook(ext,rows):
+def workbook(ext,rows,extra_sheet=False):
     b=io.BytesIO()
     if ext=="xlsx":
         from openpyxl import Workbook
         book=Workbook()
         for row in rows:book.active.append(row)
+        if extra_sheet: book.create_sheet("second").append(["synthetic"])
         book.save(b)
     else:
         import xlwt
@@ -126,12 +127,14 @@ def workbook(ext,rows):
         book.save(b)
     return b.getvalue()
 
-def office_case(ext,kind,rows,expected):
+def office_case(ext,kind,rows,expected,*,extra_sheet=False,legacy=False):
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if ext=="xlsx" else "application/vnd.ms-excel"
-    data=workbook(ext,rows)
+    data=workbook(ext,rows,extra_sheet)
     with transaction.atomic():
         user=User.objects.create_user(username=f"d11-{ext}-{kind}")
         out=ingest(data,"synthetic."+ext,mime)
+        if legacy:
+            out.extractor_version="2"
         r=persist(out,user,"d11-format-probe")
         saved=LogEntry.objects.filter(patient=user).count()
         reports=LabReport.objects.filter(patient=user).count()
@@ -140,6 +143,11 @@ def office_case(ext,kind,rows,expected):
         else:
             reading=LogEntry.objects.filter(patient=user).first()
             ok=r.ok and saved==1 and reports==1 and reading is not None and float(reading.blood_sugar)==expected and reading.logged_at==datetime(2026,8,20,7,15,tzinfo=timezone.utc)
+        if ext=="xls":
+            ok=ok and any("xls_legacy_unqualified" in e for e in out.errors)
+        if expected is not None and out.glucose_readings:
+            e=out.glucose_readings[0].evidence
+            ok=ok and all(e[k].verified and e[k].source_ref.startswith("sheet:1;row:2;column:") for k in ("value_mgdl","timestamp"))
         item={"format":ext,"case":kind,"expected":("reject" if expected is None else "one_exact_reading"),
               "extracted":len(out.glucose_readings),"persist_ok":r.ok,"saved":saved,"reports":reports,"pass":bool(ok)}
         transaction.set_rollback(True)
@@ -150,12 +158,17 @@ def office_case(ext,kind,rows,expected):
 with patch("llm.factory.get_llm",side_effect=AssertionError("External parser forbidden in D11-03")) as llm:
     for name in sorted(manifest):csv_case(name)
     for ext in ("xlsx","xls"):
-        office_case(ext,"explicit_unit_offset",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126]],126)
+        office_case(ext,"explicit_unit_offset",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126]],126 if ext=="xlsx" else None)
         office_case(ext,"missing_unit",[["timestamp","glucose"],["2026-08-20T08:15:00+01:00",126]],None)
-        office_case(ext,"contradictory_unit",[["timestamp","mg/dL","unit"],["2026-08-20T08:15:00+01:00",7,"mmol/L"]],None)
+        office_case(ext,"contradictory_unit",[["timestamp","mg/dL","unit"],["2026-08-20T08:15:00+01:00",126,"mmol/L"]],None)
         office_case(ext,"naive_timestamp",[["timestamp","mg/dL"],["2026-08-20 08:15:00",126]],None)
         office_case(ext,"ambiguous_DST",[["timestamp","mg/dL"],["2026-02-15 02:15:00",126]],None)
         office_case(ext,"mixed_valid_unresolved",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126],["2026-08-20 08:20:00",127]],None)
+    office_case("xlsx","explicit_unit_column",[["timestamp","glucose","unit"],["2026-08-20T08:15:00+01:00",126,"mg/dL"]],126)
+    office_case("xlsx","formula",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00","=120+6"]],None)
+    office_case("xlsx","multiple_sheets",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126]],None,extra_sheet=True)
+    office_case("xlsx","legacy_staged_batch",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126]],None,legacy=True)
+    office_case("xlsx","mixed_invalid_numeric",[["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126],["2026-08-20T08:20:00+01:00","not-numeric"]],None)
     cases={c.case_id:c for c in build_corpus()}
     c=cases["pdf-hba1c"]
     text,scanned=extract_pdf(c.payload)
@@ -166,7 +179,8 @@ with patch("llm.factory.get_llm",side_effect=AssertionError("External parser for
     report["gates"]["no_llm_calls"]=llm.call_count==0
 report["csv_totals"]=counts
 report["gates"]["csv"]=all(x["pass"] for x in report["csv"]) and counts=={"expected":7123,"extracted":7123,"resolved":7115,"unresolved":8,"mismatches":0}
-report["gates"]["office"]=all(x["pass"] for x in report["office"])
+report["gates"]["xlsx"]=all(x["pass"] for x in report["office"] if x["format"]=="xlsx")
+report["gates"]["xls_fail_closed"]=all(x["pass"] for x in report["office"] if x["format"]=="xls")
 report["gates"]["pdf_text_and_fail_closed"]=all(x["pass"] for x in report["pdf"])
 report["passed"]=all(report["gates"].values())
 report_path.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")

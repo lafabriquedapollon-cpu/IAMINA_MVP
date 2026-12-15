@@ -51,99 +51,68 @@ def extract_spreadsheet(
     if ext == "csv":
         return _extract_csv(file_bytes, source_timezone=source_timezone, source_date_order=source_date_order)
 
+    if ext == "xls":
+        # BIFF readers expose cached formula results as ordinary values.
+        # Do not admit legacy workbooks until literal-cell provenance is qualified.
+        raise DocumentSecurityError("xls_legacy_unqualified")
+    if ext == "xlsx":
+        if source_timezone is not None or source_date_order is not None:
+            raise DocumentSecurityError("xlsx_explicit_offset_required")
+        return _extract_xlsx(file_bytes)
+    return [], "unknown", "unsupported_spreadsheet_format"
+
+
+def _extract_xlsx(file_bytes):
+    """One visible worksheet, literal cells only, bounded by existing limits."""
+    if len(file_bytes) > _CSV_MAX_BYTES:
+        raise DocumentSecurityError("spreadsheet_size_limit")
+    validate_office_container(file_bytes, "xlsx")
+    from openpyxl import load_workbook
+    book = load_workbook(io.BytesIO(file_bytes), read_only=True,
+                         data_only=False, keep_links=False)
     try:
-        import pandas as pd
-    except ImportError:
-        logger.error("spreadsheet_extractor: pandas unavailable")
-        return [], "unknown", ""
-
-    ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else "csv"
-
-    try:
-        if ext == "xlsx":
-            validate_office_container(file_bytes, "xlsx")
-            df = pd.read_excel(
-                io.BytesIO(file_bytes),
-                engine="openpyxl",
-                nrows=_MAX_ROWS + 1,
-            )
-            source_row_offset = 2
-        elif ext == "xls":
-            df = pd.read_excel(
-                io.BytesIO(file_bytes),
-                engine="xlrd",
-                nrows=_MAX_ROWS + 1,
-            )
-            source_row_offset = 2
-        else:
-            return [], "unknown", "unsupported_spreadsheet_format"
-
-        if len(df) > _MAX_ROWS:
+        if len(book.sheetnames) != 1 or len(book.worksheets) != 1:
+            raise DocumentSecurityError("xlsx_multiple_sheets_unqualified")
+        sheet = book.worksheets[0]
+        if sheet.sheet_state != "visible":
+            raise DocumentSecurityError("xlsx_hidden_sheet_unqualified")
+        if (sheet.max_row or 0) > _MAX_ROWS + 20:
             raise DocumentSecurityError("spreadsheet_row_limit")
-        if len(df.columns) > _MAX_COLUMNS:
+        if (sheet.max_column or 0) > _MAX_COLUMNS:
             raise DocumentSecurityError("spreadsheet_column_limit")
-    except DocumentSecurityError:
-        raise
-    except Exception as exc:
-        logger.warning(
-            "spreadsheet_extractor: parse failed error_class=%s",
-            type(exc).__name__,
-        )
-        return [], "unknown", ""
-
-    cols_lower = {str(column).lower().strip(): column for column in df.columns}
-    preview = df.head(3).to_string()
-    raw_summary = (
-        f"Colonnes: {list(df.columns)}\nLignes: {len(df)}\nAperçu:\n{preview}"
-    )[:_MAX_SUMMARY_CHARS]
-
-    source_type, glucose_col, time_col, unit = _detect_format(cols_lower)
-
-    if not glucose_col:
-        logger.info(
-            "spreadsheet_extractor: no glucose column found column_count=%d",
-            len(cols_lower),
-        )
-        return [], source_type, raw_summary
-
-    readings = _extract_readings(
-        df,
-        glucose_col,
-        time_col,
-        unit,
-        source_row_offset=source_row_offset,
-    )
-    return readings, source_type, raw_summary
-
-
-def _detect_format(cols_lower: dict) -> Tuple[str, Optional[str], Optional[str], str]:
-    for lower_name in _LIBRELINK_GLUCOSE_COLS:
-        if lower_name in cols_lower:
-            unit = "mmol/L" if "mmol" in lower_name else "mg/dL"
-            time_col = next(
-                (cols_lower[name] for name in _LIBRELINK_TIME_COLS if name in cols_lower),
-                None,
-            )
-            return "cgm_export", cols_lower[lower_name], time_col, unit
-
-    for lower_name in _DEXCOM_GLUCOSE_COLS:
-        if lower_name in cols_lower:
-            time_col = next(
-                (cols_lower[name] for name in _DEXCOM_TIME_COLS if name in cols_lower),
-                None,
-            )
-            return "cgm_export", cols_lower[lower_name], time_col, "mg/dL"
-
-    for lower_name in _GENERIC_GLUCOSE_COLS:
-        if lower_name in cols_lower:
-            unit = "mmol/L" if "mmol" in lower_name else "mg/dL"
-            time_col = next(
-                (cols_lower[name] for name in _GENERIC_TIME_COLS if name in cols_lower),
-                None,
-            )
-            return "glucose_log", cols_lower[lower_name], time_col, unit
-
-    return "unknown", None, None, "mg/dL"
+        # Do not trust the declared dimension to hide actual cells.
+        sheet.reset_dimensions()
+        def literal_rows():
+            for row_index, cells in enumerate(sheet.iter_rows(), 1):
+                if row_index > _MAX_ROWS + 20:
+                    raise DocumentSecurityError("spreadsheet_row_limit")
+                if len(cells) > _MAX_COLUMNS:
+                    raise DocumentSecurityError("spreadsheet_column_limit")
+                values = []
+                for cell in cells:
+                    value = cell.value
+                    if cell.data_type in ("f", "e"):
+                        raise DocumentSecurityError("xlsx_formula_or_error_cell")
+                    if value is None:
+                        values.append("")
+                    elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                        values.append(str(value))
+                    elif isinstance(value, datetime):
+                        # Native Excel datetimes have no explicit UTC offset.
+                        values.append(value.isoformat())
+                    else:
+                        raise DocumentSecurityError("xlsx_cell_type_unqualified")
+                yield row_index, values
+        rows = iter(literal_rows())
+        for row_index, fields in rows:
+            if row_index > 20:
+                break
+            layout = _csv_layout(fields)
+            if layout:
+                return _extract_rows(rows, fields, layout, None, None, sheet_number=1)
+        return [], "unknown", "xlsx_header_unknown_or_ambiguous"
+    finally:
+        book.close()
 
 
 def _to_mgdl(value: float, unit: str) -> float:
@@ -152,52 +121,7 @@ def _to_mgdl(value: float, unit: str) -> float:
     return value
 
 
-def _extract_readings(
-    df,
-    glucose_col: str,
-    time_col: Optional[str],
-    unit: str,
-    *,
-    source_row_offset: int = 2,
-) -> List[Dict]:
-    readings = []
-    for row_index, (_, row) in enumerate(df.iterrows()):
-        raw_val = row.get(glucose_col)
-        if raw_val is None or str(raw_val).strip() in ("", "nan", "NaN"):
-            continue
-        try:
-            val = float(str(raw_val).replace(",", "."))
-        except (ValueError, TypeError):
-            continue
-
-        val_mgdl = _to_mgdl(val, unit)
-        if not (_GLUCOSE_MIN <= val_mgdl <= _GLUCOSE_MAX):
-            continue
-
-        timestamp = None
-        raw_timestamp = None
-        if time_col and time_col in row:
-            ts_raw = row[time_col]
-            if ts_raw and str(ts_raw).strip() not in ("", "nan", "NaT"):
-                raw_timestamp = str(ts_raw)
-                timestamp = raw_timestamp
-
-        readings.append({
-            "value_mgdl": val_mgdl,
-            "timestamp": timestamp,
-            "context": None,
-            "original_value": val,
-            "original_unit": unit,
-            "_source_row": source_row_offset + row_index,
-            "_glucose_column": glucose_col,
-            "_timestamp_column": time_col,
-            "_raw_glucose": str(raw_val),
-            "_raw_timestamp": raw_timestamp,
-        })
-    return readings
-
-
-# CSV-only candidate: Office extraction is deliberately unchanged.
+# Shared deterministic spreadsheet validation.
 _CSV_DEXCOM = _DEXCOM_GLUCOSE_COLS + ["glucose value (mmol/l)", "egv (mmol/l)"]
 _CSV_MAX_BYTES = 15 * 1024 * 1024  # existing upload bound; not a clinical rule
 
@@ -325,20 +249,35 @@ def _extract_csv(file_bytes, *, source_timezone=None, source_date_order=None):
             continue
     if len(candidates) != 1:
         return [], "unknown", "csv_header_unknown_or_ambiguous"
-    reader, fields, (kind, time_col, glucose_cols) = candidates[0]
+    reader, fields, layout = candidates[0]
+    def numbered_rows():
+        while True:
+            source_row = reader.line_num + 1
+            values = next(reader, None)
+            if values is None:
+                return
+            yield source_row, values
+    return _extract_rows(numbered_rows(), fields, layout, zone, source_date_order)
+
+
+def _extract_rows(rows, fields, layout, zone, source_date_order, *, sheet_number=None):
+    kind, time_col, glucose_cols = layout
     keys = [f.strip().casefold() for f in fields]
     originals = dict(zip(keys, fields))
     readings = []
     counts = Counter()
     local_times = Counter()
     try:
-        for index in range(_MAX_ROWS + 1):
-            source_row = reader.line_num + 1
-            values = next(reader, None)
-            if values is None:
-                break
+        for index, (source_row, values) in enumerate(rows):
             if index == _MAX_ROWS:
                 raise DocumentSecurityError("spreadsheet_row_limit")
+            if sheet_number is not None:
+                # Empty trailing Excel cells are blanks, not shifted columns.
+                # Any populated extra column remains a blocking width error.
+                if len(values) < len(keys):
+                    values = values + [""] * (len(keys) - len(values))
+                elif len(values) > len(keys) and not any(values[len(keys):]):
+                    values = values[:len(keys)]
             if len(values) != len(keys):
                 counts["row_width"] += 1
                 continue
@@ -387,6 +326,7 @@ def _extract_csv(file_bytes, *, source_timezone=None, source_date_order=None):
                 "_source_row": source_row, "_glucose_column": originals[column],
                 "_timestamp_column": originals[time_col], "_raw_glucose": raw_value,
                 "_raw_timestamp": raw_time or None,
+                **({"_source_sheet": sheet_number} if sheet_number is not None else {}),
             })
     except csv.Error:
         return [], "unknown", "csv_malformed"
@@ -403,10 +343,11 @@ def csv_commit_blocker(output):
     Caller must still enforce patient ownership, explicit batch confirmation,
     atomic persistence and the existing clinical/privacy gates.
     """
-    if output.source_format != "csv":
+    if output.source_format not in ("csv", "excel"):
         return None
-    if output.extractor != "diabetes.spreadsheet" or output.extractor_version != "3":
-        return "csv_reimport_required"
+    expected_version = "3" if output.source_format == "csv" else "4"
+    if output.extractor != "diabetes.spreadsheet" or output.extractor_version != expected_version:
+        return "csv_reimport_required" if output.source_format == "csv" else "excel_reimport_required"
     if output.errors or not output.glucose_readings or not output.is_usable:
         return "csv_review_required"
     for reading in output.glucose_readings:
@@ -418,4 +359,8 @@ def csv_commit_blocker(output):
         evidence = reading.evidence.get("timestamp")
         if evidence is None or not evidence.verified or not evidence.raw_value or not evidence.source_ref:
             return "csv_timestamp_provenance_missing"
+        if output.source_format == "excel":
+            value = reading.evidence.get("value_mgdl")
+            if not evidence.source_ref.startswith("sheet:1;row:") or not value or not value.verified or not value.source_ref.startswith("sheet:1;row:"):
+                return "excel_cell_provenance_missing"
     return None
