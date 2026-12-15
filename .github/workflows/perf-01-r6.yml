@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 P7 logo filter only - NO DEPLOY
+name: IAMINA PERF-01 P8 logo path painter - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -50,6 +50,11 @@ jobs:
         with:
           path: ~/.pub-cache/hosted/pub.dev
           key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned offline geometry generator
+        run: python -m pip install --only-binary=:all: Pillow==11.3.0
       - name: Build isolated synthetic entrypoint, never product bootstrap
         working-directory: frontend
         run: |
@@ -84,21 +89,98 @@ jobs:
               counts[name]=changes
           print("PERF05_SHADOW_DELTA",counts,flush=True)
           PY
-          # P7: single logo sampling delta in disposable synthetic checkout.
+          # P8: paint exact PNG pixel runs using paths, never drawImage.
           test "$(git hash-object lib/features/dashboard/dashboard_premium_screen.dart)" = 2fba36b1f82923e93ebfb2a5f48f15b50329aa9b
+          test "$(git hash-object assets/images/iamina_logo_horizontal.png)" = afac1acbe80b255528d18dd11a7d25d9d712c80f
           python - <<'PY'
           from pathlib import Path
+          from PIL import Image
+          from collections import defaultdict
+          import hashlib, json, os
+          img=Image.open("assets/images/iamina_logo_horizontal.png").convert("RGBA")
+          assert img.size==(580,116)
+          groups=defaultdict(list)
+          reconstructed=Image.new("RGBA",img.size)
+          for y in range(img.height):
+              x=0
+              while x<img.width:
+                  c=img.getpixel((x,y)); end=x+1
+                  while end<img.width and img.getpixel((end,y))==c: end+=1
+                  if c[3]:
+                      argb=(c[3]<<24)|(c[0]<<16)|(c[1]<<8)|c[2]
+                      groups[argb].extend((x,y,end-x))
+                      reconstructed.paste(c,(x,y,end,y+1))
+                  x=end
+          # Transparent RGB is immaterial; all visible source RGBA must match.
+          assert all(a==b or a[3]==b[3]==0 for a,b in zip(img.getdata(),reconstructed.getdata()))
+          assert groups and sum(len(v)//3 for v in groups.values())<30000
+          entries="\n".join("    0x%08x: <int>[%s],"%(c,",".join(map(str,runs))) for c,runs in sorted(groups.items()))
+          painter="""class _P8BrandPathPainter extends CustomPainter {
+            const _P8BrandPathPainter(this.dark, this.rtl);
+            final bool dark;
+            final bool rtl;
+            static const _runs = <int, List<int>>{
+          """+entries+"""
+            };
+            static final Map<int, Path> _paths = _runs.map((color, runs) {
+              final path = Path();
+              for (var i = 0; i < runs.length; i += 3) {
+                path.addRect(Rect.fromLTWH(runs[i].toDouble(), runs[i+1].toDouble(), runs[i+2].toDouble(), 1));
+              }
+              return MapEntry(color, path);
+            });
+            @override
+            void paint(Canvas canvas, Size size) {
+              final sx = size.width / 580;
+              final sy = size.height / 116;
+              final scale = sx < sy ? sx : sy;
+              canvas.save();
+              canvas.translate(rtl ? size.width - 580 * scale : 0, (size.height - 116 * scale) / 2);
+              canvas.scale(scale);
+              final paint = Paint()..isAntiAlias = false;
+              _paths.forEach((argb, path) {
+                paint.color = Color(dark ? ((argb & 0xff000000) | 0x00ffffff) : argb);
+                canvas.drawPath(path, paint);
+              });
+              canvas.restore();
+            }
+            @override
+            bool shouldRepaint(covariant _P8BrandPathPainter oldDelegate) =>
+                oldDelegate.dark != dark || oldDelegate.rtl != rtl;
+          }
+          
+          """
           p=Path("lib/features/dashboard/dashboard_premium_screen.dart")
           s=p.read_text()
           a=s.index("class PremiumDashboardBrandHeader extends StatelessWidget {")
           z=s.index("class _LatestReadingCard",a)
           part=s[a:z]
-          old="filterQuality: FilterQuality.high"
-          assert part.count(old)==1
-          assert "'assets/images/iamina_logo_horizontal.png'" in part
-          assert "colorBlendMode: BlendMode.srcIn" in part
-          p.write_text(s[:a]+part.replace(old,"filterQuality: FilterQuality.none")+s[z:])
-          print("P7_LOGO_FILTER_DELTA",p,old,"-> FilterQuality.none",flush=True)
+          old="""child: Image.asset(
+                            'assets/images/iamina_logo_horizontal.png',
+                            width: 198,
+                            height: 52,
+                            alignment: AlignmentDirectional.centerStart,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.high,
+                            color: AminaTheme.isDark(context) ? Colors.white : null,
+                            colorBlendMode: BlendMode.srcIn,
+                          ),"""
+          # Match the exact original indentation after the YAML heredoc dedent.
+          import re
+          pattern=r"child: Image\.asset\(\s*'assets/images/iamina_logo_horizontal\.png',\s*width: 198,\s*height: 52,\s*alignment: AlignmentDirectional.centerStart,\s*fit: BoxFit.contain,\s*filterQuality: FilterQuality.high,\s*color: AminaTheme.isDark\(context\) \? Colors.white : null,\s*colorBlendMode: BlendMode.srcIn,\s*\),"
+          replacement="""child: CustomPaint(
+                    key: const ValueKey('p8-dashboard-brand-path'),
+                    size: const Size(198, 52),
+                    painter: _P8BrandPathPainter(AminaTheme.isDark(context), Directionality.of(context) == TextDirection.rtl),
+                  ),"""
+          part,n=re.subn(pattern,lambda _:replacement,part)
+          assert n==1
+          p.write_text(s[:a]+part+painter+s[z:])
+          proof=Path(os.environ["RUNNER_TEMP"])/"logo-proof"
+          proof.mkdir(exist_ok=True)
+          evidence={"png_rgba_sha256":hashlib.sha256(img.tobytes()).hexdigest(),"visible_rgba_exact":True,"colors":len(groups),"runs":sum(len(v)//3 for v in groups.values()),"generated_source_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+          (proof/"geometry.json").write_text(json.dumps(evidence,indent=2))
+          print("P8_GEOMETRY",json.dumps(evidence),flush=True)
           PY
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
@@ -192,9 +274,6 @@ jobs:
           }
           Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers,sort_keys=True))
           PY
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
       - name: Reuse pinned D1 and D9 local fallback fonts - no runtime downloads
         run: |
           set -euo pipefail
@@ -289,7 +368,7 @@ jobs:
           set -euo pipefail
           python -m pip install playwright==1.55.0 Pillow==11.3.0
           python -m playwright install --with-deps webkit chromium
-      - name: Compare exact R8 and filter-none candidate
+      - name: Compare exact R8 and path-painter candidate
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -333,7 +412,7 @@ jobs:
           assert set(delta)=={"main.dart.js"},delta
           assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==headers
           (proof/"delta.json").write_text(json.dumps(delta,indent=2))
-          print("P7_EXACT_DELTA",json.dumps(delta),flush=True)
+          print("P8_EXACT_DELTA",json.dumps(delta),flush=True)
           results=[]
           # Logo image occupies a 198x52 logical box, with a 198x40 fitted image.
           # Match the expected opaque glyph mask, allowing 4px alignment drift.
@@ -358,13 +437,19 @@ jobs:
               return {"iou":round(best[0],4),"recall":round(best[1],4),"dark_pixels":len(observed),"visible":best[0]>=.50 and best[1]>=.60}
           def state(page):
               return page.evaluate("JSON.parse(window.iaminaHostedState())")
-          def ready(page,lang):
+          def ready(page,lang,mode):
               page.wait_for_function("() => typeof window.iaminaHostedState === 'function' && JSON.parse(window.iaminaHostedState()).screens.includes('dashboard')",polling=100,timeout=45000)
               page.wait_for_timeout(1200)
               s=state(page)
               assert s["locale"]==lang and s["route"]=="/dashboard" and s["syntheticDb"],s
               assert not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
-              assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s
+              if mode=="original":
+                  assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s
+              else:
+                  assert "p8-dashboard-brand-path" in s["keys"],s
+                  assert "p8-dashboard-brand-path" in s["boxes"],s
+                  box=s["boxes"]["p8-dashboard-brand-path"]
+                  assert abs(box[2]-198)<1 and abs(box[3]-52)<1,box
           def run(browser,mode,dpr,lang,rep,engine="webkit"):
               rec={"engine":engine,"mode":mode,"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","screens":[],"errors":[],"egress":[],"missing":[],"logo_requests":0}
               ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
@@ -378,7 +463,7 @@ jobs:
                   if k not in assets:
                       rec["missing"].append(k);route.fulfill(status=404,headers=headers,body="Not found");return
                   if k==key: rec["logo_requests"]+=1
-                  b=candidate[k] if mode=="filter-none" else assets[k]
+                  b=candidate[k] if mode=="path-painter" else assets[k]
                   mime="application/wasm" if k.endswith(".wasm") else mimetypes.guess_type(k)[0] or "application/octet-stream"
                   route.fulfill(status=200,headers={**headers,"content-type":mime},body=b)
               ctx.route("**/*",guard)
@@ -388,20 +473,20 @@ jobs:
                   if any(x in m.text.lower() for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
                       rec["errors"].append(m.text[:1500])
               page.on("console",console)
-              tag=f"p7-{engine}-{mode}-{lang}-dpr{dpr}-{rep}"
+              tag=f"p8-{engine}-{mode}-{lang}-dpr{dpr}-{rep}"
               try:
                   page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded")
-                  ready(page,lang)
+                  ready(page,lang,mode)
                   rec["screens"].append(inspect(page,lang,tag+"-cold"))
                   page.set_viewport_size({"width":844,"height":390})
-                  ready(page,lang)
+                  ready(page,lang,mode)
                   page.set_viewport_size({"width":390,"height":844})
-                  ready(page,lang)
+                  ready(page,lang,mode)
                   rec["screens"].append(inspect(page,lang,tag+"-rotation"))
                   page.reload(wait_until="domcontentloaded")
-                  ready(page,lang)
+                  ready(page,lang,mode)
                   rec["screens"].append(inspect(page,lang,tag+"-reload"))
-                  assert rec["logo_requests"]>=2
+                  if mode=="original": assert rec["logo_requests"]>=2
                   assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
                   assert not any(rec[k] for k in ("errors","egress","missing")),rec
                   rec["status"]="PASS"
@@ -412,37 +497,39 @@ jobs:
               finally:
                   results.append(rec)
                   (proof/"results.json").write_text(json.dumps(results,indent=2))
-                  print("P7_SAMPLE",json.dumps(rec),flush=True)
+                  print("P8_SAMPLE",json.dumps(rec),flush=True)
                   ctx.close()
           with sync_playwright() as p:
               browser=p.chromium.launch(headless=True)
               for lang in ("fr","ar"):
-                  for mode in ("original","filter-none"):
+                  for mode in ("original","path-painter"):
                       run(browser,mode,1,lang,0,"chromium")
               browser.close()
               assert len(results)==4 and all(r["status"]=="PASS" and len(r["screens"])==3 and all(s["visible"] for s in r["screens"]) for r in results),"positive visual control failed"
-              browser=p.webkit.launch(headless=True)
               for rep in range(2):
                   for dpr in (1,3):
                       for lang in ("fr","ar"):
-                          for mode in (("original","filter-none") if rep==0 else ("filter-none","original")):
-                              run(browser,mode,dpr,lang,rep)
-              browser.close()
+                          for mode in (("original","path-painter") if rep==0 else ("path-painter","original")):
+                              browser=p.webkit.launch(headless=True)
+                              try:
+                                  run(browser,mode,dpr,lang,rep)
+                              finally:
+                                  browser.close()
           summary={}
-          for mode in ("original","filter-none"):
+          for mode in ("original","path-painter"):
               group=[r for r in results if r["mode"]==mode and r["engine"]=="webkit"]
               screens=[s for r in group for s in r["screens"]]
               summary[mode]={"pass":sum(r["status"]=="PASS" for r in group),"sessions":len(group),"visible":sum(s["visible"] for s in screens),"screens":len(screens),"scores":screens}
           (proof/"summary.json").write_text(json.dumps(summary,indent=2))
-          print("P7_SUMMARY",json.dumps(summary),flush=True)
+          print("P8_SUMMARY",json.dumps(summary),flush=True)
           assert len(results)==20 and all(r["status"]=="PASS" and len(r["screens"])==3 for r in results),"session failure; preserve evidence"
-          assert summary["filter-none"]["visible"]==24,"filter-none hypothesis not validated"
+          assert summary["path-painter"]["visible"]==24,"path-painter hypothesis not validated"
           PY
       - name: Preserve evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: perf-01-p7-logo-evidence
+          name: perf-01-p8-logo-evidence
           path: ${{ runner.temp }}/logo-proof/
           if-no-files-found: warn
           retention-days: 14
