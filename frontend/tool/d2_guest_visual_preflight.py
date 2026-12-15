@@ -13,7 +13,7 @@ results = []
 with sync_playwright() as pw, serve(root) as origin:
     for engine, case in (("webkit", "pointer-guide"), ("chromium", "barriers")):
         with getattr(pw, engine).launch(headless=True) as browser:
-            result = visit_remaining(browser, origin, case, "fr", (390, 844))
+            result = visit_remaining(browser, origin, case, "fr", (390, 844), require_brand=True)
             result.update(engine=engine, browser_version=browser.version,
                           source_sha=os.environ["EXPECTED_SHA"],
                           build_sha256=hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest())

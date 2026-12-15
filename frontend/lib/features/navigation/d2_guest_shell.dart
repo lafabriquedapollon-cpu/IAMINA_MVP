@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/amina_visual_language.dart';
@@ -233,15 +234,29 @@ class _GuestBrand extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: Image.asset(
-          'assets/images/iamina_logo_horizontal.png',
-          key: const Key('d2-guest-brand'),
-          semanticLabel: 'IAMINA',
-          width: 156,
-          height: 32,
-          fit: BoxFit.contain,
-          filterQuality: FilterQuality.low,
-        ),
+        // Match the established enrollment logo's native Web image path.
+        // The URL is a relative, bundled static asset; no patient state,
+        // credentials, third-party origin or blob permission is introduced.
+        child: kIsWeb
+            ? Image.network(
+                'assets/assets/images/iamina_logo_horizontal.png',
+                key: const Key('d2-guest-brand'),
+                semanticLabel: 'IAMINA',
+                width: 156,
+                height: 32,
+                fit: BoxFit.contain,
+                webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                errorBuilder: (_, __, ___) => const Text('IAMINA'),
+              )
+            : Image.asset(
+                'assets/images/iamina_logo_horizontal.png',
+                key: const Key('d2-guest-brand'),
+                semanticLabel: 'IAMINA',
+                width: 156,
+                height: 32,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.low,
+              ),
       ),
     );
   }

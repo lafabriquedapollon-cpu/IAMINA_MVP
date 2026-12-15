@@ -156,7 +156,7 @@ def keyboard_activate(page, target, trace):
     page.wait_for_timeout(400)
 
 
-def visit_remaining(browser, origin, case, lang, viewport):
+def visit_remaining(browser, origin, case, lang, viewport, *, require_brand=False):
     locale, home, measures, reports, profile, add, guide, limits, gm, gr, gp, sensors, summary, languages = COPY[lang]
     w, h = viewport
     mobile = w < 700
@@ -184,6 +184,18 @@ def visit_remaining(browser, origin, case, lang, viewport):
             ph.wait_for(state="attached",timeout=30000)
             ph.evaluate("(element) => element.click()")
             text_visible(page, add)
+            if require_brand:
+                # Native image witness, not just a successful static GET.
+                # Do not accept the error fallback as graphical identity.
+                logo = page.locator('img[src$="/assets/images/iamina_logo_horizontal.png"]')
+                expect(logo).to_have_count(1, timeout=15000)
+                expect(logo).to_be_visible(timeout=15000)
+                expect(logo).to_have_js_property("complete", True, timeout=15000)
+                dimensions = logo.evaluate("(img) => [img.naturalWidth, img.naturalHeight]")
+                assert all(value > 0 for value in dimensions), "Brand image not decoded"
+                assert logo.evaluate("(img) => new URL(img.src, document.baseURI).origin") == origin
+                record["brand_image_dimensions"] = dimensions
+                capture("brand")
             if case == "language-refresh":
                 nav(page, profile, mobile)
                 text_visible(page, languages)
