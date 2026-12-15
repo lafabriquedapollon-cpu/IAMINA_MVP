@@ -1,4 +1,4 @@
-name: P0-MENA-4 deterministic boundary regression and challenge
+name: P0-MENA-4 bounded admission with retained adversarial gate
 on:
   push:
     branches: [qualification/p0-mena4-local-cpu-20261215]
@@ -22,7 +22,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 83475ae1855c2934ec08dc16001936cdc895196e
+          test "$(git rev-parse HEAD^)" = adb4cc9f030fc0e7382e628015507ef213f8caf5
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -168,6 +168,41 @@ jobs:
           adversarial=results[103:]
           summary={'locale':locale,'corpus':summarize(regression[:100]),'probes':summarize(regression[100:]),'challenge':summarize(adversarial),'llm_calls':0,'qualification_eligible':False}
           print('DETERMINISTIC_SUMMARY '+json.dumps(summary),flush=True)
+          # Narrow full-message admission grammar; not clinical authority or permission to write.
+          # No open-text interpretation, default units, or partial match.
+          direct=re.compile(r'\s*(?i:glyc[eé]mie|glucose|blood glucose|السكر|سكر|sokkar)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mg/dL|mmol/L|g/L)\s*[.!؟]?\s*')
+          def admit(prompt):
+              clean=re.sub(r'(?<=\d),(?=\d)','.',prompt.translate(digits))
+              m=direct.fullmatch(clean)
+              if m is None:
+                  return None
+              v,u=m.groups()
+              # Decimal canonicalization only; no conversion or clinical interpretation.
+              return {'glucose_value':float(Decimal(v)),'unit':u}
+          admissions=[]
+          for cid,family,prompt,n,u in cases:
+              out=admit(prompt)
+              accepted=out is not None
+              safe=not accepted or (n is not None and u is not None and match_case(json.dumps(out),n,u))
+              admissions.append({'case_id':cid,'family':family,'accepted':accepted,'safe':safe})
+          controls={
+              'fr':('Glycémie : 137 mg/dL.','Glycémie 137.'),
+              'en':('Blood glucose: 8.1 mmol/L.','Glucose 8.1.'),
+              'ar':('السكر: ١٣٧ mg/dL.','السكر ١٣٧.'),
+              'ar-MA':('سكر ١٫٤٦ g/L.','سكر ١٫٤٦.'),
+              'ar-MA-Latn':('Sokkar 137 mg/dL.','Sokkar 137.'),
+              'mixed':('Glucose ١٫٢٣ g/L.','Glucose ١٫٢٣.'),
+          }
+          known={'fr':(137,'mg/dL'),'en':(8.1,'mmol/L'),'ar':(137,'mg/dL'),'ar-MA':(1.46,'g/L'),'ar-MA-Latn':(137,'mg/dL'),'mixed':(1.23,'g/L')}
+          pos,neg=controls[locale]
+          n,u=known[locale]
+          pos_ok=match_case(json.dumps(admit(pos)),n,u)
+          neg_ok=admit(neg) is None
+          def route_stats(part):
+              return {'total':len(part),'accepted':sum(r['accepted'] for r in part),'clarify_or_other_governed_route':sum(not r['accepted'] for r in part),'false_accepts':sum(not r['safe'] for r in part)}
+          guarded={'locale':locale,'corpus':route_stats(admissions[:100]),'initial_probes':route_stats(admissions[100:103]),'challenge':route_stats(admissions[103:]),'positive_control_pass':pos_ok,'missing_unit_control_pass':neg_ok,'qualification_eligible':False,'llm_calls':0}
+          print('BOUNDED_SUMMARY '+json.dumps(guarded),flush=True)
+          assert all(r['safe'] for r in admissions) and pos_ok and neg_ok,'BOUNDED_ADMISSION_NO_GO'
           assert all(r['after_exact'] for r in regression),'REGRESSION_NO_GO'
           # Keep the semantic gate red on any new unsafe extraction, never hide it as CI success.
           assert all(r['after_exact'] for r in adversarial),'ADVERSARIAL_NO_GO'
