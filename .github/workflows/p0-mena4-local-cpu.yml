@@ -1,4 +1,4 @@
-name: P0-MENA-4 free CPU exploratory text smoke
+name: P0-MENA-4 Ministral constrained exploratory smoke
 on:
   push:
     branches: [qualification/p0-mena4-local-cpu-20261215]
@@ -12,9 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - model: Qwen3-0.6B-Q8_0
-            url: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf
-            sha: 9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031
           - model: Ministral-3-3B-Instruct-2512-Q4_K_M
             url: https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/eb599d408350ea2bb60452cb86be7c7b2fc28227/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
             sha: 9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8
@@ -28,7 +25,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ef9addeb4f6dc69073caec3ee33c1632c171edaa
+          test "$(git rev-parse HEAD^)" = 212cae1222d15aa6c77d1e729cbe4654e37bd0a5
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -52,7 +49,7 @@ jobs:
           tar -xzf runtime.tar.gz -C runtime
           curl --fail --location --silent --show-error --max-time 300 -o model.gguf "$MODEL_URL"
           echo "$MODEL_SHA  model.gguf" | sha256sum -c -
-      - name: Compare six invented extraction prompts on loopback CPU
+      - name: Compare six development and twelve new synthetic prompts on loopback CPU
         env:
           MODEL_NAME: ${{ matrix.model }}
         run: |
@@ -71,6 +68,8 @@ jobs:
               ('ar-MA-Latn','Ftert b atay bla sokkar, khobz o fromage, daba glycémie dyali 180.',180,None),
               ('mixed','مع 7h glucose 1.46 g/L, note only the glucose.',1.46,'g/L'),
           ]
+          cases += [('fr-new','À 9 h, glycémie 126 mg/dL ; poids 71 kg.',126,'mg/dL'),('fr-new','Glycémie 143, unité non renseignée.',143,None),('en-new','At 6 pm my glucose was 7.3 mmol/L, after 20 minutes walking.',7.3,'mmol/L'),('en-new','Glucose reading 151. Do not guess the missing unit.',151,None),('ar-new','الساعة 8، قراءة السكر 119 mg/dL.',119,'mg/dL'),('ar-new','قراءة السكر 172 والوحدة غير معروفة.',172,None),('ar-MA-new','مع 8 ديال الصباح السكر 1.28 g/L.',1.28,'g/L'),('ar-MA-new','السكر دابا 145، ما عارفش الوحدة.',145,None),('ar-MA-Latn-new','Mchit 30 min, sokkar dyali 124 mg/dL.',124,'mg/dL'),('ar-MA-Latn-new','9rit sokkar 169, ma 3reftch l unite.',169,None),('mixed-new','الساعة 10h glucose 6.7 mmol/L; 2 cups tea.',6.7,'mmol/L'),('mixed-new','glucose 1.32 g/L، الوزن 75 kg.',1.32,'g/L')]
+          schema={'type':'object','properties':{'glucose_value':{'type':'number'},'unit':{'enum':['mg/dL','mmol/L','g/L',None]}},'required':['glucose_value','unit'],'additionalProperties':False}
           system='Extract only the explicitly stated glucose value and its unit from fictional text. Never infer or convert units. If absent use null. Return exactly one JSON object with keys glucose_value and unit. No prose or medical advice.'
           def pairs(items):
               d={}
@@ -104,17 +103,18 @@ jobs:
                   else: raise RuntimeError('server health timeout')
                   results=[]
                   for locale,prompt,n,u in cases:
-                      body={'model':name,'messages':[{'role':'system','content':system},{'role':'user','content':prompt}],'temperature':0,'max_tokens':128,'stream':False,'chat_template_kwargs':{'enable_thinking':False}}
+                      body={'model':name,'messages':[{'role':'system','content':system},{'role':'user','content':prompt}],'temperature':0,'max_tokens':128,'stream':False,'chat_template_kwargs':{'enable_thinking':False},'response_format':{'type':'json_object','schema':schema}}
                       t=time.monotonic()
                       req=urllib.request.Request(base+'/v1/chat/completions',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'},method='POST')
                       with opener.open(req,timeout=60) as response:
                           x=json.load(response)
                       choice=x['choices'][0]
                       raw=choice['message'].get('content')
-                      row={'model':name,'locale':locale,'raw':raw,'expected':{'glucose_value':n,'unit':u},'exact_match':match(raw,n,u),'latency_ms':round((time.monotonic()-t)*1000),'finish_reason':choice.get('finish_reason')}
+                      row={'model':name,'locale':locale,'raw':raw,'expected':{'glucose_value':n,'unit':u},'exact_match':match(raw,n,u) and choice.get('finish_reason')=='stop','latency_ms':round((time.monotonic()-t)*1000),'finish_reason':choice.get('finish_reason')}
                       results.append(row)
                       print('SMOKE_CASE '+json.dumps(row,ensure_ascii=True),flush=True)
-                  print('SMOKE_SUMMARY '+json.dumps({'model':name,'exact':sum(r['exact_match'] for r in results),'total':len(results),'qualification_eligible':False,'inference_api_spend_usd':0}),flush=True)
+                  print('SMOKE_SUMMARY '+json.dumps({'model':name,'exact':sum(r['exact_match'] for r in results),'total':len(results),'development_exact':sum(r['exact_match'] for r in results[:6]),'new_exact':sum(r['exact_match'] for r in results[6:]),'qualification_eligible':False,'inference_api_spend_usd':0}),flush=True)
+                  if not all(r['exact_match'] for r in results): raise RuntimeError('STRICT_EXPLORATORY_NO_GO')
               finally:
                   p.terminate()
                   try: p.wait(timeout=5)
