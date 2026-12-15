@@ -26,6 +26,7 @@ class _DocumentSourceClockDialogState extends State<DocumentSourceClockDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 520),
       title: Text(l10n.csvClockTitle),
       content: SingleChildScrollView(
         child: Column(

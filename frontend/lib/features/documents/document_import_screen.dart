@@ -274,20 +274,20 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
   Widget _buildPreview() {
     final p = _preview!;
     final l10n = AppLocalizations.of(context)!;
+    final warnings = l10n.localizedImportWarnings(p.warnings);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _ConfidenceBanner(
-            confidence: p.confidence,
-            needsReview: p.needsReview,
-          ),
+          _ImportReviewBanner(blocked: !p.canConfirm),
           const SizedBox(height: 16),
           _SectionTitle(title: l10n.analyzedDocument, subtitle: _fileName),
           const SizedBox(height: 20),
           if (p.errors.isNotEmpty) ...[
-            _ErrorCard(message: p.errors.join('\n')),
+            _ErrorCard(message: p.sourceFormat == 'csv'
+                ? l10n.csvClockBlocked
+                : l10n.importBlockedBody),
             const SizedBox(height: 16),
           ],
           if (p.glucoseReadings.isNotEmpty) ...[
@@ -320,17 +320,13 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             _NotesCard(notes: p.clinicalNotes),
             const SizedBox(height: 16),
           ],
-          if (p.warnings.isNotEmpty) ...[
-            ...p.warnings.map((w) => _WarningTile(warning: w)),
+          if (warnings.isNotEmpty) ...[
+            ...warnings.map((w) => _WarningTile(warning: w)),
             const SizedBox(height: 16),
           ],
           if (!p.hasUsefulData) ...[
             const _EmptyCard(),
             const SizedBox(height: 16),
-          ],
-          if (p.sourceFormat == 'csv' && p.errors.isNotEmpty) ...[
-            _ErrorCard(message: l10n.csvClockBlocked),
-            const SizedBox(height: 12),
           ],
           if (p.hasUsefulData) ...[
             SizedBox(
@@ -370,7 +366,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
                   borderRadius: BorderRadius.circular(14),
                 ),
               ),
-              child: Text(l10n.cancelImport),
+              child: Text(p.canConfirm ? l10n.cancelImport : l10n.importRetrySource),
             ),
           ),
           const SizedBox(height: 40),
@@ -416,7 +412,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           ],
           if (r.errors.isNotEmpty) ...[
             const SizedBox(height: 12),
-            _ErrorCard(message: r.errors.join('\n')),
+            _ErrorCard(message: l10n.importSaveIssue),
           ],
           const SizedBox(height: 32),
           SizedBox(

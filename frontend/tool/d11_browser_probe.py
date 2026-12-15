@@ -154,6 +154,8 @@ def exercise(browser, origin, engine, lang, w, h):
         assert preview["glucose_readings"][0]["value_mgdl"]==126
         control("d11-confirm-import",True)
         assert reports()==[]
+        control("d11-review-ready")
+        assert not any("extracted=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
         shot("preview")
         with page.expect_response(lambda r: "/api/v1/documents/confirm/" in r.url
                 and r.request.method=="POST",timeout=30000) as response:
@@ -170,6 +172,9 @@ def exercise(browser, origin, engine, lang, w, h):
         preview=clock(False)
         assert "csv_review_required" in preview["errors"]
         control("d11-confirm-import",False)
+        control("d11-review-blocked")
+        assert "d11-review-ready" not in ui()
+        assert not any("csv_review_required" in x or "timestamp_requires_review=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
         shot("blocked")
         assert len(reports())==1
         assert len([n for n in network if n[0]=="POST"])==3,network

@@ -87,55 +87,44 @@ class _FormatChip extends StatelessWidget {
   );
 }
 
-class _ConfidenceBanner extends StatelessWidget {
-  final double confidence;
-  final bool needsReview;
-  const _ConfidenceBanner({
-    required this.confidence,
-    required this.needsReview,
-  });
+class _ImportReviewBanner extends StatelessWidget {
+  const _ImportReviewBanner({required this.blocked});
+  final bool blocked;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final pct = (confidence * 100).round();
-    final color = confidence >= 0.7
-        ? AminaTheme.teal500
-        : confidence >= 0.4
-        ? Colors.amber
-        : Colors.red;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            confidence >= 0.7 ? Icons.check_circle : Icons.info_outline,
-            color: color,
-            size: 20,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l10n.confidencePercent(pct),
-                  style: TextStyle(fontWeight: FontWeight.w700, color: color),
-                ),
-                if (needsReview)
-                  Text(
-                    l10n.verifyBeforeConfirming,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-              ],
+    final color = blocked ? Colors.red.shade800 : AminaTheme.textPrimary(context);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: ValueKey(blocked ? 'd11-review-blocked' : 'd11-review-ready'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(blocked ? Icons.error_outline : Icons.fact_check_outlined,
+                color: color, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(blocked ? l10n.importBlockedTitle : l10n.importReviewTitle,
+                    style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+                  const SizedBox(height: 4),
+                  Text(blocked ? l10n.importBlockedBody : l10n.importReviewBody,
+                    style: TextStyle(fontSize: 13, color: AminaTheme.textPrimary(context))),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -12,7 +12,7 @@ extension DocumentImportLocalizedCopy on AppLocalizations {
   }
 
   String get fileReadFailed => _pick(en: 'Unable to read this file.', fr: 'Impossible de lire le fichier.', ar: 'تعذر قراءة الملف.');
-  String documentError(Object error) => _pick(en: 'Error: $error', fr: 'Erreur : $error', ar: 'خطأ: $error');
+  String documentError(Object error) => fileReadFailed;
   String get documentAnalysisFailed => _pick(en: 'The server could not analyze this document. Please try again.', fr: 'Le serveur n’a pas pu analyser ce document. Veuillez réessayer.', ar: 'تعذر على الخادم تحليل هذا المستند. يرجى المحاولة مرة أخرى.');
   String get documentConfirmationFailed => _pick(en: 'Confirmation result unavailable. Check your history before reimporting.', fr: 'Résultat de confirmation indisponible. Vérifiez votre historique avant de réimporter.', ar: 'نتيجة التأكيد غير متاحة. تحقق من السجل قبل إعادة الاستيراد.');
   String get csvClockTitle => _pick(en: 'Source dates and time zone', fr: 'Dates et fuseau du fichier', ar: 'تواريخ الملف والمنطقة الزمنية');
@@ -24,12 +24,60 @@ extension DocumentImportLocalizedCopy on AppLocalizations {
   String get csvDateOrderMdy => _pick(en: 'Month / Day / Year', fr: 'Mois / Jour / Année', ar: 'شهر / يوم / سنة');
   String get csvAnalyze => _pick(en: 'Analyze file', fr: 'Analyser le fichier', ar: 'تحليل الملف');
   String get csvClockBlocked => _pick(en: 'Import blocked. Check the file, glucose units, dates and source time zone. Select the file again to correct the options.', fr: 'Import bloqué. Vérifiez le fichier, les unités glycémiques, les dates et le fuseau source. Sélectionnez à nouveau le fichier pour corriger les options.', ar: 'تم إيقاف الاستيراد. تحقق من الملف ووحدات الغلوكوز والتواريخ والمنطقة الزمنية للمصدر. اختر الملف مجددًا لتصحيح الخيارات.');
+  String get importReviewTitle => _pick(en: 'Review before saving', fr: 'Vérification avant enregistrement', ar: 'المراجعة قبل الحفظ');
+  String get importBlockedTitle => _pick(en: 'Import blocked', fr: 'Import bloqué', ar: 'تم إيقاف الاستيراد');
+  String get importBlockedBody => _pick(en: 'Nothing from this preview has been saved. Correct the source document before trying again.', fr: 'Aucune donnée de cet aperçu n’a été enregistrée. Corrigez le fichier source avant de réessayer.', ar: 'لم تُحفظ أي بيانات من هذه المعاينة. صحح المستند المصدر قبل المحاولة مجددًا.');
+  String get importReviewBody => _pick(en: 'Compare the extracted data with your document. This is not a medical validation.', fr: 'Comparez les données extraites avec votre document. Il ne s’agit pas d’une validation médicale.', ar: 'قارن البيانات المستخرجة بمستندك. هذا ليس تحققًا طبيًا.');
+  String get importUnknownWarning => _pick(en: 'Some extracted information requires review. Compare it with the original file.', fr: 'Certaines informations extraites nécessitent une vérification. Comparez-les au fichier original.', ar: 'تحتاج بعض المعلومات المستخرجة إلى المراجعة. قارنها بالملف الأصلي.');
+  String get importSkippedRows => _pick(en: 'Some rows were excluded. Compare the preview with the original file.', fr: 'Certaines lignes ont été exclues. Comparez l’aperçu au fichier original.', ar: 'تم استبعاد بعض الصفوف. قارن المعاينة بالملف الأصلي.');
+  String get importClockIssue => _pick(en: 'Some dates or times cannot be verified. Check the source time zone and date order.', fr: 'Certaines dates ou heures ne peuvent pas être vérifiées. Contrôlez le fuseau source et l’ordre des dates.', ar: 'تعذر التحقق من بعض التواريخ أو الأوقات. تحقق من المنطقة الزمنية للمصدر وترتيب التواريخ.');
+  String get importUnitIssue => _pick(en: 'Some glucose units are missing or inconsistent. Check the units in the original file.', fr: 'Certaines unités glycémiques sont absentes ou incohérentes. Vérifiez les unités du fichier original.', ar: 'بعض وحدات الغلوكوز مفقودة أو غير متسقة. تحقق من الوحدات في الملف الأصلي.');
+  String get importRetrySource => _pick(en: 'Choose another file or correct the source', fr: 'Choisir un autre fichier ou corriger la source', ar: 'اختر ملفًا آخر أو صحح المصدر');
+  String get importSaveIssue => _pick(en: 'The import could not be confirmed. Check your history before trying again.', fr: 'L’import n’a pas pu être confirmé. Vérifiez votre historique avant de réessayer.', ar: 'تعذر تأكيد الاستيراد. تحقق من السجل قبل المحاولة مجددًا.');
+
+  /// CSV diagnostics are internal counters, not patient-facing prose.
+  /// Ignore only the two proven informational counters; unknown positive
+  /// counters and unknown messages produce a visible review notice.
+  List<String> localizedImportWarnings(List<String> warnings) {
+    final result = <String>{};
+    final counter = RegExp(r'^([a-z_]+)=([0-9]+)$');
+    for (final warning in warnings) {
+      final parts = warning.split(';');
+      final matches = parts.map(counter.firstMatch).toList();
+      if (matches.any((match) => match == null)) {
+        result.add(importUnknownWarning);
+        continue;
+      }
+      for (final match in matches.whereType<RegExpMatch>()) {
+        final key = match.group(1)!;
+        final value = int.tryParse(match.group(2)!);
+        if (value == 0 || key == 'extracted') continue;
+        if (key == 'timestamp_requires_review' ||
+            key == 'repeated_unresolved_wall_time_groups' ||
+            key.startsWith('dst_')) {
+          result.add(importClockIssue);
+        } else if (key == 'unit_missing_or_conflicting') {
+          result.add(importUnitIssue);
+        } else if (const {
+          'non_egv', 'non_glucose_event', 'row_width',
+          'glucose_missing_or_conflicting', 'non_numeric_glucose',
+          'out_of_existing_range',
+        }.contains(key)) {
+          result.add(importSkippedRows);
+        } else {
+          result.add(importUnknownWarning);
+        }
+      }
+    }
+    return result.toList(growable: false);
+  }
+
   String get analyzedDocument => _pick(en: 'Analyzed document', fr: 'Document analysé', ar: 'المستند المحلل');
   String get glucoseReadings => _pick(en: 'Glucose readings', fr: 'Glycémies', ar: 'قراءات الغلوكوز');
   String get labResults => _pick(en: 'Lab results', fr: 'Bilan biologique', ar: 'نتائج التحاليل');
   String get medicines => _pick(en: 'Medications detected — not imported', fr: 'Médicaments détectés — non importés', ar: 'أدوية مكتشفة — لن يتم استيرادها');
   String get clinicalNotes => _pick(en: 'Clinical notes', fr: 'Observations cliniques', ar: 'ملاحظات سريرية');
-  String get confirmImport => _pick(en: '✓ Confirm import', fr: '✓ Confirmer l’import', ar: '✓ تأكيد الاستيراد');
+  String get confirmImport => _pick(en: 'Confirm import', fr: 'Confirmer l’import', ar: 'تأكيد الاستيراد');
   String get cancelImport => _pick(en: 'Cancel', fr: 'Annuler', ar: 'إلغاء');
   String get documentImported => _pick(en: 'Document imported!', fr: 'Document importé !', ar: 'تم استيراد المستند!');
   String get importFailed => _pick(en: 'Import failed', fr: 'Erreur lors de l’import', ar: 'فشل الاستيراد');

@@ -1,4 +1,5 @@
 import 'package:amina/data/models/document_models.dart';
+import 'package:amina/core/localization/document_import_localized_copy.dart';
 import 'package:amina/features/documents/document_source_clock_dialog.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,31 @@ PulperPreview preview({List<String> errors = const [], bool hasReading = true}) 
     );
 
 void main() {
+  testWidgets('localized diagnostics retain actionable warnings without raw codes', (tester) async {
+    for (final lang in ['fr', 'ar', 'en']) {
+      late AppLocalizations copy;
+      await tester.pumpWidget(MaterialApp(
+        locale: Locale(lang),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          copy = AppLocalizations.of(context)!;
+          return const SizedBox();
+        }),
+      ));
+      await tester.pumpAndSettle();
+      expect(copy.localizedImportWarnings(['extracted=1;repeated_unresolved_wall_time_groups=0']), isEmpty);
+      final warnings = copy.localizedImportWarnings([
+        'dst_fold=1;extracted=1;timestamp_requires_review=1;unit_missing_or_conflicting=2;non_egv=3',
+        'unknown_positive_counter=1', 'private diagnostic',
+      ]);
+      expect(warnings, containsAll([copy.importClockIssue, copy.importUnitIssue, copy.importSkippedRows, copy.importUnknownWarning]));
+      expect(warnings.length, 4);
+      expect(warnings.join(), isNot(contains('dst_fold')));
+      expect(warnings.join(), isNot(contains('private diagnostic')));
+      expect(copy.documentError(StateError('private diagnostic')), copy.fileReadFailed);
+    }
+  });
   test('blocking errors cannot enable confirmation even with extracted values', () {
     expect(preview(errors: ['csv_review_required']).hasUsefulData, isTrue);
     expect(preview(errors: ['csv_review_required']).canConfirm, isFalse);

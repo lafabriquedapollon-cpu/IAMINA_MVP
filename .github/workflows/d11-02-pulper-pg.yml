@@ -5,6 +5,28 @@ on:
 permissions:
   contents: read
 jobs:
+  flutter-document:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Analyze import implementation and run document tests
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub lib/features/documents/document_import_screen.dart lib/features/documents/document_import_screen_presentation.dart lib/features/documents/document_source_clock_dialog.dart lib/services/api_client.dart lib/data/models/document_models.dart lib/core/localization/document_import_localized_copy.dart
+          flutter test --no-pub --reporter expanded test/features/documents/d11_document_clock_test.dart test/features/documents/document_import_decomposition_contract_test.dart test/features/document_import_truthfulness_contract_test.dart test/document_import_english_localization_contract_test.dart
   browser-document:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -60,10 +82,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '67a9f9b5fec396df8971034905e3a9d82f8dfd52'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml frontend/tool/d11_browser_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          git diff --exit-code HEAD^ HEAD -- backend frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock vercel.json
-          echo "REUSED_BACKEND_FLUTTER_GREEN_49656762359"
+          test "$(git rev-parse HEAD^)" = '46848e4fc16694f91a039aa3fdf1479ebd68f0c5'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml frontend/lib/core/localization/document_import_localized_copy.dart frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/lib/features/documents/document_source_clock_dialog.dart frontend/test/features/documents/d11_document_clock_test.dart frontend/tool/d11_browser_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git diff --exit-code HEAD^ HEAD -- backend frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock vercel.json
+          echo "REUSED_BACKEND_GREEN_49656762359"
           test "$DATABASE_URL" = 'postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci'
           test "$REDIS_URL" = 'redis://127.0.0.1:6379/0'
           test ! -e .env
