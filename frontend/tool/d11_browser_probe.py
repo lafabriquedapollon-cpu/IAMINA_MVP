@@ -47,7 +47,7 @@ def exercise(browser, origin, engine, lang, w, h):
     token = tokens[label]
     ctx = browser.new_context(viewport={"width":w, "height":h},
         device_scale_factor=1, has_touch=w<1000, locale=lang, service_workers="block")
-    blocked, errors, frames, network = [], [], [], []
+    blocked, errors, frames, network, bad_fonts = [], [], [], [], []
     def guard(route):
         url = route.request.url
         if ((url.startswith(origin+"/") and route.request.method == "GET")
@@ -63,6 +63,8 @@ def exercise(browser, origin, engine, lang, w, h):
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("response", lambda r: network.append((r.request.method,r.status))
             if r.url.startswith(backend+"/api/v1/documents/") else None)
+    page.on("response", lambda r: bad_fonts.append((r.status, r.url.split("?",1)[0]))
+            if r.url.startswith(origin+"/qa-font-fallback/") and r.status >= 400 else None)
     def ui():
         return page.evaluate("JSON.parse(d11Ui())")
     def control(key, enabled=None):
@@ -142,7 +144,7 @@ def exercise(browser, origin, engine, lang, w, h):
         shot("blocked")
         assert len(reports())==1
         assert len([n for n in network if n[0]=="POST"])==3,network
-        assert not errors and not blocked, (errors,blocked)
+        assert not errors and not blocked and not bad_fonts, (errors,blocked,bad_fonts)
         result={"case":label,"source":os.environ["GITHUB_SHA"],"status":"PASS",
                 "real_http":True,"frames":frames,"network":network}
         print("PASS",label,flush=True)

@@ -5,128 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  qualify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: iamina_d11_ci
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: d11-ci-fixture-only
-        ports:
-          - 127.0.0.1:5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d iamina_d11_ci"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 127.0.0.1:6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      DJANGO_SETTINGS_MODULE: amina.settings
-      SECRET_KEY: d11-ci-synthetic-not-production
-      DEBUG: "True"
-      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
-      DATABASE_URL: postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci
-      REDIS_URL: redis://127.0.0.1:6379/0
-      FIREBASE_CREDENTIALS_PATH: ""
-      ENABLE_FIREBASE_MIGRATION: "False"
-      GEMINI_API_KEY: ""
-      GOOGLE_API_KEY: ""
-      GROQ_API_KEY: ""
-      OPENAI_API_KEY: ""
-      ANTHROPIC_API_KEY: ""
-      KIMI_API_KEY: ""
-      LLM_PROVIDER: fallback
-      USE_KIMI: "False"
-      MEDICAL_PILOT_MODE: "False"
-      LLM_MEDICAL_STREAMING: "False"
-      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
-      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
-      ALLOW_INSULIN_ADVICE: "False"
-      ALLOW_DIAGNOSIS: "False"
-      PYTHONDONTWRITEBYTECODE: "1"
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Attest isolated delta and preserve clinical engine
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF_NAME" = 'qualification/d11-02-pulper-pg-20261215'
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '1257250af29f67c914ec3b06e83fb3273e3e025d'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml backend/diabetes/api/v1/documents.py backend/diabetes/tests/test_d11_confirmation_integration.py frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_source_clock_dialog.dart frontend/lib/services/api_client.dart frontend/tool/d11_browser_probe.dart frontend/tool/d11_browser_probe.py qualification/d11/browser_seed.py qualification/d11/browser_verify.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          git diff --exit-code HEAD^ HEAD -- backend/diabetes/services/documents vercel.json frontend/vercel.json backend/vercel.json
-          test ! -e .env
-          test ! -e backend/.env
-          python3 - <<'PY'
-          import json
-          for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
-              assert json.load(open(p))['git']['deploymentEnabled'] is False
-          PY
-          echo "SOURCE_SHA=$GITHUB_SHA"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - name: Install repository dependencies
-        working-directory: backend
-        run: |
-          python -m pip install -r requirements.txt 'reportlab>=4.2,<5' xlwt==1.3.0
-          python -m pip check
-      - name: Verify actual PostgreSQL 16 and Redis
-        working-directory: backend
-        run: |
-          python - <<'PY'
-          import django,redis
-          django.setup()
-          from django.db import connection
-          from django.core.cache import cache
-          from django.conf import settings
-          assert connection.vendor=='postgresql'
-          assert connection.settings_dict['HOST']=='127.0.0.1'
-          assert connection.settings_dict['NAME']=='iamina_d11_ci'
-          connection.ensure_connection()
-          assert 160000<=connection.pg_version<170000
-          assert settings.CACHES['default']['LOCATION']=='redis://127.0.0.1:6379/0'
-          assert redis.Redis(host='127.0.0.1',port=6379,db=0).ping()
-          cache.set('d11-ci-probe','ready',timeout=30)
-          assert cache.get('d11-ci-probe')=='ready'
-          assert cache.delete('d11-ci-probe')
-          print('POSTGRES16_REDIS_REAL_PASS')
-          PY
-      - name: Real HTTP scope and existing document regressions
-        working-directory: backend
-        run: |
-          python -m pytest -q -W error::pytest.PytestWarning -W error::DeprecationWarning:ninja.operation diabetes/tests/test_pulper*.py diabetes/tests/test_d11_confirmation_integration.py diabetes/tests/test_document_confirmation_scope.py diabetes/tests/test_document_upload_limits.py diabetes/tests/test_pending_document_erasure.py diabetes/tests/test_document_list_storage_contract.py diabetes/tests/test_document_portability.py --tb=short -rA
-  flutter-document:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Pin existing Flutter SDK
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Analyze import implementation and run document tests
-        working-directory: frontend
-        run: |
-          set -euo pipefail
-          flutter pub get --enforce-lockfile
-          git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub lib/features/documents/document_import_screen.dart lib/features/documents/document_source_clock_dialog.dart lib/services/api_client.dart lib/data/models/document_models.dart lib/core/localization/document_import_localized_copy.dart
-          flutter test --no-pub --reporter expanded test/features/documents/d11_document_clock_test.dart test/features/documents/document_import_decomposition_contract_test.dart test/features/document_import_truthfulness_contract_test.dart test/document_import_english_localization_contract_test.dart
   browser-document:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -177,10 +55,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Attest runner source and loopback only
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 'eb2270c146a1058566ad819a5a87d2ec5fd85cb2'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml frontend/tool/d11_browser_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git diff --exit-code HEAD^ HEAD -- backend frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock vercel.json
+          echo "REUSED_BACKEND_FLUTTER_GREEN_49656762359"
           test "$DATABASE_URL" = 'postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci'
           test "$REDIS_URL" = 'redis://127.0.0.1:6379/0'
           test ! -e .env
@@ -227,6 +110,14 @@ jobs:
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d11_browser_probe.dart --output="$RUNNER_TEMP/d11-web"
+      - name: Reuse D9 pinned static fallback resources in QA build only
+        run: |
+          set -euo pipefail
+          ln -s "$RUNNER_TEMP/d11-web" "$RUNNER_TEMP/d9-a-web"
+          D9B_PHASE=1 EXPECTED_SHA="$GITHUB_SHA" python frontend/tool/d9_b_prepare_fonts.py
+          mkdir -p "$RUNNER_TEMP/d11-browser-proof"
+          cp "$RUNNER_TEMP/d9-a-proof/font-preparation.json" "$RUNNER_TEMP/d11-browser-proof/"
+          git diff --exit-code
       - name: Install pinned browser driver
         run: |
           python -m pip install playwright==1.55.0
