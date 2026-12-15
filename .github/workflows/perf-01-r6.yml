@@ -54,7 +54,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned offline geometry generator
-        run: python -m pip install --only-binary=:all: Pillow==11.3.0
+        run: |
+          python -m pip install --only-binary=:all: Pillow==11.3.0
       - name: Build isolated synthetic entrypoint, never product bootstrap
         working-directory: frontend
         run: |
@@ -171,7 +172,7 @@ jobs:
           replacement="""child: CustomPaint(
                     key: const ValueKey('p8-dashboard-brand-path'),
                     size: const Size(198, 52),
-                    painter: _P8BrandPathPainter(AminaTheme.isDark(context), Directionality.of(context) == TextDirection.rtl),
+                    painter: _P8BrandPathPainter(AminaTheme.isDark(context), Directionality.of(context).name == 'rtl'),
                   ),"""
           part,n=re.subn(pattern,lambda _:replacement,part)
           assert n==1
