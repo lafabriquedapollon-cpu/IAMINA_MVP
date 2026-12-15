@@ -56,6 +56,29 @@ jobs:
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
           flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart
+          # R6: exclude only known repository placeholders from this disposable
+          # QA checkout, before Flutter builds its own asset manifests.
+          python - <<'PY'
+          from pathlib import Path
+          images = Path("assets/images/.placeholder")
+          assert images.read_bytes() == b"Placeholder for clinical images\n"
+          empty = {
+              "assets/icons/": (".placeholder", b"Placeholder for clinical icons\n"),
+              "assets/food/pictograms/v1/": (".gitkeep", b""),
+          }
+          pubspec = Path("pubspec.yaml")
+          text = pubspec.read_text()
+          for directory, (name, expected) in empty.items():
+              folder = Path(directory)
+              assert sorted(p.name for p in folder.iterdir()) == [name], directory
+              assert (folder / name).read_bytes() == expected, directory
+              line = "    - " + directory + "\n"
+              assert text.count(line) == 1, directory
+              text = text.replace(line, "", 1)
+          images.unlink()
+          pubspec.write_text(text)
+          print("RECETTE_R6_SOURCE_PLACEHOLDERS_EXCLUDED", 3, flush=True)
+          PY
           flutter build web --release --no-pub --no-web-resources-cdn \
             --target=tool/recette_hosted_candidate.dart \
             --output="$RECETTE_WEB" \
@@ -169,6 +192,38 @@ jobs:
                      "source_sha":os.environ["EXPECTED_SHA"]}
           (proof / "font-preparation.json").write_text(json.dumps(receipt,indent=2))
           print("RECETTE_LOCAL_FONTS_READY",json.dumps(receipt),flush=True)
+          PY
+          # Keep the publisher's path restrictions unchanged. Fail before
+          # browser tests if a new unexpected file or stale manifest appears.
+          python - <<'PY'
+          import base64, json, os, re
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          build_id = root / ".last_build_id"
+          assert re.fullmatch(b"[a-f0-9]{32}", build_id.read_bytes())
+          build_id.unlink()
+          binary = (root / "assets/AssetManifest.bin").read_bytes()
+          encoded = json.loads((root / "assets/AssetManifest.bin.json").read_text())
+          assert base64.b64decode(encoded, validate=True) == binary
+          excluded = ("assets/images/.placeholder", "assets/icons/.placeholder",
+                      "assets/food/pictograms/v1/.gitkeep")
+          for key in excluded:
+              assert key.encode() not in binary, key
+              assert not (root / "assets" / key).exists(), key
+          files = []
+          for p in root.rglob("*"):
+              assert not p.is_symlink(), p
+              if not p.is_file():
+                  continue
+              rel = p.relative_to(root)
+              assert not any(q.startswith(".") or q.lower() in
+                             ("api","functions","backend","node_modules") for q in rel.parts), rel
+              assert not rel.as_posix().endswith((".env",".map","iamina_service_worker.js",
+                         "flutter_service_worker.js","iamina_app_lock.js","drift_worker.js")), rel
+              assert p.stat().st_size <= 40*1024*1024, rel
+              files.append(p)
+          assert sum(p.stat().st_size for p in files) < 100*1024*1024
+          print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
           PY
           (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
       - name: Test real UI and D9 meal under simulated HTTPS, with network isolation
