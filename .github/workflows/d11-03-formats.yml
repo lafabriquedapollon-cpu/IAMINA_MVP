@@ -1,0 +1,121 @@
+name: D11-03 formats synthetic qualification
+on:
+  push:
+    branches: [qualification/d11-02-pulper-pg-20261215]
+    paths:
+      - 'qualification/d11/formats_manifest.json'
+      - 'qualification/d11/generate_formats.py'
+      - 'qualification/d11/qualify_formats.py'
+      - '.github/workflows/d11-03-formats.yml'
+permissions:
+  contents: read
+jobs:
+  formats:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d11_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: d11-ci-fixture-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d11_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: d11-ci-synthetic-not-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest synthetic-only qualification delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '3fba3e31ab3ea45cc600dd5982e9e7eda588cf2b'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-formats.yml qualification/d11/formats_manifest.json qualification/d11/generate_formats.py qualification/d11/qualify_formats.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git diff --exit-code HEAD^ HEAD -- backend frontend vercel.json
+          test ! -e .env
+          test ! -e backend/.env
+          python3 - <<'PY'
+          import json
+          for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
+              assert json.load(open(p))['git']['deploymentEnabled'] is False
+          PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install repository dependencies
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt 'reportlab>=4.2,<5' xlwt==1.3.0
+          python -m pip check
+      - name: Verify actual PostgreSQL 16 and Redis
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import django,redis
+          django.setup()
+          from django.db import connection
+          from django.core.cache import cache
+          from django.conf import settings
+          assert connection.vendor=='postgresql'
+          assert connection.settings_dict['HOST']=='127.0.0.1'
+          assert connection.settings_dict['NAME']=='iamina_d11_ci'
+          connection.ensure_connection()
+          assert 160000<=connection.pg_version<170000
+          assert settings.CACHES['default']['LOCATION']=='redis://127.0.0.1:6379/0'
+          assert redis.Redis(host='127.0.0.1',port=6379,db=0).ping()
+          cache.set('d11-ci-probe','ready',timeout=30)
+          assert cache.get('d11-ci-probe')=='ready'
+          assert cache.delete('d11-ci-probe')
+          print('POSTGRES16_REDIS_REAL_PASS')
+          PY
+      - name: Regenerate original synthetic corpus and run real format audit
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d11-03"
+          python ../qualification/d11/generate_formats.py "$RUNNER_TEMP/d11-03"
+          python manage.py migrate --noinput
+          PYTHONPATH=. python ../qualification/d11/qualify_formats.py
+      - name: Preserve qualification results even when a gate fails
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d11-03-format-proof
+          path: ${{ runner.temp }}/d11-03/qualification.json
+          if-no-files-found: warn
+          retention-days: 14

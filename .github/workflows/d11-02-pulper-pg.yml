@@ -2,6 +2,12 @@ name: D11-02 Pulper isolated PostgreSQL Redis qualification
 on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
+    paths-ignore:
+      - 'qualification/d11/formats_manifest.json'
+      - 'qualification/d11/generate_formats.py'
+      - 'qualification/d11/qualify_formats.py'
+      - '.github/workflows/d11-03-formats.yml'
+      - '.github/workflows/d11-02-pulper-pg.yml'
 permissions:
   contents: read
 jobs:

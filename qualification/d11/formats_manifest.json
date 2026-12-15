@@ -1,0 +1,12 @@
+{
+  "edge_empty.csv": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "edge_headers_only_libreview.csv": "5ebde2cfd2bd0d7b7a41955d1a6e3267a3cc8c74319c9bb348998b24e9c09164",
+  "edge_not_glucose.csv": "ceafec80b439ed6a5c40adf1d45e7c76db47cca1c11c9e2adc3696d7f40cd066",
+  "iamina_generic_template.csv": "ed66336c85434ed2e0f85564e08e1e1206b255ec855ec575abdcdfe862f76a09",
+  "synthetic_clarity_g7_mgdl.csv": "de27e993f83398f86a6dfa2497b74ef96bf2e4cf02a63dd8a88ed29161fcc86e",
+  "synthetic_clarity_g7_mmol_semicolon_decimal-comma.csv": "49335cb1ebc014376194b0f5336f44f099b6bc62fdb7b3f69b5dbbf22e8e2c82",
+  "synthetic_libreview_casablanca_clock-change_2026-02-15.csv": "e3764da6a4770dc8f069a00a4e09d931fe211690ba79c7e30784492f0b33303b",
+  "synthetic_libreview_mgdl.csv": "53d95516840a7b0cf826fdb50b28a75680e915d73e48bd16aefbf3585238b623",
+  "synthetic_libreview_mmol_ddmmyyyy_24h.csv": "bd731dcaa7b2dba818368dfeb8da56e67ea197b3700fd2fbccafd0031e944e1a",
+  "synthetic_libreview_mmol_semicolon_decimal-comma.csv": "ae6593cd41e379fb186e63d1bf6bca205a1acae821bff0a6493e20524af479cb"
+}
