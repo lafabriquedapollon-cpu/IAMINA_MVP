@@ -390,7 +390,7 @@ jobs:
                       assert img.count()==1
                       img.evaluate("el => el.decode()")
                       assert img.evaluate("el => el.naturalWidth === 580 && el.naturalHeight === 116 && new URL(el.src).origin === location.origin && new URL(el.src).pathname === '/assets/assets/images/iamina_logo_horizontal.png'")
-          '''.replace("\n          ","\n").rstrip())
+          '''.rstrip())
           compile(s,str(p),"exec")
           p.write_text(s)
           PY
