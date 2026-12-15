@@ -45,7 +45,22 @@ def serve(root):
 
 def static_response(route, root, origin, blocked):
     if not static_request_allowed(route.request, (origin,)):
-        blocked.append("nonstatic-request")
+        # Diagnostic metadata only; do not allow the request, log URL paths,
+        # query strings, fragments, credentials, or request bodies.
+        request = route.request
+        try:
+            parsed = urlsplit(request.url)
+            origin_host = urlsplit(origin).hostname
+            scheme = parsed.scheme
+            if scheme not in ("http", "https", "blob", "data", "file", "about", "ws", "wss"):
+                scheme = "other"
+            method = request.method if request.method in ("GET", "HEAD", "POST", "OPTIONS", "PUT", "PATCH", "DELETE") else "other"
+            detail = dict(scheme=scheme, method=method,
+                          same_host=parsed.hostname == origin_host,
+                          resource_type=request.resource_type)
+        except (ValueError, UnicodeError):
+            detail = {"scheme": "invalid"}
+        blocked.append("nonstatic-request:" + json.dumps(detail, sort_keys=True))
         route.abort()
         return
     path = unquote(urlsplit(route.request.url).path).lstrip("/") or "index.html"

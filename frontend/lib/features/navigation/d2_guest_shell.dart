@@ -282,11 +282,14 @@ class _GuestHero extends StatelessWidget {
                 const Icon(Icons.shield_outlined, color: Colors.white, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    _copy(context, 'Aucune donnée personnelle affichée.',
-                        'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.'),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Colors.white,
+                  child: Semantics(
+                    container: true,
+                    child: Text(
+                      _copy(context, 'Aucune donnée personnelle affichée.',
+                          'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.'),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ),
