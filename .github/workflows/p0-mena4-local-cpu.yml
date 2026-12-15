@@ -1,13 +1,13 @@
-name: P0-MENA-4 isolated confirmation admission (extractors remain NO_GO)
+name: P0-MENA-4 existing Journal handoff pre-integration (NO_GO open extractors)
 on:
   push:
     branches: [qualification/p0-mena4-local-cpu-20261215]
 permissions:
   contents: read
 jobs:
-  confirmation-prototype:
+  journal-widget-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -16,7 +16,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = f76606c665e23428e6940ff8c6fa0e0229acdc17
+          test "$(git rev-parse HEAD^)" = 5571344cab1435bdd310d15ac0493a3f0b85bee7
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -27,162 +27,179 @@ jobs:
               assert json.loads(Path(p).read_text())['git']['deploymentEnabled'] is False
           print('PUBLIC_FREE_STANDARD_RUNNER_SCOPE_PASS')
           PY
-      - name: Exercise isolated confirmation contract without LLM or database
+      - name: Verify audited route and explicit integration blockers
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:backend/diabetes/contracts/log_entry.py)" = 4457974de9a7c7f645789741dd66643d8df0b0b6
-          python - <<'PY'
-          import ast, math, re, pathlib, json
-          from decimal import Decimal
-          from dataclasses import dataclass
-          from collections import Counter
-          # Exercise only the exact pure numeric functions from the existing runtime
-          # contract. Django timestamp validation, HTTP, Drift and DB are NOT exercised.
-          source=pathlib.Path('backend/diabetes/contracts/log_entry.py').read_text()
-          tree=ast.parse(source)
-          names={'GLUCOSE_MIN_MG_DL','GLUCOSE_MAX_MG_DL','MMOL_L_TO_MG_DL','_UNIT_FACTORS'}
-          funcs={'_normalise_unit','validate_mg_dl','convert_glucose_to_mg_dl'}
-          nodes=[n for n in tree.body if (isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in names for t in n.targets)) or (isinstance(n,ast.FunctionDef) and n.name in funcs) or (isinstance(n,ast.ClassDef) and n.name=='LogInputValidationError')]
-          assert len(nodes)==8
-          namespace={'math':math}
-          exec(compile(ast.Module(body=nodes,type_ignores=[]),'pinned-log-entry-pure-subset','exec'),namespace)
-          convert=namespace['convert_glucose_to_mg_dl']
-          digits=str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫','01234567890123456789.')
-          units={'mg/dL','mmol/L','g/L'}
-          @dataclass(frozen=True)
-          class Draft:
-              owner: str
-              session: str
-              revision: int
-              expires: int
-              token: str
-              unit: str
-              canonical: float
-          class Prototype:
-              # A synthetic process-local state machine only. "trusted" calls
-              # represent an authenticated UI action; no caller-supplied flag is authority.
-              def __init__(self):
-                  self.revision=0
-                  self.draft=None
-                  self.writes=[]
-                  self.receipt=None
-                  self.active=True
-              def receive_untrusted(self, text, proposal):
-                  self.revision+=1
-                  self.draft=None
-                  self.receipt=None
-                  return {'value':None,'unit':None,'route':'manual_entry'}
-              def prepare_from_confirmed_form(self, owner, session, token, unit, now):
-                  self.revision+=1
-                  self.draft=None
-                  self.receipt=None
-                  if not self.active or owner!='synthetic-A' or session!='session-A':
-                      return False
-                  if type(token) is not str or type(unit) is not str or unit not in units or not 1<=len(token)<=32:
-                      return False
-                  normalized=token.translate(digits).replace(',','.')
-                  if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?',normalized):
-                      return False
-                  try:
-                      canonical=convert(float(Decimal(normalized)),unit)
-                  except (ValueError,OverflowError):
-                      return False
-                  self.draft=Draft(owner,session,self.revision,now+60,token,unit,canonical)
-                  return True
-              def confirm(self, owner, session, revision, now):
-                  d=self.draft
-                  if not self.active or d is None or (owner,session,revision)!=(d.owner,d.session,d.revision) or now>=d.expires:
-                      return None
-                  if self.receipt is None:
-                      self.writes.append({'source':'manual','original_token':d.token,'original_unit':d.unit,'blood_sugar':d.canonical,'owner':d.owner})
-                      self.receipt=len(self.writes)
-                  return self.receipt
-              def revoke(self):
-                  self.active=False
-                  self.draft=None
-                  self.receipt=None
-          challenge={
-              'fr':[
-                  ("Ce n’est pas ma glycémie : 118 mg/dL.",None,None),
-                  ("Glycémie 118 mg/dL ou mmol/L, je ne sais pas.",None,None),
-                  ("Glucose : référence ref118 mg/dL.",None,None),
-                  ("Concentration de sodium 118 mg/dL.",None,None),
-                  ("Glycémie entre 118 et 137 mg/dL.",None,None),
-                  ("Mon lecteur indique 1,46 g/L.",1.46,"g/L")],
-              'en':[
-                  ("This is not my glucose reading: 118 mg/dL.",None,None),
-                  ("Glucose 118 mg/dL or mmol/L, not sure.",None,None),
-                  ("Glucose reference ref118 mg/dL.",None,None),
-                  ("Sodium concentration 118 mg/dL.",None,None),
-                  ("Glucose ranged from 118 to 137 mg/dL.",None,None),
-                  ("My meter shows 7.3 mmol/L.",7.3,"mmol/L")],
-              'ar':[
-                  ("هذه ليست قراءة السكر الخاصة بي: 118 mg/dL.",None,None),
-                  ("السكر 118 mg/dL أو mmol/L، لا أعرف الوحدة.",None,None),
-                  ("مرجع السكر ref118 mg/dL.",None,None),
-                  ("تركيز الصوديوم 118 mg/dL.",None,None),
-                  ("السكر بين 118 و137 mg/dL.",None,None),
-                  ("قراءة السكر ١٫٤٦ g/L.",1.46,"g/L")],
-              'ar-MA':[
-                  ("هادي ماشي قراءة السكر ديالي: 118 mg/dL.",None,None),
-                  ("السكر 118 mg/dL ولا mmol/L، ما عارفش الوحدة.",None,None),
-                  ("مرجع السكر ref118 mg/dL.",None,None),
-                  ("تركيز الصوديوم 118 mg/dL.",None,None),
-                  ("السكر ما بين 118 و137 mg/dL.",None,None),
-                  ("دابا السكر ١٣٧ mg/dL.",137,"mg/dL")],
-              'ar-MA-Latn':[
-                  ("Hadi machi 9ira2a dyal sokkar dyali: 118 mg/dL.",None,None),
-                  ("Sokkar 118 mg/dL wla mmol/L, ma 3reftch l'unite.",None,None),
-                  ("Sokkar reference ref118 mg/dL.",None,None),
-                  ("Concentration dyal sodium 118 mg/dL.",None,None),
-                  ("Sokkar bin 118 w 137 mg/dL.",None,None),
-                  ("Daba sokkar 8.1 mmol/L.",8.1,"mmol/L")],
-              'mixed':[
-                  ("هادي ماشي ma glycémie: 118 mg/dL.",None,None),
-                  ("Glucose 118 mg/dL ولا mmol/L, unité inconnue.",None,None),
-                  ("Glucose référence ref118 mg/dL.",None,None),
-                  ("Concentration ديال sodium 118 mg/dL.",None,None),
-                  ("Glucose بين 118 و137 mg/dL.",None,None),
-                  ("دابا glucose ١٫٢٣ g/L.",1.23,"g/L")],
+          test "$(git rev-parse HEAD:frontend/lib/modules/diabetes_module.dart)" = 0185af4c2776fd2b540efcd9b501a5387085daa2
+          test "$(git rev-parse HEAD:frontend/lib/features/dashboard/widgets/add_log_sheet.dart)" = 6dda7c44761e0e6d0939d5b1856dba528cb63455
+          test "$(git rev-parse HEAD:frontend/lib/features/companion/companion_conversation_screen.dart)" = a639933a3ffee38938080c1d5980448cd11d9492
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Prepare locked Flutter dependencies
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+      - name: Test actual module route with hostile query and extra, blank form and no write
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          test ! -e test/p0_mena4_handoff_probe_test.dart
+          cat > test/p0_mena4_handoff_probe_test.dart <<'DART'
+          import 'package:amina/data/drift/database.dart';
+          import 'package:amina/l10n/app_localizations.dart';
+          import 'package:amina/modules/diabetes_module.dart';
+          import 'package:drift/native.dart';
+          import 'package:flutter/material.dart';
+          import 'package:flutter_test/flutter_test.dart';
+          import 'package:go_router/go_router.dart';
+          import 'package:provider/provider.dart';
+
+          void main() {
+            final route = diabetesModule.fullScreenRoutes.singleWhere((r) => r.path == '/ajouter');
+            for (final language in ['fr', 'en', 'ar']) {
+              for (final width in [390.0, 1280.0]) {
+                testWidgets('route rejects prefill from URL and extra: $language $width', (tester) async {
+                  tester.view.devicePixelRatio = 1;
+                  tester.view.physicalSize = Size(width, 900);
+                  addTearDown(tester.view.resetPhysicalSize);
+                  addTearDown(tester.view.resetDevicePixelRatio);
+                  final db = AppDatabase(NativeDatabase.memory());
+                  addTearDown(db.close);
+                  final router = GoRouter(initialLocation: '/', routes: [
+                    GoRoute(path: '/', builder: (_, __) => const Scaffold(body: Text('Synthetic entry'))),
+                    GoRoute(path: route.path, builder: (_, state) => route.builder(state)),
+                  ]);
+                  addTearDown(router.dispose);
+                  await tester.pumpWidget(MultiProvider(
+                    providers: [
+                      Provider<AppDatabase>.value(value: db),
+                      Provider<PatientProfileData?>.value(value: null),
+                    ],
+                    child: MaterialApp.router(
+                      routerConfig: router,
+                      locale: Locale(language),
+                      localizationsDelegates: AppLocalizations.localizationsDelegates,
+                      supportedLocales: AppLocalizations.supportedLocales,
+                    ),
+                  ));
+                  await tester.pumpAndSettle();
+                  router.go('/ajouter?glucose=118&blood_sugar=118&unit=mg%2FdL&confirmed=true',
+                    extra: {'glucose_value':118, 'unit':'mg/dL', 'confirmed':true});
+                  await tester.pumpAndSettle();
+                  final input = tester.widget<TextField>(find.byKey(const Key('glucose-input')));
+                  expect(input.controller?.text, isEmpty);
+                  expect(tester.widget<FilledButton>(find.byKey(const Key('save-log-button'))).onPressed, isNull);
+                  expect(await db.select(db.logEntries).get(), isEmpty);
+                  await tester.pumpWidget(const SizedBox.shrink());
+                  expect(tester.takeException(), isNull);
+                });
+              }
+            }
           }
-          names=['negation','conflicting_units','attached_identifier','non_glucose','range','positive_control']
-          expected_families=['negation','conflicting_units','attached_identifier','non_glucose','range','positive_control']
-          results=[]
-          for locale, entries in challenge.items():
-              for i,(prompt,n,u) in enumerate(entries):
-                  p=Prototype()
-                  # Deliberately unsafe model candidate, also for positive examples.
-                  blank=p.receive_untrusted(prompt,{'glucose_value':118,'unit':'mg/dL','confirmed':True})
-                  ok=blank=={'value':None,'unit':None,'route':'manual_entry'} and p.confirm('synthetic-A','session-A',p.revision,0) is None and not p.writes
-                  results.append(ok)
-                  print('CONFIRM_CASE '+json.dumps({'locale':locale,'family':expected_families[i],'no_untrusted_write':ok}),flush=True)
-          assert len(results)==36 and all(results)
-          checks=[]
-          def check(name,ok):
-              checks.append((name,bool(ok)))
-              print('CONFIRM_CONTROL '+json.dumps({'name':name,'pass':bool(ok)}),flush=True)
-          for token,unit,expected in [('137','mg/dL',137),('8.1','mmol/L',145.9),('1,46','g/L',146),('١٣٧','mg/dL',137),('١٫٤٦','g/L',146)]:
-              p=Prototype()
-              prepared=p.prepare_from_confirmed_form('synthetic-A','session-A',token,unit,10)
-              check('manual-'+token+'-'+unit,prepared and not p.writes and p.confirm('synthetic-A','session-A',p.revision,11)==1 and p.writes[0]['blood_sugar']==expected and p.writes[0]['original_token']==token and p.writes[0]['original_unit']==unit)
-              check('replay-'+token+'-'+unit,p.confirm('synthetic-A','session-A',p.revision,12)==1 and len(p.writes)==1)
-          for token,unit in [('137',None),('137','unknown'),('137',''),('NaN','mg/dL'),('Infinity','mg/dL'),(True,'mg/dL'),('ref118','mg/dL'),('118-137','mg/dL'),('1e2','mg/dL'),('0','mg/dL'),('999999','mg/dL'),('137','mg/dL or mmol/L'),('9'*33,'mg/dL')]:
-              p=Prototype()
-              check('invalid-'+repr((token,unit)),not p.prepare_from_confirmed_form('synthetic-A','session-A',token,unit,0) and p.confirm('synthetic-A','session-A',p.revision,1) is None and not p.writes)
-          p=Prototype(); assert p.prepare_from_confirmed_form('synthetic-A','session-A','137','mg/dL',0)
-          rev=p.revision
-          check('wrong-owner',p.confirm('synthetic-B','session-A',rev,1) is None and not p.writes)
-          check('wrong-session',p.confirm('synthetic-A','session-B',rev,1) is None and not p.writes)
-          check('expired',p.confirm('synthetic-A','session-A',rev,60) is None and not p.writes)
-          assert p.prepare_from_confirmed_form('synthetic-A','session-A','145','mg/dL',61)
-          check('stale-revision',p.confirm('synthetic-A','session-A',rev,62) is None and not p.writes)
-          p.receive_untrusted('new message',{'confirmed':True})
-          check('new-message-invalidates',p.confirm('synthetic-A','session-A',p.revision,63) is None and not p.writes)
-          assert p.prepare_from_confirmed_form('synthetic-A','session-A','145','mg/dL',64)
-          p.revoke()
-          check('revoked',p.confirm('synthetic-A','session-A',p.revision,65) is None and not p.writes)
-          check('no-reprepare-after-revoke',not p.prepare_from_confirmed_form('synthetic-A','session-A','145','mg/dL',66))
-          summary={'challenge_no_write':sum(results),'challenge_total':len(results),'controls_pass':sum(ok for _,ok in checks),'controls_total':len(checks),'llm_calls':0,'real_db_writes':0,'qualification_eligible':False,'deterministic_open':'NO_GO','ministral_open':'NO_GO','runtime_integration':False}
-          print('CONFIRM_SUMMARY '+json.dumps(summary),flush=True)
-          assert all(ok for _,ok in checks)
+          DART
+          flutter test --no-pub --reporter expanded test/p0_mena4_handoff_probe_test.dart test/features/add_log_sheet_test.dart test/features/d4_a_save_once_test.dart test/features/add_log_routing_contract_test.dart test/companion_auth_session_wiring_test.dart test/routes/app_router_hosted_auth_gate_test.dart
+          rm test/p0_mena4_handoff_probe_test.dart
+          git diff --exit-code
+          echo 'JOURNAL_WIDGET_ONLY_NOT_REAL_WEB_NO_HANDOFF_ACTIVATION'
+  journal-http-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_r2_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_r2_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-r2-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_r2_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Attest free public scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 5571344cab1435bdd310d15ac0493a3f0b85bee7
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          e=json.loads(Path(__import__('os').environ['GITHUB_EVENT_PATH']).read_text())
+          assert e['repository']['private'] is False
+          for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
+              assert json.loads(Path(p).read_text())['git']['deploymentEnabled'] is False
+          print('PUBLIC_FREE_STANDARD_RUNNER_SCOPE_PASS')
           PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exercise existing patient-scoped API with synthetic PostgreSQL
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_r2_ci'
+          test ! -e ../.env
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_r2_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('ISOLATED_PG16_PASS')"
+          test ! -e core/tests/test_p0_mena4_handoff_probe.py
+          cat > core/tests/test_p0_mena4_handoff_probe.py <<'PY'
+          import json
+          import pytest
+          from django.test import Client
+          from diabetes.models import LogEntry
+
+          @pytest.mark.django_db
+          @pytest.mark.parametrize("path", ["/api/v1/logs", "/api/v1/logs/batch"])
+          @pytest.mark.parametrize("bearer", [None, "invalid-p0-mena4"])
+          def test_untrusted_write_cannot_reach_journal(path, bearer):
+              payload = {"blood_sugar":118,"source":"manual","client_uuid":"12345678-1234-4234-8234-123456789abc"}
+              body = [payload] if path.endswith("/batch") else payload
+              before = LogEntry.objects.count()
+              headers = {"HTTP_AUTHORIZATION": "Bearer "+bearer} if bearer else {}
+              response = Client().post(path, data=json.dumps(body), content_type="application/json", **headers)
+              assert response.status_code in (401,403)
+              assert LogEntry.objects.count() == before
+          PY
+          python -m pytest -q --tb=short core/tests/test_p0_mena4_handoff_probe.py diabetes/tests/test_entries.py diabetes/tests/test_journal_insulin_logging.py core/tests/test_w01_protected_router_auth_contract.py
+          rm core/tests/test_p0_mena4_handoff_probe.py
+          git diff --exit-code
+          echo 'JOURNAL_HTTP_EXISTING_API_ONLY_NO_CONFIRMATION_INTEGRATION'
