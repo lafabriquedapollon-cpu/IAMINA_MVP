@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 P8 logo path painter - NO DEPLOY
+name: IAMINA PERF-01 R9 exact P8 reinforced qualification - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -17,7 +17,7 @@ jobs:
       matrix:
         # Only a scoped, explicitly marked diagnostic correction may reuse
         # the unaffected historical browser evidence. Default remains full.
-        engine: [webkit]
+        engine: [chromium, webkit]
     env:
       EXPECTED_SHA: ${{ github.sha }}
       RECETTE_ENGINE: ${{ matrix.engine }}
@@ -364,19 +364,11 @@ jobs:
           gh api repos/$repo/actions/artifacts/16865392174/zip > "$RUNNER_TEMP/r8.zip"
           echo "1514c733518cfe0df81eb14d484c202108baf67190d0d9d7cadd4ca385daa0db  $RUNNER_TEMP/r8.zip" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/logo-proof"
-      - name: Install pinned browser tooling
-        run: |
-          set -euo pipefail
-          python -m pip install playwright==1.55.0 Pillow==11.3.0
-          python -m playwright install --with-deps webkit chromium
-      - name: Compare exact R8 and path-painter candidate
-        run: |
-          set -euo pipefail
+          test "$(gh api repos/$repo/actions/runs/49535792316 --jq .conclusion)" = success
           python - <<'PY'
           import hashlib, io, json, mimetypes, os, pathlib, re, tarfile, zipfile
           from urllib.parse import urlsplit
           from PIL import Image
-          from playwright.sync_api import sync_playwright
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
           proof=root/"logo-proof"
           sha=lambda b:hashlib.sha256(b).hexdigest()
@@ -410,127 +402,199 @@ jobs:
           candidate={p.relative_to(web).as_posix():p.read_bytes() for p in web.rglob("*") if p.is_file()}
           assert set(candidate)==set(assets)
           delta={k:[sha(assets[k]),sha(candidate[k])] for k in assets if assets[k]!=candidate[k]}
-          assert set(delta)=={"main.dart.js"},delta
+          assert delta=={"main.dart.js":["7978cbd5e079a6d13bfea04b134ccf2c067cef7128ae97b15645bb72a80744bf","b2724a7168f1658e259e8c1f82d4ea1c1ea449c7b8ac77abf8ed575ac720c2ff"]},delta
+          geometry=json.loads((proof/"geometry.json").read_text())
+          assert geometry=={"png_rgba_sha256":"d7dd9174ed33160be26eeeed365a05228e9270c37b276f851e34c09daf735d2a","visible_rgba_exact":True,"colors":7,"runs":2583,"generated_source_sha256":"08123c44c1ca4bedebecc3380f7422953a72047acaa3dff7ed668946918352da"},geometry
           assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==headers
           (proof/"delta.json").write_text(json.dumps(delta,indent=2))
-          print("P8_EXACT_DELTA",json.dumps(delta),flush=True)
+          print("R9_EXACT_P8_BYTES_PASS",json.dumps(delta),flush=True)
+          import shutil
+          for name in ("geometry.json","delta.json"):
+              shutil.copyfile(proof/name,pathlib.Path(os.environ["RECETTE_PROOF"])/name)
+          PY
+      - name: Adapt only historical logo presence oracle to exact P8 widget
+        run: |
+          set -euo pipefail
+          test "$(git hash-object frontend/tool/recette_hosted_probe.py)" = 00e1f57186afb9e75dc6841c31aea7a478afc4fd
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("frontend/tool/recette_hosted_probe.py")
+          s=p.read_text()
+          old='assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s'
+          new='assert "p8-dashboard-brand-path" in s["keys"] and "p8-dashboard-brand-path" in s["boxes"],s'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+      - name: Test real UI and D9 meal under simulated HTTPS, with network isolation
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/recette-venv"
+          "$RUNNER_TEMP/recette-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps "$RECETTE_ENGINE"
+          "$RUNNER_TEMP/recette-venv/bin/python" frontend/tool/recette_hosted_probe.py
+      - name: WebKit repeated rotation and reload stress with strict font/error capture
+        if: success() && matrix.engine == 'webkit'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/recette-venv/bin/python" - <<'PY'
+          import contextlib, hashlib, io, json, mimetypes, os, statistics, time
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from PIL import Image
+          from playwright.sync_api import sync_playwright
+          root=Path(os.environ["RECETTE_WEB"])
+          proof=Path(os.environ["RECETTE_PROOF"])
+          origin=os.environ["RECETTE_ORIGIN"]
+          headers=json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
           results=[]
-          # Logo image occupies a 198x52 logical box, with a 198x40 fitted image.
-          # Match the expected opaque glyph mask, allowing 4px alignment drift.
-          alpha=rgba.resize((198,40),Image.Resampling.LANCZOS).getchannel("A")
+          timings=[]
+          logo=Image.open(root/"assets/assets/images/iamina_logo_horizontal.png").convert("RGBA")
+          alpha=logo.resize((198,40),Image.Resampling.LANCZOS).getchannel("A")
           mask={(x,y) for y in range(40) for x in range(198) if alpha.getpixel((x,y))>=128}
           assert len(mask)>1000
-          def inspect(page,lang,tag):
-              raw=page.screenshot(path=str(proof/(tag+".png")),scale="css")
-              im=Image.open(io.BytesIO(raw)).convert("RGB")
+          def brand(page,lang,tag):
+              im=Image.open(io.BytesIO(page.screenshot(scale="css"))).convert("RGB")
               assert im.size==(390,844)
               left=20 if lang=="fr" else 172
-              # Search only the brand header above the subtitle, not other text.
               observed={(x,y) for y in range(38,94) for x in range(max(0,left-4),min(390,left+202)) if (lambda p:p[0]<85 and p[1]<125 and p[2]<115)(im.getpixel((x,y)))}
-              best=(0.0,0.0,0,0)
+              best=(0.,0.)
               for dx in range(-4,5):
                   for top in range(42,55):
                       expected={(x+left+dx,y+top) for x,y in mask}
                       n=len(expected&observed)
-                      score=n/len(expected)
-                      iou=n/len(expected|observed)
-                      if (iou,score)>best[:2]: best=(iou,score,dx,top)
-              return {"iou":round(best[0],4),"recall":round(best[1],4),"dark_pixels":len(observed),"visible":best[0]>=.50 and best[1]>=.60}
+                      best=max(best,(n/len(expected|observed),n/len(expected)))
+              assert best[0]>=.90 and best[1]>=.95,(tag,best)
+              return {"iou":round(best[0],4),"recall":round(best[1],4)}
           def state(page):
               return page.evaluate("JSON.parse(window.iaminaHostedState())")
-          def ready(page,lang,mode):
-              page.wait_for_function("() => typeof window.iaminaHostedState === 'function' && JSON.parse(window.iaminaHostedState()).screens.includes('dashboard')",polling=100,timeout=45000)
-              page.wait_for_timeout(1200)
+          def ready(page,lang,screen,path):
+              page.wait_for_function("s => typeof window.iaminaHostedState === 'function' && JSON.parse(window.iaminaHostedState()).screens.includes(s)",arg=screen,polling=100,timeout=45000)
+              page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
               s=state(page)
-              assert s["locale"]==lang and s["route"]=="/dashboard" and s["syntheticDb"],s
+              assert s["locale"]==lang and s["route"]==path and s["syntheticDb"],s
               assert not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
-              if mode=="original":
-                  assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s
-              else:
-                  assert "p8-dashboard-brand-path" in s["keys"],s
-                  assert "p8-dashboard-brand-path" in s["boxes"],s
-                  box=s["boxes"]["p8-dashboard-brand-path"]
-                  assert abs(box[2]-198)<1 and abs(box[3]-52)<1,box
-          def run(browser,mode,dpr,lang,rep,engine="webkit"):
-              rec={"engine":engine,"mode":mode,"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","screens":[],"errors":[],"egress":[],"missing":[],"logo_requests":0}
+              return s
+          def snap(page,tag):
+              b=page.screenshot(path=str(proof/(tag+".png")))
+              im=Image.open(io.BytesIO(b)).convert("RGB")
+              w,h=im.size
+              colors=len(im.crop((int(w*.08),int(h*.22),int(w*.92),int(h*.78))).resize((100,100)).getcolors(10001) or [])
+              assert colors>=12,("blank-content",tag,colors)
+              return colors
+          def run(browser,dpr,lang,rep):
+              rec={"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","errors":[],"console":[],"egress":[],"missing":[],"phases":[]}
               ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
+              phase={"name":"initial"}
               def guard(route):
                   u=urlsplit(route.request.url)
                   if u.scheme=="blob" and urlsplit(u.path).scheme+"://"+urlsplit(u.path).netloc==origin and route.request.method=="GET":
                       route.continue_();return
                   if u.scheme+"://"+u.netloc!=origin or route.request.method not in ("GET","HEAD") or u.path.startswith(("/api","/auth")):
                       rec["egress"].append(u.path);route.abort();return
-                  k=u.path.lstrip("/") or "index.html"
-                  if k not in assets:
-                      rec["missing"].append(k);route.fulfill(status=404,headers=headers,body="Not found");return
-                  if k==key: rec["logo_requests"]+=1
-                  b=candidate[k] if mode=="path-painter" else assets[k]
-                  mime="application/wasm" if k.endswith(".wasm") else mimetypes.guess_type(k)[0] or "application/octet-stream"
-                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=b)
+                  p=(root/(u.path.lstrip("/") or "index.html")).resolve()
+                  if not p.is_relative_to(root.resolve()) or not p.is_file():
+                      rec["missing"].append(u.path);route.fulfill(status=404,headers=headers,body="Not found");return
+                  mime="application/wasm" if p.suffix==".wasm" else mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=p.read_bytes())
               ctx.route("**/*",guard)
               page=ctx.new_page()
-              page.on("pageerror",lambda e:rec["errors"].append(str(e)[:1500]))
-              def console(m):
-                  if any(x in m.text.lower() for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
-                      rec["errors"].append(m.text[:1500])
+              page.on("pageerror",lambda e:rec["errors"].append({"phase":phase["name"],"message":str(e),"stack":str(getattr(e,"stack",""))[:2500]}))
+              def console(msg):
+                  if msg.type in ("error","warning"):
+                      rec["console"].append({"phase":phase["name"],"type":msg.type,"text":msg.text[:1600]})
+                  low=msg.text.lower()
+                  if any(x in low for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
+                      rec["errors"].append({"phase":phase["name"],"message":msg.text[:1600]})
               page.on("console",console)
-              tag=f"p8-{engine}-{mode}-{lang}-dpr{dpr}-{rep}"
+              tag=f"r9-stress-{lang}-dpr{dpr}-{rep}"
               try:
+                  phase["name"]="cold"
                   page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded")
-                  ready(page,lang,mode)
-                  rec["screens"].append(inspect(page,lang,tag+"-cold"))
-                  page.set_viewport_size({"width":844,"height":390})
-                  ready(page,lang,mode)
-                  page.set_viewport_size({"width":390,"height":844})
-                  ready(page,lang,mode)
-                  rec["screens"].append(inspect(page,lang,tag+"-rotation"))
-                  page.reload(wait_until="domcontentloaded")
-                  ready(page,lang,mode)
-                  rec["screens"].append(inspect(page,lang,tag+"-reload"))
-                  if mode=="original": assert rec["logo_requests"]>=2
-                  assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
-                  assert not any(rec[k] for k in ("errors","egress","missing")),rec
+                  rec["logos"]=[]
+                  for cycle in range(3):
+                      phase["name"]=f"dashboard-{cycle}"
+                      ready(page,lang,"dashboard","/dashboard")
+                      for path,screen in (("/journal","journal"),("/summary","reports"),("/settings","settings"),("/dashboard","dashboard")):
+                          phase["name"]=f"cycle{cycle}-{path}"
+                          x,y,w,h=state(page)["boxes"]["mobile-nav-"+path]
+                          t0=time.perf_counter()
+                          page.touchscreen.tap(x+w/2,y+h/2)
+                          ready(page,lang,screen,path)
+                          timings.append({"locale":lang,"dpr":dpr,"path":path,"ms":round((time.perf_counter()-t0)*1000,2)})
+                      for width,height,label in ((844,390,"landscape"),(390,844,"portrait")):
+                          phase["name"]=f"cycle{cycle}-{label}"
+                          page.set_viewport_size({"width":width,"height":height})
+                          ready(page,lang,"dashboard","/dashboard")
+                          page.wait_for_timeout(500)
+                          snap(page,tag+f"-{cycle}-{label}")
+                          if label=="portrait":
+                              rec["logos"].append(brand(page,lang,tag+f"-{cycle}-{label}"))
+                      phase["name"]=f"reload-{cycle}"
+                      page.reload(wait_until="domcontentloaded")
+                      ready(page,lang,"dashboard","/dashboard")
+                      page.wait_for_timeout(700)
+                      snap(page,tag+f"-reload-{cycle}")
+                      rec["logos"].append(brand(page,lang,tag+f"-reload-{cycle}"))
+                      assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
+                      assert not rec["errors"] and not rec["egress"] and not rec["missing"],rec
+                      rec["phases"].append(cycle)
                   rec["status"]="PASS"
-              except Exception as e:
-                  rec["failure"]=repr(e)[:3000]
-                  try: page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
-                  except Exception: pass
+              except Exception as exc:
+                  rec["failure"]=str(exc)[:4000]
+                  with contextlib.suppress(Exception):
+                      page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
               finally:
                   results.append(rec)
-                  (proof/"results.json").write_text(json.dumps(results,indent=2))
-                  print("P8_SAMPLE",json.dumps(rec),flush=True)
+                  (proof/"r9-stress.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
+                  print("R9_STRESS_SAMPLE",json.dumps(rec,ensure_ascii=False),flush=True)
                   ctx.close()
           with sync_playwright() as p:
-              browser=p.chromium.launch(headless=True)
-              for lang in ("fr","ar"):
-                  for mode in ("original","path-painter"):
-                      run(browser,mode,1,lang,0,"chromium")
-              browser.close()
-              assert len(results)==4 and all(r["status"]=="PASS" and len(r["screens"])==3 and all(s["visible"] for s in r["screens"]) for r in results),"positive visual control failed"
               for rep in range(2):
                   for dpr in (1,3):
                       for lang in ("fr","ar"):
-                          for mode in (("original","path-painter") if rep==0 else ("path-painter","original")):
-                              browser=p.webkit.launch(headless=True)
-                              try:
-                                  run(browser,mode,dpr,lang,rep)
-                              finally:
-                                  browser.close()
-          summary={}
-          for mode in ("original","path-painter"):
-              group=[r for r in results if r["mode"]==mode and r["engine"]=="webkit"]
-              screens=[s for r in group for s in r["screens"]]
-              summary[mode]={"pass":sum(r["status"]=="PASS" for r in group),"sessions":len(group),"visible":sum(s["visible"] for s in screens),"screens":len(screens),"scores":screens}
-          (proof/"summary.json").write_text(json.dumps(summary,indent=2))
-          print("P8_SUMMARY",json.dumps(summary),flush=True)
-          assert len(results)==20 and all(r["status"]=="PASS" and len(r["screens"])==3 for r in results),"session failure; preserve evidence"
-          assert summary["path-painter"]["visible"]==24,"path-painter hypothesis not validated"
+                          browser=p.webkit.launch(headless=True)
+                          try:
+                              run(browser,dpr,lang,rep)
+                          finally:
+                              browser.close()
+          values=sorted(t["ms"] for t in timings)
+          import math
+          metrics={"measurement":"tap to expected screen state plus two animation frames, host wall clock","samples":timings,"n":len(values),"p50_ms":round(statistics.median(values),2) if values else None,"p95_ms":values[math.ceil(.95*len(values))-1] if values else None,"target_ms":300}
+          (proof/"r9-navigation-timing.json").write_text(json.dumps(metrics,indent=2))
+          print("R9_NAV_TIMING",json.dumps({k:v for k,v in metrics.items() if k!="samples"}),flush=True)
+          assert len(results)==8 and all(r["status"]=="PASS" and len(r["phases"])==3 and len(r["logos"])==6 for r in results), "R9 stress failed; preserve evidence"
+          assert len(values)==96
+          print("R9_STRESS_PASS",8,"sessions",24,"reloads",48,"viewport changes",96,"navigation transitions",flush=True)
           PY
-      - name: Preserve evidence only
+      - name: Package attested static candidate (artifact only)
+        if: success() && matrix.engine == 'chromium'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/recette-package/.vercel/output/static"
+          cp -a "$RECETTE_WEB/." "$RUNNER_TEMP/recette-package/.vercel/output/static/"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          headers=json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
+          out=Path(os.environ["RUNNER_TEMP"])/"recette-package/.vercel/output/config.json"
+          out.write_text(json.dumps({"version":3,"routes":[{"src":"/.*","headers":headers,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}))
+          PY
+          cp "$RECETTE_PROOF/build.sha256" "$RUNNER_TEMP/recette-package/"
+          cp "$RECETTE_PROOF/source.txt" "$RUNNER_TEMP/recette-package/"
+          (cd "$RUNNER_TEMP/recette-package" && tar -czf "$RUNNER_TEMP/recette-hosted-candidate.tar.gz" .)
+          sha256sum "$RUNNER_TEMP/recette-hosted-candidate.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && matrix.engine == 'chromium'
+        with:
+          name: recette-r9-static-${{ github.sha }}
+          path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve proof only - no deployment
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: perf-01-p8-logo-evidence
-          path: ${{ runner.temp }}/logo-proof/
+          name: recette-r9-proof-${{ matrix.engine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/recette-proof/
           if-no-files-found: warn
           retention-days: 14
