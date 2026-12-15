@@ -8,10 +8,11 @@ enum D10SleepQuality { good, bad }
 /// DateTime.now(), the device's current timezone and createdAt are not proof.
 final class D10CaptureCandidate {
   const D10CaptureCandidate._(this.kind, this.eventId, this.civilStamp,
-      this.instant, this.sleepQuality);
+      this.instant, this.sleepQuality, this.recordId, this.source);
 
   final D10CaptureKind kind;
-  final String eventId, civilStamp;
+  final String eventId, civilStamp, recordId;
+  final D10CaptureSource source;
   final DateTime instant;
   final D10SleepQuality? sleepQuality;
 
@@ -61,7 +62,7 @@ final class D10CaptureCandidate {
         : '${offsetMinutes < 0 ? '-' : '+'}${two(offset ~/ 60)}:${two(offset % 60)}';
     final stamp = '${year.toString().padLeft(4, '0')}-${two(month)}-${two(day)}'
         'T${two(hour)}:${two(minute)}:00$zone';
-    return D10CaptureCandidate._(kind, eventId, stamp, instant, sleepQuality);
+    return D10CaptureCandidate._(kind, eventId, stamp, instant, sleepQuality, recordId, source);
   }
 }
 
