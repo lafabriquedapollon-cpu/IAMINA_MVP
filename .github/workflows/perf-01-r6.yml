@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 P3 renderer stability without backdrop - NO DEPLOY
+name: IAMINA PERF-01 R7 qualification - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -6,48 +6,43 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: iamina-perf-01-r6
+  group: iamina-perf-01-r7
   cancel-in-progress: false
 jobs:
-  webkit-perf:
+  real-ui:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only a scoped, explicitly marked diagnostic correction may reuse
+        # the unaffected historical browser evidence. Default remains full.
+        engine: [chromium, webkit]
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      RECETTE_ENGINE: ${{ matrix.engine }}
+      RECETTE_ORIGIN: https://iamina-recette-complete-20261214.vercel.app
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify exact baseline and disabled automatic deployments
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify exact source and isolated delta
         run: |
           set -euo pipefail
-          git diff --exit-code c34db6d367f0627f681dc2144e68e83c0ade3312 HEAD -- . ':!.github/workflows/perf-01-r6.yml'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code c34db6d367f0627f681dc2144e68e83c0ade3312 "$EXPECTED_SHA" -- . ':!.github/workflows/perf-01-r6.yml'
           python - <<'PY'
           import json
-          for f in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
-              assert json.load(open(f))['git']['deploymentEnabled'] is False
+          for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
+              assert json.load(open(name))['git']['deploymentEnabled'] is False, name
           PY
-          repo=lafabriquedapollon-cpu/IAMINA_MVP
-          test "$(gh api repos/$repo/actions/runs/49426061682 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16827146843/zip > "$RUNNER_TEMP/r6.zip"
-          echo "2a7a1d2333956d3fdd4b28aeeab1295554d9a7a35df58ce7fc850163ea8d0081  $RUNNER_TEMP/r6.zip" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/perf-proof"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - name: Install existing R6 browser tooling
-        run: |
-          set -euo pipefail
-          python -m pip install playwright==1.55.0 Pillow==11.3.0
-          python -m playwright install --with-deps webkit
-      - name: Prepare disposable R6-derived build
-        run: |
-          set -euo pipefail
-          printf 'RECETTE_WEB=%s\nRECETTE_PROOF=%s\nRECETTE_HEADERS=%s\nRECETTE_ORIGIN=%s\nEXPECTED_SHA=%s\n' "$RUNNER_TEMP/perf-web" "$RUNNER_TEMP/perf-build-proof" "$RUNNER_TEMP/perf-headers.json" "https://iamina-recette-complete-20261214.vercel.app" "$GITHUB_SHA" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/perf-build-proof"
+          export RECETTE_WEB="$RUNNER_TEMP/recette-web"
+          export RECETTE_PROOF="$RUNNER_TEMP/recette-proof"
+          echo "RECETTE_HEADERS=$RUNNER_TEMP/recette-headers.json" >> "$GITHUB_ENV"
+          printf 'RECETTE_WEB=%s\nRECETTE_PROOF=%s\n' "$RECETTE_WEB" "$RECETTE_PROOF" >> "$GITHUB_ENV"
+          mkdir -p "$RECETTE_PROOF"
+          echo "SOURCE_SHA=$EXPECTED_SHA" | tee "$RECETTE_PROOF/source.txt"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -59,15 +54,14 @@ jobs:
         working-directory: frontend
         run: |
           set -euo pipefail
-          # Diagnostic-only variant: keep layout, semantics and colors; disable
-          # the single expensive mobile navigation backdrop operation.
+          # Exact isolated P2/P3 variant; do not change product source in Git.
           python - <<'PY'
           from pathlib import Path
           p=Path("lib/features/navigation/main_shell.dart")
           s=p.read_text()
           old="child: BackdropFilter(\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"
           assert s.count(old)==1
-          p.write_text(s.replace(old, "child: BackdropFilter(\n                  enabled: false,\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"))
+          p.write_text(s.replace(old,"child: BackdropFilter(\n                  enabled: false,\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"))
           PY
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
@@ -201,7 +195,7 @@ jobs:
           local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
           old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
           assert js.count(old) == 1 and js.count(local) == 1
-          js = js.replace(old, "_flutter.loader.load({config: {canvasKitForceCpuOnly: true,"+local+"}});")
+          js = js.replace(old, "_flutter.loader.load({config: {"+local+"}});")
           assert js.count(local) == 2
           p.write_text(js)
           receipt = {"emoji":fonts,"bootstrap_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
@@ -242,217 +236,81 @@ jobs:
           print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
           PY
           (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
-      - name: Paired WebKit measurement - no external runtime requests
+      - name: Attest exact P3 optimized bytes against R6 archive
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          repo=lafabriquedapollon-cpu/IAMINA_MVP
+          test "$(gh api repos/$repo/actions/runs/49502521029 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
+          gh api repos/$repo/actions/artifacts/16827146843/zip > "$RUNNER_TEMP/r6.zip"
+          echo "2a7a1d2333956d3fdd4b28aeeab1295554d9a7a35df58ce7fc850163ea8d0081  $RUNNER_TEMP/r6.zip" | sha256sum -c -
           python - <<'PY'
-          import hashlib, io, json, math, mimetypes, os, pathlib, re, statistics, tarfile, zipfile
-          from urllib.parse import urlsplit
-          from PIL import Image
-          from playwright.sync_api import sync_playwright
+          import hashlib, io, json, os, pathlib, tarfile, zipfile
+          sha=lambda x:hashlib.sha256(x).hexdigest()
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
-          proof=root/"perf-proof"
-          sha=lambda b:hashlib.sha256(b).hexdigest()
-          origin="https://iamina-recette-complete-20261214.vercel.app"
-          prefix=".vercel/output/static/"
           with zipfile.ZipFile(root/"r6.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read(z.namelist()[0])
           assert sha(raw)=="96c384c285a2243cee0645a31ee7fa63e5cee2d1dd7efb0b7efa4c059192cdfc"
-          data={}
+          prefix=".vercel/output/static/"
+          baseline={}
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
               for m in t:
                   if m.isdir(): continue
-                  name=m.name.removeprefix("./")
-                  p=pathlib.PurePosixPath(name)
-                  assert m.isfile() and name not in data and not p.is_absolute() and ".." not in p.parts
-                  assert m.size<=40*1024*1024
-                  assert name in ("source.txt","build.sha256",".vercel/output/config.json") or name.startswith(prefix)
-                  if name.startswith(prefix):
-                      assert not any(q.startswith(".") or q.lower() in ("api","functions","backend","node_modules") for q in p.parts[3:])
-                      assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
-                  data[name]=t.extractfile(m).read()
-          assert data["source.txt"].decode().strip()=="SOURCE_SHA=c34db6d367f0627f681dc2144e68e83c0ade3312"
-          assets={k[len(prefix):]:v for k,v in data.items() if k.startswith(prefix)}
-          manifest={}
-          for line in data["build.sha256"].decode().splitlines():
-              digest,path=line.split("  ",1)
-              assert path.startswith("./") and path[2:] not in manifest and re.fullmatch("[a-f0-9]{64}",digest)
-              manifest[path[2:]]=digest
-          assert len(assets)==62 and {k:sha(v) for k,v in assets.items()}==manifest
-          headers=json.loads(data[".vercel/output/config.json"])["routes"][0]["headers"]
-          assert headers["cache-control"]=="no-store" and "worker-src 'none'" in headers["content-security-policy"]
-          boot=assets["flutter_bootstrap.js"]
-          assert sha(boot)=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
-          marker=b"canvasKitForceCpuOnly: true,"
-          assert boot.count(marker)==1
-          alternative=boot.replace(marker,b"",1)
-          candidate_root=pathlib.Path(os.environ["RECETTE_WEB"])
-          candidate={p.relative_to(candidate_root).as_posix():p.read_bytes() for p in candidate_root.rglob("*") if p.is_file()}
-          assert set(candidate)==set(assets)
-          assert candidate["flutter_bootstrap.js"]==boot
-          assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==headers
-          delta=sorted(k for k in assets if sha(assets[k])!=sha(candidate[k]))
-          assert delta==["main.dart.js"],delta
-          print("PERF02_EXACT_DELTA",json.dumps({k:[sha(assets[k]),sha(candidate[k])] for k in delta}),flush=True)
-
-          init="""(() => { const gaps=[]; let prev;
-          function frame(t){if(prev!==undefined)gaps.push([t,t-prev]);prev=t;
-          if(gaps.length>20000)gaps.shift();requestAnimationFrame(frame);}
-          requestAnimationFrame(frame);window.__perf01Gaps=gaps;})();"""
-          results=[]
-          def pct(values,p):
-              values=sorted(values)
-              return round(values[max(0,math.ceil(p*len(values))-1)],1) if values else None
-          def state(page):
-              return page.evaluate("JSON.parse(window.iaminaHostedState())")
-          def safe(s,lang,path,screen):
-              assert s["locale"]==lang and s["route"]==path and screen in s["screens"],s
-              assert s["syntheticDb"] and not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
-          def ready(page,screen):
-              page.wait_for_function("screen => typeof window.iaminaHostedState === 'function' && JSON.parse(window.iaminaHostedState()).screens.includes(screen)",arg=screen,polling=100,timeout=45000)
-              return page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now()))))")
-          def gaps(page,start,end):
-              g=page.evaluate("([a,b]) => window.__perf01Gaps.filter(x=>x[0]>=a && x[0]<=b).map(x=>x[1])",[start,end])
-              return {"samples":len(g),"p95_ms":pct(g,.95),"max_ms":round(max(g),1) if g else None,"over_50ms":sum(x>50 for x in g),"over_1000ms":sum(x>1000 for x in g)}
-          def visual(page,name,save):
-              b=page.screenshot(timeout=30000,animations="allow")
-              im=Image.open(io.BytesIO(b)).convert("RGB")
-              w,h=im.size
-              crop=im.crop((int(w*.08),int(h*.22),int(w*.92),int(h*.78))).resize((100,100))
-              colors=len(crop.getcolors(10001) or [])
-              if save or colors<12: (proof/(name+".png")).write_bytes(b)
-              assert colors>=12,("blank-content-proxy",name,colors)
-              return colors
-          def one(browser,mode,lang,rep):
-              rec={"mode":mode,"locale":lang,"rep":rep,"status":"FAIL","nav":[],"requests":[],"external":[],"missing":[],"errors":[],"font_errors":[],"visual":[]}
-              ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=3,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
-              ctx.add_init_script(init)
-              def guard(route):
-                  u=urlsplit(route.request.url)
-                  if u.scheme=="blob" and urlsplit(u.path).scheme+"://"+urlsplit(u.path).netloc==origin and route.request.method=="GET":
-                      route.continue_();return
-                  if u.scheme+"://"+u.netloc!=origin or route.request.method not in ("GET","HEAD") or u.path.startswith(("/api","/auth")):
-                      rec["external"].append(u.path);route.abort();return
-                  key=u.path.lstrip("/") or "index.html"
-                  if key not in assets:
-                      rec["missing"].append(key);route.fulfill(status=404,headers=headers,body="Not found");return
-                  b=(alternative if mode=="default-noblur" else boot) if key=="flutter_bootstrap.js" else candidate[key]
-                  rec["requests"].append({"path":key,"bytes":len(b)})
-                  mime="application/wasm" if key.endswith(".wasm") else mimetypes.guess_type(key)[0] or "application/octet-stream"
-                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=b)
-              ctx.route("**/*",guard)
-              page=ctx.new_page()
-              phase={"name":"initial"}
-              rec["error_details"]=[]
-              rec["console_diagnostics"]=[]
-              def page_error(exc):
-                  rec["errors"].append(str(exc)[:500])
-                  rec["error_details"].append({"phase":phase["name"],"message":str(exc)[:500],"type":type(exc).__name__,"repr":repr(exc)[:1200],"stack":str(getattr(exc,"stack",""))[:2500]})
-                  print("PERF03_PAGE_ERROR",json.dumps({"mode":mode,"locale":lang,"rep":rep,**rec["error_details"][-1]}),flush=True)
-              page.on("pageerror",page_error)
-              def console(msg):
-                  if msg.type in ("error","warning") and len(rec["console_diagnostics"])<100:
-                      rec["console_diagnostics"].append({"phase":phase["name"],"type":msg.type,"text":msg.text[:1200],"location":msg.location})
-                  if "fonts.gstatic.com" in msg.text or "Failed to load font" in msg.text or ("engine-font-fallback/" in msg.text and msg.type=="error"):
-                      rec["font_errors"].append(msg.text[:500])
-              page.on("console",console)
-              tag=f"{mode}-{lang}-{rep}"
-              try:
-                  phase["name"]="cold"
-                  response=page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded",timeout=30000)
-                  assert response and response.status==200
-                  rec["environment"]=page.evaluate("() => ({vendor:navigator.vendor,ua:navigator.userAgent,dpr:devicePixelRatio,width:innerWidth,height:innerHeight})")
-                  assert rec["environment"]["vendor"]=="Apple Computer, Inc." and "AppleWebKit/" in rec["environment"]["ua"],rec["environment"]
-                  rec["cold_ready_ms"]=round(ready(page,"dashboard"),1)
-                  safe(state(page),lang,"/dashboard","dashboard")
-                  rec["cold_requests"]=list(rec["requests"])
-                  rec["cold_frame_gaps"]=gaps(page,0,rec["cold_ready_ms"])
-                  page.wait_for_timeout(400)
-                  rec["visual"].append(visual(page,tag+"-dashboard",rep==0))
-                  for cycle in range(2):
-                      for path,screen in (("/journal","journal"),("/summary","reports"),("/settings","settings"),("/dashboard","dashboard")):
-                          phase["name"]=f"nav-{cycle}-{path}"
-                          x,y,w,h=state(page)["boxes"]["mobile-nav-"+path]
-                          before=page.evaluate("performance.now()")
-                          page.touchscreen.tap(x+w/2,y+h/2)
-                          page.wait_for_function("path => location.hash.split('?')[0] === '#'+path",arg=path,polling=50,timeout=15000)
-                          end=ready(page,screen)
-                          safe(state(page),lang,path,screen)
-                          page.wait_for_timeout(400)
-                          after=page.evaluate("performance.now()")
-                          rec["nav"].append({"path":path,"cycle":cycle,"ready_ms":round(end-before,1),"frame_gaps":gaps(page,before,after)})
-                          rec["visual"].append(visual(page,tag+f"-{cycle}-"+screen,rep==0 and cycle==0))
-                  rec["add_nav"]=[]
-                  for key,path,screen in (("mobile-nav-add","/ajouter","add"),("amina-page-exit","/dashboard","dashboard")):
-                      phase["name"]="add-flow-"+path
-                      x,y,w,h=state(page)["boxes"][key]
-                      before=page.evaluate("performance.now()")
-                      page.touchscreen.tap(x+w/2,y+h/2)
-                      page.wait_for_function("path => location.hash.split('?')[0] === '#'+path",arg=path,polling=50,timeout=15000)
-                      end=ready(page,screen)
-                      safe(state(page),lang,path,screen)
-                      page.wait_for_timeout(400)
-                      after=page.evaluate("performance.now()")
-                      rec["add_nav"].append({"path":path,"ready_ms":round(end-before,1),"frame_gaps":gaps(page,before,after)})
-                      rec["visual"].append(visual(page,tag+"-add-"+screen,rep==0))
-                  for width,height,label in ((844,390,"landscape-1"),(390,844,"portrait-1"),(844,390,"landscape-2"),(390,844,"portrait-2")):
-                      phase["name"]="resize-"+label
-                      page.set_viewport_size({"width":width,"height":height})
-                      ready(page,"dashboard")
-                      page.wait_for_timeout(500)
-                      rec["visual"].append(visual(page,tag+"-"+label,True))
-                  n=len(rec["requests"])
-                  phase["name"]="reload"
-                  page.reload(wait_until="domcontentloaded",timeout=30000)
-                  rec["reload_ready_ms"]=round(ready(page,"dashboard"),1)
-                  safe(state(page),lang,"/dashboard","dashboard")
-                  rec["reload_requests"]=rec["requests"][n:]
-                  page.wait_for_timeout(400)
-                  rec["visual"].append(visual(page,tag+"-reload",rep==0))
-                  assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
-                  n=len(rec["requests"])
-                  phase["name"]="refusal-navigation"
-                  page.goto(origin+"/",wait_until="domcontentloaded")
-                  assert page.locator("#recette-refusal-label").inner_text()=="RECETTE_REFUSEE"
-                  assert page.evaluate("typeof window.iaminaHostedState")=="undefined"
-                  assert not any(x["path"].endswith((".js",".wasm")) for x in rec["requests"][n:])
-                  page.wait_for_timeout(700)
-                  assert not any(rec[k] for k in ("external","missing","errors","font_errors")), {k:rec[k] for k in ("external","missing","error_details","font_errors")}
-                  rec["status"]="PASS"
-              except Exception as exc:
-                  rec["failure"]=str(exc)[:2500]
-                  try: page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
-                  except Exception: pass
-              finally:
-                  results.append(rec)
-                  (proof/"samples.json").write_text(json.dumps(results,indent=2))
-                  print("PERF01_SAMPLE",json.dumps({k:v for k,v in rec.items() if k not in ("requests","cold_requests","reload_requests")}),flush=True)
-                  ctx.close()
-          with sync_playwright() as p:
-              browser=p.webkit.launch(headless=True)
-              for rep in range(4):
-                  for lang in ("fr","ar"):
-                      for mode in (("default-noblur","cpu-noblur") if rep%2==0 else ("cpu-noblur","default-noblur")):
-                          one(browser,mode,lang,rep)
-              browser.close()
-          summary=[]
-          for mode in ("default-noblur","cpu-noblur"):
-              for lang in ("fr","ar"):
-                  group=[r for r in results if r["mode"]==mode and r["locale"]==lang]
-                  passed=[r for r in group if r["status"]=="PASS"]
-                  nav=[n for r in passed for n in r["nav"]]
-                  summary.append({"mode":mode,"locale":lang,"passed":len(passed),"attempted":len(group),"cold_median_ms":statistics.median([r["cold_ready_ms"] for r in passed]) if passed else None,"reload_median_ms":statistics.median([r["reload_ready_ms"] for r in passed]) if passed else None,"add_nav": [n for r in passed for n in r["add_nav"]],"nav_count":len(nav),"nav_p50_ms":pct([n["ready_ms"] for n in nav],.5),"nav_p95_ms":pct([n["ready_ms"] for n in nav],.95),"max_frame_gap_ms":max((n["frame_gaps"]["max_ms"] or 0 for n in nav),default=None),"gaps_over_1000ms":sum(n["frame_gaps"]["over_1000ms"] for n in nav)})
-          receipt={"artifact":16827146843,"source":"c34db6d367f0627f681dc2144e68e83c0ade3312","baseline_bootstrap":sha(boot),"variant_bootstrap":sha(alternative),"candidate_source":os.environ["GITHUB_SHA"],"candidate_main_js":sha(candidate["main.dart.js"]),"summary":summary,"limits":"Linux WebKit headless, emulated viewport/touch/DPR, local fulfilled requests, no physical Safari, no network throttling, rAF/witness proxy not actual paint or Flutter raster profiler; variant not deployable."}
-          (proof/"summary.json").write_text(json.dumps(receipt,indent=2))
-          print("PERF01_SUMMARY",json.dumps(receipt),flush=True)
-          assert len(results)==16 and all(r["status"]=="PASS" for r in results), "Rendering/safety/navigation sample failed; inspect preserved evidence."
+                  n=m.name.removeprefix("./")
+                  assert m.isfile() and n not in baseline
+                  baseline[n]=t.extractfile(m).read()
+          expected={k[len(prefix):]:sha(v) for k,v in baseline.items() if k.startswith(prefix)}
+          web=pathlib.Path(os.environ["RECETTE_WEB"])
+          actual={p.relative_to(web).as_posix():sha(p.read_bytes()) for p in web.rglob("*") if p.is_file()}
+          assert len(expected)==62 and set(expected)==set(actual)
+          delta={k:[expected[k],actual[k]] for k in actual if expected[k]!=actual[k]}
+          assert delta=={
+              "flutter_bootstrap.js":["3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd","a5ca1558cf8f971c8e2ce4405b52128507d1b6bf82bb820ce3c3be03395744b1"],
+              "main.dart.js":["7cbe5634b6faa52b95b80285df8a48f8338bd1f3b849c696c48a0c0a0c7e0a0d","5269ed753183f665e79a5e0f8ebb6c618076b5042bb9ca096945357167d6c13e"]},delta
+          assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==json.loads(baseline[".vercel/output/config.json"])["routes"][0]["headers"]
+          receipt={"source":os.environ["EXPECTED_SHA"],"r6_artifact":16827146843,"p3_run":49502521029,"files":len(actual),"delta":delta}
+          (pathlib.Path(os.environ["RECETTE_PROOF"])/"r7-exact-delta.json").write_text(json.dumps(receipt,indent=2))
+          print("RECETTE_R7_EXACT_P3_BYTES_PASS",json.dumps(receipt),flush=True)
           PY
-      - name: Preserve metrics and screenshots only
+      - name: Test real UI and D9 meal under simulated HTTPS, with network isolation
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/recette-venv"
+          "$RUNNER_TEMP/recette-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps "$RECETTE_ENGINE"
+          "$RUNNER_TEMP/recette-venv/bin/python" frontend/tool/recette_hosted_probe.py
+      - name: Package attested static candidate (artifact only)
+        if: success() && matrix.engine == 'chromium'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/recette-package/.vercel/output/static"
+          cp -a "$RECETTE_WEB/." "$RUNNER_TEMP/recette-package/.vercel/output/static/"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          headers=json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
+          out=Path(os.environ["RUNNER_TEMP"])/"recette-package/.vercel/output/config.json"
+          out.write_text(json.dumps({"version":3,"routes":[{"src":"/.*","headers":headers,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}))
+          PY
+          cp "$RECETTE_PROOF/build.sha256" "$RUNNER_TEMP/recette-package/"
+          cp "$RECETTE_PROOF/source.txt" "$RUNNER_TEMP/recette-package/"
+          (cd "$RUNNER_TEMP/recette-package" && tar -czf "$RUNNER_TEMP/recette-hosted-candidate.tar.gz" .)
+          sha256sum "$RUNNER_TEMP/recette-hosted-candidate.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && matrix.engine == 'chromium'
+        with:
+          name: recette-r7-static-${{ github.sha }}
+          path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve proof only - no deployment
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: perf-01-p3-evidence
-          path: ${{ runner.temp }}/perf-proof/
+          name: recette-r7-proof-${{ matrix.engine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/recette-proof/
           if-no-files-found: warn
           retention-days: 14
