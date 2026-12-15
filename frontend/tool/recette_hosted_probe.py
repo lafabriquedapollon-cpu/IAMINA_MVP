@@ -209,6 +209,34 @@ def meal_flow(page,requests):
     assert rows(page)["count"]==63,"Memory reset failed"
     return {"before":before,"after":after,"reload":rows(page)}
 
+def d10_flow(page,requests):
+    assert_safe(wait_screen(page,'d10-habits'))
+    wait_observed(page,lambda: 'd10-hosted-enable' in state(page)['keys'],'D10 ready',45)
+    assert 'd10-hosted-results' not in state(page)['keys']
+    snap(page,engine+'-d10-off-'+state(page)['locale'])
+    click_key(page,'d10-hosted-accept')
+    click_key(page,'d10-hosted-decline')
+    click_key(page,'d10-hosted-enable')
+    assert 'd10-hosted-results' not in state(page)['keys']
+    click_key(page,'d10-hosted-accept')
+    click_key(page,'d10-hosted-enable')
+    wait_observed(page,lambda: all('d10-hosted-pattern-'+k in state(page)['keys'] for k in ('measurement:08','meal:12','sleep:good')),'D10 three patterns',30)
+    snap(page,engine+'-d10-on-'+state(page)['locale'])
+    click_key(page,'d10-hosted-correct')
+    wait_observed(page,lambda: 'd10-hosted-pattern-measurement:08' in state(page)['keys'] and 'd10-hosted-pattern-meal:12' not in state(page)['keys'],'D10 corrected',30)
+    click_key(page,'d10-hosted-hide-sleep:good')
+    wait_observed(page,lambda: 'd10-hosted-pattern-measurement:08' in state(page)['keys'] and 'd10-hosted-pattern-sleep:good' not in state(page)['keys'],'D10 hidden',30)
+    click_key(page,'d10-hosted-delete')
+    wait_observed(page,lambda: 'd10-hosted-empty' in state(page)['keys'],'D10 removed',30)
+    click_key(page,'d10-hosted-stop')
+    wait_observed(page,lambda: 'd10-hosted-enable' in state(page)['keys'] and 'd10-hosted-results' not in state(page)['keys'],'D10 stopped',30)
+    assert_safe(state(page))
+    page.reload(wait_until='domcontentloaded')
+    wait_observed(page,lambda: 'd10-hosted-enable' in state(page)['keys'],'D10 reload OFF',45)
+    assert 'd10-hosted-results' not in state(page)['keys']
+    assert_safe(state(page))
+    return {'d10':'PASS','state':state(page)}
+
 try:
     with sync_playwright() as pw:
         browser=getattr(pw,engine).launch(headless=True)
@@ -218,11 +246,13 @@ try:
                 run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#"+path,
                     lang+"-MA",route_check(expected,lang,path,name))
         run_case(browser,engine+"-meal-save-reset",origin+"/?recette=synthetic&lang=fr#/ajouter?focus=meal","fr-MA",meal_flow)
+        for lang in ('fr','ar'):
+            run_case(browser,engine+'-d10-'+lang,origin+'/?recette=synthetic&lang='+lang+'#/d10-habits',lang+'-MA',d10_flow)
         for idx,url in enumerate((origin+"/",origin+"/?recette=synthetic&recette=synthetic",
                 "https://recette-refused.invalid/?recette=synthetic")):
             run_case(browser,engine+"-deny-"+str(idx),url,"fr-MA",refuse)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==26 and all(r["status"]=="PASS" for r in results),results
+assert len(results)==28 and all(r["status"]=="PASS" for r in results),results
 print("HOSTED_SYNTHETIC_QUALIFICATION_PASS",engine,len(results),flush=True)

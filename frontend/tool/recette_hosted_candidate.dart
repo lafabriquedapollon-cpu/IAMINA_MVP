@@ -2,6 +2,7 @@
 // not an audit admission, no real patient identity, credential or database.
 import 'dart:convert';
 import 'dart:js_interop';
+import 'd10_hosted_screen.dart';
 import 'package:amina/core/theme/app_theme.dart';
 import 'package:amina/data/drift/database.dart';
 import 'package:amina/features/auth/onboarding_chat_screen.dart';
@@ -223,6 +224,7 @@ Future<void> main() async {
     routes: [
       GoRoute(path: '/', redirect: (_, _) => '/dashboard'),
       GoRoute(path: '/closed', builder: (_, _) => const _Closed()),
+      GoRoute(path: '/d10-habits', builder: (_, _) => D10HostedScreen(eligible: () => !retired && _eligible() && db.isSyntheticTestVault && auth.isAuthenticated && !auth.isAuditSession && !auth.hasRemoteApiCredential && !api.canSyncClinicalData)),
       GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingChatScreen()),
       GoRoute(path: '/preferences', builder: (_, _) => const OnboardingChatScreen(preferencesOnly: true)),
       GoRoute(path: '/profile', redirect: (_, _) => '/settings'),
@@ -262,6 +264,7 @@ Future<void> main() async {
         if (w is AddLogScreen) screens.add('add');
         if (w is OnboardingChatScreen) screens.add('onboarding');
         if (w is CompanionPremiumScreen) screens.add('companion');
+        if (w is D10HostedScreen) screens.add('d10-habits');
         if (w is _Closed) screens.add('closed');
         if (w is _Unavailable) screens.add('unavailable');
         if (w is Image && w.image is AssetImage) {

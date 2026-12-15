@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 1d54c6ba31c78d1a19de54f5f5cd956f7ed7e7fa "$EXPECTED_SHA" -- . ':!frontend/tool/recette_hosted_candidate.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml'
+          git diff --exit-code 1d54c6ba31c78d1a19de54f5f5cd956f7ed7e7fa "$EXPECTED_SHA" -- . ':!frontend/tool/recette_hosted_candidate.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml' ':!frontend/tool/d10_hosted_capture.dart' ':!frontend/tool/d10_hosted_store.dart' ':!frontend/tool/d10_hosted_projection.dart' ':!frontend/tool/d10_hosted_screen.dart'
           python - <<'PY'
           import json
           for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
