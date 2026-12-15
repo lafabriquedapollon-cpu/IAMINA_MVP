@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/amina_visual_language.dart';
+
 /// D2 guest-only UI. No patient providers, database, API, storage, or AI calls.
 /// These are genuine empty states, not a simulated patient or an audit profile.
 /// Integration must mount this before any patient vault is constructed.
@@ -62,14 +64,18 @@ class _D2GuestShellState extends State<D2GuestShell> {
     };
     final selected = _section.index;
     void select(int index) => setState(() => _section = D2GuestSection.values[index]);
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    final expandedRail = MediaQuery.sizeOf(context).width >= 1100;
     final content = SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text(labels[selected], key: const Key('d2-guest-section'), style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 12),
-          Text(_copy(context, 'Aucune donnée personnelle affichée.', 'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.')),
-          const SizedBox(height: 24),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: ListView(
+            padding: EdgeInsets.all(wide ? 32 : 20),
+            children: [
+              _GuestHero(label: labels[selected]),
+              const SizedBox(height: 16),
           if (_section == D2GuestSection.profile && widget.onLocaleChanged != null) ...[
             Text(_copy(context, 'Langue de l’interface', 'لغة الواجهة', 'Interface language'),
                 style: Theme.of(context).textTheme.titleMedium),
@@ -140,23 +146,27 @@ class _D2GuestShellState extends State<D2GuestShell> {
           for (final action in actions)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: OutlinedButton(
-                key: ValueKey('d2-guest-action:${action.$1}'),
+              child: _GuestAction(
+                action: action,
                 onPressed: () => widget.onRequireIdentity(action.$1),
-                child: Text(action.$2),
               ),
             ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
-    final wide = MediaQuery.sizeOf(context).width >= 700;
     // A stable widget order keeps all destinations reachable when section
     // content changes, including RTL and the wide navigation rail.
     return FocusTraversalGroup(
       policy: WidgetOrderTraversalPolicy(),
       child: Scaffold(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? Theme.of(context).scaffoldBackgroundColor
+            : AminaVisualLanguage.mintSurface.withValues(alpha: .42),
         appBar: AppBar(
-          title: const Text('IAMINA'),
+          surfaceTintColor: Colors.transparent,
+          title: const _GuestBrand(),
           actions: [
             TextButton(
               key: const Key('d2-guest-sign-in'),
@@ -170,7 +180,15 @@ class _D2GuestShellState extends State<D2GuestShell> {
                 NavigationRail(
                   selectedIndex: selected,
                   onDestinationSelected: select,
-                  labelType: NavigationRailLabelType.all,
+                  extended: expandedRail,
+                  minExtendedWidth: 260,
+                  labelType: expandedRail
+                      ? NavigationRailLabelType.none
+                      : NavigationRailLabelType.all,
+                  indicatorColor: AminaVisualLanguage.mintSurface,
+                  selectedIconTheme: const IconThemeData(
+                    color: AminaVisualLanguage.forest,
+                  ),
                   destinations: [
                     for (var i = 0; i < labels.length; i++)
                       NavigationRailDestination(
@@ -183,6 +201,7 @@ class _D2GuestShellState extends State<D2GuestShell> {
               ])
             : content,
         bottomNavigationBar: wide ? null : NavigationBar(
+          indicatorColor: AminaVisualLanguage.mintSurface,
           selectedIndex: selected,
           onDestinationSelected: select,
           destinations: [
@@ -194,6 +213,149 @@ class _D2GuestShellState extends State<D2GuestShell> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Presentation only. Reuses the dashboard's actual local logo and gradient,
+/// without constructing a patient session, data source, chart or AI service.
+class _GuestBrand extends StatelessWidget {
+  const _GuestBrand();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).brightness == Brightness.dark
+            ? Colors.white
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Image.asset(
+          'assets/images/iamina_logo_horizontal.png',
+          key: const Key('d2-guest-brand'),
+          semanticLabel: 'IAMINA',
+          width: 156,
+          height: 32,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.low,
+        ),
+      ),
+    );
+  }
+}
+
+class _GuestHero extends StatelessWidget {
+  const _GuestHero({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Theme.of(context).textTheme.headlineSmall;
+    return DecoratedBox(
+      key: const Key('d2-guest-hero'),
+      decoration: BoxDecoration(
+        gradient: AminaVisualLanguage.primaryGradient,
+        borderRadius: BorderRadius.circular(AminaVisualLanguage.cardRadius),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              key: const Key('d2-guest-section'),
+              style: title?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontFamily: Localizations.localeOf(context).languageCode == 'ar'
+                    ? null : 'Georgia',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.shield_outlined, color: Colors.white, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _copy(context, 'Aucune donnée personnelle affichée.',
+                        'لا تُعرض أي بيانات شخصية.', 'No personal data displayed.'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GuestAction extends StatelessWidget {
+  const _GuestAction({required this.action, required this.onPressed});
+  final (String, String) action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = action.$1 == '/ajouter';
+    final icon = switch (action.$1) {
+      '/ajouter' => Icons.add,
+      '/companion' => Icons.chat_bubble_outline,
+      '/notifications' => Icons.notifications_outlined,
+      '/reminders' => Icons.alarm_outlined,
+      '/medications' => Icons.medication_outlined,
+      '/cgm' => Icons.sensors,
+      '/summary' => Icons.description_outlined,
+      '/importer' => Icons.file_upload_outlined,
+      _ => Icons.person_outline,
+    };
+    final child = Row(
+      children: [
+        Icon(icon, size: 20),
+        const SizedBox(width: 12),
+        Expanded(child: Text(action.$2)),
+        const Icon(Icons.arrow_forward, size: 18),
+      ],
+    );
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AminaVisualLanguage.controlRadius),
+    );
+    final key = ValueKey('d2-guest-action:${action.$1}');
+    if (primary) {
+      return FilledButton(
+        key: key,
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor: AminaVisualLanguage.forestDeep,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shape: shape,
+        ),
+        child: child,
+      );
+    }
+    return OutlinedButton(
+      key: key,
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        backgroundColor: AminaVisualLanguage.controlSurface(context),
+        foregroundColor: AminaVisualLanguage.primaryText(context),
+        side: BorderSide(color: AminaVisualLanguage.controlBorder(context)),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        shape: shape,
+      ),
+      child: child,
     );
   }
 }

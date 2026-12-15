@@ -1225,6 +1225,9 @@ jobs:
 
   dev-protected-build:
     needs: snapshot-source-checks
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
@@ -1283,16 +1286,30 @@ jobs:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = a26ab49fe07fc054c2fc45cdc7a501b24cdc8b0b
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = 205006bd93b26007c96e589639c484681dbc1d3a
           test "$(git hash-object lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           test "$(git hash-object test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
           test "$(git hash-object test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
-          /tmp/flutter-3.41.7/bin/flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart
+          /tmp/flutter-3.41.7/bin/flutter test --no-pub --reporter expanded test/features/navigation/d2_guest_shell_test.dart test/features/navigation/d2_guest_language_test.dart test/features/navigation/d2_guest_guide_test.dart test/features/navigation/d2_guest_visual_test.dart
           python -m venv "$RUNNER_TEMP/d2-venv"
           "$RUNNER_TEMP/d2-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium webkit
           export D2_AFTER_WEB="$PWD/build/web"
           "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_ui_fue.py
+      - name: Compare guest startup and navigation against exact published D5
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/lafabriquedapollon-cpu/IAMINA_MVP/actions/artifacts/16675884747/zip > "$RUNNER_TEMP/d2-before.zip"
+          echo "d65d6122f37d58d74bc6294bd508b4c3b0d729ded528f1c75487b78b14f2ff14  $RUNNER_TEMP/d2-before.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/d2-before"
+          unzip -q "$RUNNER_TEMP/d2-before.zip" -d "$RUNNER_TEMP/d2-before"
+          test -s "$RUNNER_TEMP/d2-before/main.dart.js"
+          export D2_BEFORE_WEB="$RUNNER_TEMP/d2-before"
+          export D2_AFTER_WEB="$PWD/build/web"
+          "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_perf.py
       - name: Preserve D2 browser proof
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
