@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 'eb2270c146a1058566ad819a5a87d2ec5fd85cb2'
+          test "$(git rev-parse HEAD^)" = '67a9f9b5fec396df8971034905e3a9d82f8dfd52'
           diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml frontend/tool/d11_browser_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           git diff --exit-code HEAD^ HEAD -- backend frontend/lib frontend/web frontend/assets frontend/pubspec.yaml frontend/pubspec.lock vercel.json
           echo "REUSED_BACKEND_FLUTTER_GREEN_49656762359"

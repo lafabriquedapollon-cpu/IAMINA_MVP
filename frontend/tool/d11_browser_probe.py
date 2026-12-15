@@ -60,6 +60,25 @@ def exercise(browser, origin, engine, lang, w, h):
             route.abort()
     ctx.route("**/*", guard)
     page = ctx.new_page()
+    attempts, request_events = [], []
+    # Only event types/coordinates and route names; no field values or headers.
+    page.add_init_script("""window.d11PointerEvents = [];
+      for (const name of ['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','click']) {
+        document.addEventListener(name, e => {
+          const t = e.changedTouches && e.changedTouches[0] || e;
+          window.d11PointerEvents.push({type:name,x:t.clientX,y:t.clientY,
+            target:e.target && e.target.tagName, pointer:e.pointerType || null});
+          if(window.d11PointerEvents.length>200) window.d11PointerEvents.shift();
+        }, true);
+      }""")
+    def record_request(req, event):
+        if req.url.startswith(backend+"/api/v1/documents/"):
+            path = req.url.split("?",1)[0]
+            route = "confirm" if "/confirm/" in path else ("ingest" if path.endswith("/ingest") else "list")
+            request_events.append({"event":event,"method":req.method,"route":route})
+    page.on("request", lambda r: record_request(r,"request"))
+    page.on("requestfailed", lambda r: record_request(r,"failed"))
+    page.on("requestfinished", lambda r: record_request(r,"finished"))
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("response", lambda r: network.append((r.request.method,r.status))
             if r.url.startswith(backend+"/api/v1/documents/") else None)
@@ -76,8 +95,15 @@ def exercise(browser, origin, engine, lang, w, h):
         for _ in range(5):
             x,y=rect["x"]+rect["w"]/2,rect["y"]+rect["h"]/2
             if 0<=x<w and 0<=y<h:
+                before=page.evaluate("window.d11PointerEvents.length")
+                attempt={"key":key,"x":x,"y":y,"input":"touch" if w<1000 else "mouse","event_index":before}
+                attempts.append(attempt)
                 if w<1000: page.touchscreen.tap(x,y)
                 else: page.mouse.click(x,y)
+                # Allow the actual Flutter gesture and route animation to settle.
+                # No fallback click or direct invocation of a widget callback.
+                page.wait_for_timeout(350)
+                attempt["events"]=page.evaluate("i=>window.d11PointerEvents.slice(i)",before)
                 return
             page.mouse.move(w/2,h/2)
             page.mouse.wheel(0, min(450,max(-450,y-h/2)))
@@ -104,6 +130,9 @@ def exercise(browser, origin, engine, lang, w, h):
         if order:
             tap("d11-source-date-order")
             tap("d11-order-dmy")
+            # A DropdownButton closes its popup via a reverse transition.
+            # Wait past that transition before touching the dialog beneath it.
+            page.wait_for_timeout(500)
         shot("clock" if order else "ambiguous-clock")
         with page.expect_response(lambda r: r.url.startswith(backend+"/api/v1/documents/ingest")
                 and r.request.method=="POST",timeout=30000) as response:
@@ -146,26 +175,36 @@ def exercise(browser, origin, engine, lang, w, h):
         assert len([n for n in network if n[0]=="POST"])==3,network
         assert not errors and not blocked and not bad_fonts, (errors,blocked,bad_fonts)
         result={"case":label,"source":os.environ["GITHUB_SHA"],"status":"PASS",
-                "real_http":True,"frames":frames,"network":network}
+                "real_http":True,"frames":frames,"network":network,
+                "attempts":attempts,"requests":request_events}
         print("PASS",label,flush=True)
-    except Exception:
+    except Exception as exc:
         page.screenshot(path=str(proof/f"{label}-failure.png"))
         # No browser payloads, tokens or raw document bytes in reports.
         result={"case":label,"status":"FAIL","source":os.environ["GITHUB_SHA"],
                 "frames":frames,"network":network,"blocked_count":len(blocked),
-                "browser_error_count":len(errors)}
+                "browser_error_count":len(errors),"failure_type":type(exc).__name__,
+                "attempts":attempts,"requests":request_events,
+                "dialog_open": "d11-source-clock-analyze" in ui()}
+        print("FAIL",label,type(exc).__name__,json.dumps({"requests":request_events,"last_attempt":attempts[-1] if attempts else None,"dialog_open":result["dialog_open"],"blocked_count":len(blocked)}),flush=True)
         raise
     finally:
         if "result" in locals():
             (proof/f"{label}.json").write_text(json.dumps(result,indent=2))
         ctx.close()
 
+failures = []
 with serve() as origin, sync_playwright() as pw:
     for engine in ("chromium","webkit"):
         browser=getattr(pw,engine).launch()
         try:
             for e,lang,w,h in cases:
-                if e==engine: exercise(browser,origin,e,lang,w,h)
+                if e==engine:
+                    try:
+                        exercise(browser,origin,e,lang,w,h)
+                    except Exception as exc:
+                        failures.append((e,lang,w,h,type(exc).__name__))
         finally:
             browser.close()
+assert not failures, failures
 print("D11_BROWSER_REAL_HTTP_PASS 8/8",flush=True)
