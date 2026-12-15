@@ -232,6 +232,9 @@ def d10_flow(page,requests):
     wait_observed(page,lambda: 'd10-hosted-enable' in state(page)['keys'] and 'd10-hosted-results' not in state(page)['keys'],'D10 stopped',30)
     assert_safe(state(page))
     page.reload(wait_until='domcontentloaded')
+    # Reload replaces the JS realm; wait for the actual D10 screen witness
+    # before polling its controls, as on initial navigation.
+    assert_safe(wait_screen(page,'d10-habits'))
     wait_observed(page,lambda: 'd10-hosted-enable' in state(page)['keys'],'D10 reload OFF',45)
     assert 'd10-hosted-results' not in state(page)['keys']
     assert_safe(state(page))
