@@ -55,14 +55,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest exact baseline and no-deploy delta
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = 'qualification/d11-02-pulper-pg-20261215'
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 'f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml qualification/d11/candidate.zip) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = 'aed3afb899b643363bb331d1ecb4faecd4437542'
+          test "$(git rev-parse HEAD^^)" = 'f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml qualification/d11/candidate.zip qualification/d11/migrate_regressions.py) <(git diff --name-only HEAD^^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           test "$(git rev-parse HEAD:backend/diabetes/api/v1/documents.py)" = 71406768ffccf6e30679523b0ec154ffa0dce2cd
@@ -142,7 +143,13 @@ jobs:
         continue-on-error: true
         working-directory: backend
         run: python -m pytest -q diabetes/tests/test_d11_confirmation_integration.py --tb=short -rA
-      - name: Candidate historical Pulper regression (no fixture changes)
+      - name: Adapt historical tests to explicit v3 contract
+        if: steps.prepare.outcome == 'success'
+        run: |
+          python qualification/d11/migrate_regressions.py .
+          git diff --check
+          git diff --stat
+      - name: Candidate historical Pulper regression (v3 contract; no skipped tests)
         id: regression
         if: steps.prepare.outcome == 'success'
         continue-on-error: true
