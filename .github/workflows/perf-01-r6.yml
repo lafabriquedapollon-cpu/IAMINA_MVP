@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 P6 exact R8 logo decoding - NO DEPLOY
+name: IAMINA PERF-01 P7 logo filter only - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -9,40 +9,287 @@ concurrency:
   group: iamina-perf-01-r8-logo
   cancel-in-progress: false
 jobs:
-  logo:
+  real-ui:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only a scoped, explicitly marked diagnostic correction may reuse
+        # the unaffected historical browser evidence. Default remains full.
+        engine: [webkit]
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      RECETTE_ENGINE: ${{ matrix.engine }}
+      RECETTE_ORIGIN: https://iamina-recette-complete-20261214.vercel.app
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify exact source and disabled deployments
+      - name: Verify exact source and isolated delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code c34db6d367f0627f681dc2144e68e83c0ade3312 "$EXPECTED_SHA" -- . ':!.github/workflows/perf-01-r6.yml'
+          python - <<'PY'
+          import json
+          for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
+              assert json.load(open(name))['git']['deploymentEnabled'] is False, name
+          PY
+          export RECETTE_WEB="$RUNNER_TEMP/recette-web"
+          export RECETTE_PROOF="$RUNNER_TEMP/recette-proof"
+          echo "RECETTE_HEADERS=$RUNNER_TEMP/recette-headers.json" >> "$GITHUB_ENV"
+          printf 'RECETTE_WEB=%s\nRECETTE_PROOF=%s\n' "$RECETTE_WEB" "$RECETTE_PROOF" >> "$GITHUB_ENV"
+          mkdir -p "$RECETTE_PROOF"
+          echo "SOURCE_SHA=$EXPECTED_SHA" | tee "$RECETTE_PROOF/source.txt"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Build isolated synthetic entrypoint, never product bootstrap
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          # Exact isolated P2/P3 variant; do not change product source in Git.
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("lib/features/navigation/main_shell.dart")
+          s=p.read_text()
+          old="child: BackdropFilter(\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"child: BackdropFilter(\n                  enabled: false,\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"))
+          PY
+          # Diagnostic only: retain colors, offsets and spread, cap large
+          # BoxShadow blur radii in the two theme files and mobile shell.
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          counts={}
+          for name in ("lib/core/theme/app_theme.dart","lib/core/theme/amina_visual_language.dart","lib/features/navigation/main_shell.dart"):
+              p=Path(name)
+              s=p.read_text()
+              changes=[]
+              def cap(m):
+                  value=int(m.group(1))
+                  if value<=8: return m.group(0)
+                  changes.append(value)
+                  return "blurRadius: 8"
+              out=re.sub(r"blurRadius: (\d+)\b",cap,s)
+              assert changes,name
+              p.write_text(out)
+              counts[name]=changes
+          print("PERF05_SHADOW_DELTA",counts,flush=True)
+          PY
+          # P7: single logo sampling delta in disposable synthetic checkout.
+          test "$(git hash-object lib/features/dashboard/dashboard_premium_screen.dart)" = 2fba36b1f82923e93ebfb2a5f48f15b50329aa9b
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("lib/features/dashboard/dashboard_premium_screen.dart")
+          s=p.read_text()
+          a=s.index("class PremiumDashboardBrandHeader extends StatelessWidget {")
+          z=s.index("class _LatestReadingCard",a)
+          part=s[a:z]
+          old="filterQuality: FilterQuality.high"
+          assert part.count(old)==1
+          assert "'assets/images/iamina_logo_horizontal.png'" in part
+          assert "colorBlendMode: BlendMode.srcIn" in part
+          p.write_text(s[:a]+part.replace(old,"filterQuality: FilterQuality.none")+s[z:])
+          print("P7_LOGO_FILTER_DELTA",p,old,"-> FilterQuality.none",flush=True)
+          PY
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart
+          # R6: exclude only known repository placeholders from this disposable
+          # QA checkout, before Flutter builds its own asset manifests.
+          python - <<'PY'
+          from pathlib import Path
+          images = Path("assets/images/.placeholder")
+          assert images.read_bytes() == b"Placeholder for clinical images\n"
+          empty = {
+              "assets/icons/": (".placeholder", b"Placeholder for clinical icons\n"),
+              "assets/food/pictograms/v1/": (".gitkeep", b""),
+          }
+          pubspec = Path("pubspec.yaml")
+          text = pubspec.read_text()
+          for directory, (name, expected) in empty.items():
+              folder = Path(directory)
+              assert sorted(p.name for p in folder.iterdir()) == [name], directory
+              assert (folder / name).read_bytes() == expected, directory
+              line = "    - " + directory + "\n"
+              assert text.count(line) == 1, directory
+              text = text.replace(line, "", 1)
+          images.unlink()
+          pubspec.write_text(text)
+          print("RECETTE_R6_SOURCE_PLACEHOLDERS_EXCLUDED", 3, flush=True)
+          PY
+          flutter build web --release --no-pub --no-web-resources-cdn \
+            --target=tool/recette_hosted_candidate.dart \
+            --output="$RECETTE_WEB" \
+            --dart-define=IAMINA_HOSTED_REVIEW_CANDIDATE=true \
+            --dart-define=IAMINA_HOSTED_REVIEW_PROOF=true \
+            --dart-define=IAMINA_HOSTED_REVIEW_ORIGIN="$RECETTE_ORIGIN" \
+            --dart-define=IAMINA_AUDIT_ACCESS=false \
+            --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true \
+            --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false \
+            --dart-define=IAMINA_D2_GUEST_CANDIDATE=false \
+            --dart-define=IAMINA_OFFLINE_DEMO=true \
+            --dart-define=ENABLE_FIREBASE_MIGRATION=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false \
+            --dart-define=API_BASE_URL=https://iamina-recette-unrouted.invalid
+          test -s "$RECETTE_WEB/main.dart.js"
+          test -s "$RECETTE_WEB/assets/assets/images/iamina_logo_horizontal.png"
+          test -s "$RECETTE_WEB/sqlite3.wasm"
+          git diff --exit-code -- pubspec.lock
+          # Static artifact only. No network credentials or deployment commands.
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          origin = os.environ["RECETTE_ORIGIN"]
+          p = root / "index.html"
+          source = p.read_text()
+          lock = '<script src="iamina_app_lock.js"></script>'
+          boot = '<script src="flutter_bootstrap.js" async></script>'
+          assert source.count(lock) == source.count(boot) == 1
+          source = source.replace(lock, '').replace(boot, '')
+          gate = """<div id="recette-refusal" role="alert" style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;color:#000;font:16px sans-serif"><span id="recette-refusal-label">RECETTE_REFUSEE</span></div>
+          <script>
+          (() => {
+            const query = new URLSearchParams(location.search).getAll('recette');
+            if (location.origin !== ORIGIN_TOKEN || location.pathname !== '/' ||
+                query.length !== 1 || query[0] !== 'synthetic') return;
+            const boot = document.createElement('script');
+            boot.src = 'flutter_bootstrap.js';
+            boot.onload = () => document.getElementById('recette-refusal').remove();
+            document.body.appendChild(boot);
+          })();
+          </script>""".replace('ORIGIN_TOKEN',json.dumps(origin))
+          assert source.count('<body>') == 1
+          source = source.replace('<body>', '<body>\n' + gate, 1)
+          source = source.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">', 1)
+          p.write_text(source)
+          bootstrap = root / "flutter_bootstrap.js"
+          js = bootstrap.read_text()
+          marker = 'const IAMINA_HOSTED_REVIEW ='
+          assert js.count(marker) == 1
+          bootstrap.write_text(js.split(marker,1)[0])
+          for name in ('iamina_service_worker.js','flutter_service_worker.js','iamina_app_lock.js','drift_worker.js'):
+              (root/name).unlink(missing_ok=True)
+          assert not list(root.rglob('*.env'))
+          headers = {
+            'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'",
+            'cache-control':'no-store',
+            'x-content-type-options':'nosniff',
+            'referrer-policy':'no-referrer',
+            'x-robots-tag':'noindex, nofollow',
+            'permissions-policy':'camera=(), microphone=(), geolocation=(), usb=()',
+          }
+          Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers,sort_keys=True))
+          PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Reuse pinned D1 and D9 local fallback fonts - no runtime downloads
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
+          python scripts/prepare_d1_runtime_fonts.py "$RECETTE_WEB" frontend/assets/fonts
+          python - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          proof = Path(os.environ["RECETTE_PROOF"])
+          fallback = root / "assets/engine-font-fallback"
+          source = Path("frontend/assets/fonts/d9_local")
+          provenance = json.loads((source / "provenance.json").read_text())
+          assert provenance["license"] == "OFL-1.1"
+          assert hashlib.sha256((source / "OFL.txt").read_bytes()).hexdigest() == provenance["license_sha256"]
+          assert {f["file"] for f in provenance["fonts"]} == {"emoji0.woff2","emoji6.woff2","emoji7.woff2"}
+          fonts = []
+          for item in provenance["fonts"]:
+              prefix = "https://fonts.gstatic.com/s/"
+              assert item["source"].startswith(prefix)
+              relative = item["source"][len(prefix):]
+              assert relative.startswith("notocoloremoji/v32/") and relative.endswith(".woff2")
+              src = source / item["file"]
+              data = src.read_bytes()
+              assert data[:4] == b"wOF2" and len(data) == item["bytes"]
+              assert hashlib.sha256(data).hexdigest() == item["sha256"]
+              dst = fallback / relative
+              assert dst.resolve().is_relative_to(fallback.resolve())
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_bytes(data)
+              shutil.copyfile(source / "OFL.txt", dst.parent / "OFL.txt")
+              fonts.append({"path":str(dst.relative_to(root)), "sha256":item["sha256"]})
+          p = root / "flutter_bootstrap.js"
+          js = p.read_text()
+          local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
+          old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
+          assert js.count(old) == 1 and js.count(local) == 1
+          js = js.replace(old, "_flutter.loader.load({config: {canvasKitForceCpuOnly: true,"+local+"}});")
+          assert js.count(local) == 2
+          p.write_text(js)
+          receipt = {"emoji":fonts,"bootstrap_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
+                     "source_sha":os.environ["EXPECTED_SHA"]}
+          (proof / "font-preparation.json").write_text(json.dumps(receipt,indent=2))
+          print("RECETTE_LOCAL_FONTS_READY",json.dumps(receipt),flush=True)
+          PY
+          # Keep the publisher's path restrictions unchanged. Fail before
+          # browser tests if a new unexpected file or stale manifest appears.
+          python - <<'PY'
+          import base64, json, os, re
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          build_id = root / ".last_build_id"
+          assert re.fullmatch(b"[a-f0-9]{32}", build_id.read_bytes())
+          build_id.unlink()
+          binary = (root / "assets/AssetManifest.bin").read_bytes()
+          encoded = json.loads((root / "assets/AssetManifest.bin.json").read_text())
+          assert base64.b64decode(encoded, validate=True) == binary
+          excluded = ("assets/images/.placeholder", "assets/icons/.placeholder",
+                      "assets/food/pictograms/v1/.gitkeep")
+          for key in excluded:
+              assert key.encode() not in binary, key
+              assert not (root / "assets" / key).exists(), key
+          files = []
+          for p in root.rglob("*"):
+              assert not p.is_symlink(), p
+              if not p.is_file():
+                  continue
+              rel = p.relative_to(root)
+              assert not any(q.startswith(".") or q.lower() in
+                             ("api","functions","backend","node_modules") for q in rel.parts), rel
+              assert not rel.as_posix().endswith((".env",".map","iamina_service_worker.js",
+                         "flutter_service_worker.js","iamina_app_lock.js","drift_worker.js")), rel
+              assert p.stat().st_size <= 40*1024*1024, rel
+              files.append(p)
+          assert sum(p.stat().st_size for p in files) < 100*1024*1024
+          print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
+          PY
+          (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
+      - name: Retrieve and attest exact R8 baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git diff --exit-code c34db6d367f0627f681dc2144e68e83c0ade3312 HEAD -- . ':!.github/workflows/perf-01-r6.yml'
-          python - <<'PY'
-          import json
-          for p in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
-              assert json.load(open(p))['git']['deploymentEnabled'] is False
-          PY
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/actions/runs/49513460906 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/artifacts/16865392174 --jq .workflow_run.head_sha)" = bb22db568d000711b2be0c361a14e058f5f0fd45
           gh api repos/$repo/actions/artifacts/16865392174/zip > "$RUNNER_TEMP/r8.zip"
           echo "1514c733518cfe0df81eb14d484c202108baf67190d0d9d7cadd4ca385daa0db  $RUNNER_TEMP/r8.zip" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/logo-proof"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
       - name: Install pinned browser tooling
         run: |
           set -euo pipefail
           python -m pip install playwright==1.55.0 Pillow==11.3.0
-          python -m playwright install --with-deps webkit
-      - name: Compare original and lossless RGBA logo on exact R8
+          python -m playwright install --with-deps webkit chromium
+      - name: Compare exact R8 and filter-none candidate
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -79,12 +326,14 @@ jobs:
           original=Image.open(io.BytesIO(assets[key]))
           assert original.mode=="P" and original.size==(580,116) and "transparency" in original.info
           rgba=original.convert("RGBA")
-          buf=io.BytesIO()
-          rgba.save(buf,format="PNG",optimize=True)
-          variant=buf.getvalue()
-          assert Image.open(io.BytesIO(variant)).mode=="RGBA"
-          assert Image.open(io.BytesIO(variant)).tobytes()==rgba.tobytes()
-          print("P6_LOSSLESS_DELTA",json.dumps({"key":key,"old":sha(assets[key]),"new":sha(variant),"pixel_sha":sha(rgba.tobytes()),"bytes":[len(assets[key]),len(variant)]}),flush=True)
+          web=pathlib.Path(os.environ["RECETTE_WEB"])
+          candidate={p.relative_to(web).as_posix():p.read_bytes() for p in web.rglob("*") if p.is_file()}
+          assert set(candidate)==set(assets)
+          delta={k:[sha(assets[k]),sha(candidate[k])] for k in assets if assets[k]!=candidate[k]}
+          assert set(delta)=={"main.dart.js"},delta
+          assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==headers
+          (proof/"delta.json").write_text(json.dumps(delta,indent=2))
+          print("P7_EXACT_DELTA",json.dumps(delta),flush=True)
           results=[]
           # Logo image occupies a 198x52 logical box, with a 198x40 fitted image.
           # Match the expected opaque glyph mask, allowing 4px alignment drift.
@@ -116,8 +365,8 @@ jobs:
               assert s["locale"]==lang and s["route"]=="/dashboard" and s["syntheticDb"],s
               assert not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
               assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s
-          def run(browser,mode,dpr,lang,rep):
-              rec={"mode":mode,"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","screens":[],"errors":[],"egress":[],"missing":[],"logo_requests":0}
+          def run(browser,mode,dpr,lang,rep,engine="webkit"):
+              rec={"engine":engine,"mode":mode,"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","screens":[],"errors":[],"egress":[],"missing":[],"logo_requests":0}
               ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
               def guard(route):
                   u=urlsplit(route.request.url)
@@ -129,7 +378,7 @@ jobs:
                   if k not in assets:
                       rec["missing"].append(k);route.fulfill(status=404,headers=headers,body="Not found");return
                   if k==key: rec["logo_requests"]+=1
-                  b=variant if mode=="rgba" and k==key else assets[k]
+                  b=candidate[k] if mode=="filter-none" else assets[k]
                   mime="application/wasm" if k.endswith(".wasm") else mimetypes.guess_type(k)[0] or "application/octet-stream"
                   route.fulfill(status=200,headers={**headers,"content-type":mime},body=b)
               ctx.route("**/*",guard)
@@ -139,7 +388,7 @@ jobs:
                   if any(x in m.text.lower() for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
                       rec["errors"].append(m.text[:1500])
               page.on("console",console)
-              tag=f"p6-{mode}-{lang}-dpr{dpr}-{rep}"
+              tag=f"p7-{engine}-{mode}-{lang}-dpr{dpr}-{rep}"
               try:
                   page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded")
                   ready(page,lang)
@@ -163,31 +412,37 @@ jobs:
               finally:
                   results.append(rec)
                   (proof/"results.json").write_text(json.dumps(results,indent=2))
-                  print("P6_SAMPLE",json.dumps(rec),flush=True)
+                  print("P7_SAMPLE",json.dumps(rec),flush=True)
                   ctx.close()
           with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              for lang in ("fr","ar"):
+                  for mode in ("original","filter-none"):
+                      run(browser,mode,1,lang,0,"chromium")
+              browser.close()
+              assert len(results)==4 and all(r["status"]=="PASS" and len(r["screens"])==3 and all(s["visible"] for s in r["screens"]) for r in results),"positive visual control failed"
               browser=p.webkit.launch(headless=True)
               for rep in range(2):
                   for dpr in (1,3):
                       for lang in ("fr","ar"):
-                          for mode in (("original","rgba") if rep==0 else ("rgba","original")):
+                          for mode in (("original","filter-none") if rep==0 else ("filter-none","original")):
                               run(browser,mode,dpr,lang,rep)
               browser.close()
           summary={}
-          for mode in ("original","rgba"):
-              group=[r for r in results if r["mode"]==mode]
+          for mode in ("original","filter-none"):
+              group=[r for r in results if r["mode"]==mode and r["engine"]=="webkit"]
               screens=[s for r in group for s in r["screens"]]
               summary[mode]={"pass":sum(r["status"]=="PASS" for r in group),"sessions":len(group),"visible":sum(s["visible"] for s in screens),"screens":len(screens),"scores":screens}
           (proof/"summary.json").write_text(json.dumps(summary,indent=2))
-          print("P6_SUMMARY",json.dumps(summary),flush=True)
-          assert len(results)==16 and all(r["status"]=="PASS" for r in results),"session failure; preserve evidence"
-          assert summary["rgba"]["visible"]==24,"RGBA hypothesis not validated"
+          print("P7_SUMMARY",json.dumps(summary),flush=True)
+          assert len(results)==20 and all(r["status"]=="PASS" and len(r["screens"])==3 for r in results),"session failure; preserve evidence"
+          assert summary["filter-none"]["visible"]==24,"filter-none hypothesis not validated"
           PY
       - name: Preserve evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: perf-01-p6-logo-evidence
+          name: perf-01-p7-logo-evidence
           path: ${{ runner.temp }}/logo-proof/
           if-no-files-found: warn
           retention-days: 14
