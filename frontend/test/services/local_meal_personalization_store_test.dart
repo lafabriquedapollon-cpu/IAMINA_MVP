@@ -10,6 +10,7 @@ class MemoryStorage implements LocalMealPreferenceStorage {
   final values = <String, String>{};
   bool failRead = false;
   bool failWrite = false;
+  bool dropReceiptWrites = false;
   Completer<void>? readGate;
   Completer<void>? writeGate;
   final readStarted = Completer<void>();
@@ -28,6 +29,9 @@ class MemoryStorage implements LocalMealPreferenceStorage {
     if (!writeStarted.isCompleted) writeStarted.complete();
     await writeGate?.future;
     if (failWrite) throw StateError('write failed');
+    if (dropReceiptWrites && key.startsWith('iamina.local_meal_habits.receipt.')) {
+      return; // Simulate successful completion without persistence.
+    }
     values[key] = value;
   }
 }
@@ -120,6 +124,44 @@ void main() {
     storage.failWrite = true;
     await expectLater(a.enableForSession(), throwsStateError);
     expect(a.hasLocalOptIn, isFalse);
+  });
+
+  test('D10 receipt: silent consent write denies activation', () async {
+    final a = open(734);
+    final challenge = await a.prepareHabitsConsent();
+    storage.dropReceiptWrites = true;
+    await expectLater(a.enableWithConsent(challenge), throwsStateError);
+    expect(a.hasLocalOptIn, isFalse);
+    var read = false;
+    expect(await a.withVerifiedHabits(() async {
+      read = true;
+      return 'derived';
+    }), isNull);
+    expect(read, isFalse);
+    storage.dropReceiptWrites = false;
+    await a.enableWithConsent(await a.prepareHabitsConsent());
+    expect(await a.verifyHabitsEnabled(), isTrue);
+  });
+
+  test('D10 receipt: silent withdrawal write remains unconfirmed', () async {
+    final a = open(734);
+    final peer = open(734);
+    await a.addFavorite('rice');
+    await a.enableWithConsent(await a.prepareHabitsConsent());
+    await peer.enableWithConsent(await peer.prepareHabitsConsent());
+    storage.dropReceiptWrites = true;
+    final stop = a.revoke();
+    expect(a.hasLocalOptIn, isFalse);
+    await expectLater(stop, throwsStateError);
+    expect(a.withdrawalUnconfirmed, isTrue);
+    expect(await peer.verifyHabitsEnabled(), isFalse);
+    await expectLater(a.prepareHabitsConsent(), throwsStateError);
+    expect(await a.load(), {'rice'});
+    storage.dropReceiptWrites = false;
+    await a.revoke();
+    expect(a.withdrawalUnconfirmed, isFalse);
+    expect(a.hasLocalOptIn, isFalse);
+    expect(await a.load(), {'rice'});
   });
 
   test('failed revoke stops immediately and new session stays OFF', () async {
