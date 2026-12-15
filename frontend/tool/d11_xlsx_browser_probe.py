@@ -1,0 +1,217 @@
+"""Real browser -> Flutter -> Django HTTP -> ephemeral PostgreSQL/Redis.
+Credentials are synthetic, supplied from a private temporary file; never logged
+or archived. All browser egress except two loopback origins is blocked.
+"""
+import hashlib
+import io
+from openpyxl import Workbook
+import http.server
+import json
+import os
+from pathlib import Path
+import threading
+from functools import partial
+from contextlib import contextmanager
+
+from playwright.sync_api import sync_playwright
+
+proof = Path(os.environ["RUNNER_TEMP"]) / "d11-browser-proof"
+proof.mkdir(parents=True, exist_ok=True)
+webroot = Path(os.environ["RUNNER_TEMP"]) / "d11-web"
+tokens = json.loads(Path(os.environ["D11_TOKEN_FILE"]).read_text())
+backend = "http://127.0.0.1:8000"
+def workbook(rows):
+    stream=io.BytesIO()
+    book=Workbook()
+    for row in rows:
+        book.active.append(row)
+    book.save(stream)
+    return stream.getvalue()
+
+valid=workbook([["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126]])
+invalid=workbook([["timestamp","mg/dL"],["2026-08-20T08:15:00+01:00",126],
+                  ["2026-08-20T08:20:00+01:00","=120+6"]])
+cases = [(engine, lang, w, h) for engine in ("chromium", "webkit")
+         for lang in ("fr", "ar") for w, h in ((390, 844), (768, 1024), (1280, 900))]
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+    def log_message(self, *args):
+        pass
+
+@contextmanager
+def serve():
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+        partial(Handler, directory=str(webroot))) as server:
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            t.join()
+
+def exercise(browser, origin, engine, lang, w, h):
+    label = f"{engine}-{lang}-{w}x{h}"
+    token = tokens[label]
+    ctx = browser.new_context(viewport={"width":w, "height":h},
+        device_scale_factor=1, has_touch=w<1000, locale=lang, service_workers="block")
+    blocked, errors, frames, network, bad_fonts = [], [], [], [], []
+    def guard(route):
+        url = route.request.url
+        if ((url.startswith(origin+"/") and route.request.method == "GET")
+            or (url.startswith(backend+"/api/v1/documents/") and
+                route.request.method in ("GET","POST","OPTIONS"))
+            or url.startswith(("blob:", "data:"))):
+            route.continue_()
+        else:
+            blocked.append(url.split("?",1)[0])
+            route.abort()
+    ctx.route("**/*", guard)
+    page = ctx.new_page()
+    attempts, request_events = [], []
+    # Only event types/coordinates and route names; no field values or headers.
+    page.add_init_script("""window.d11PointerEvents = [];
+      for (const name of ['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','click']) {
+        document.addEventListener(name, e => {
+          const t = e.changedTouches && e.changedTouches[0] || e;
+          window.d11PointerEvents.push({type:name,x:t.clientX,y:t.clientY,
+            target:e.target && e.target.tagName, pointer:e.pointerType || null});
+          if(window.d11PointerEvents.length>200) window.d11PointerEvents.shift();
+        }, true);
+      }""")
+    def record_request(req, event):
+        if req.url.startswith(backend+"/api/v1/documents/"):
+            path = req.url.split("?",1)[0]
+            route = "confirm" if "/confirm/" in path else ("ingest" if path.endswith("/ingest") else "list")
+            request_events.append({"event":event,"method":req.method,"route":route})
+    page.on("request", lambda r: record_request(r,"request"))
+    page.on("requestfailed", lambda r: record_request(r,"failed"))
+    page.on("requestfinished", lambda r: record_request(r,"finished"))
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("response", lambda r: network.append((r.request.method,r.status))
+            if r.url.startswith(backend+"/api/v1/documents/") else None)
+    page.on("response", lambda r: bad_fonts.append((r.status, r.url.split("?",1)[0]))
+            if r.url.startswith(origin+"/qa-font-fallback/") and r.status >= 400 else None)
+    def ui():
+        return page.evaluate("JSON.parse(d11Ui())")
+    def control(key, enabled=None):
+        page.wait_for_function("""([k,e])=>{const v=JSON.parse(d11Ui())[k];
+          return v&&v.w>0&&v.h>0&&(e===null||v.enabled===e)}""",arg=[key,enabled],timeout=20000)
+        return ui()[key]
+    def tap(key, enabled=None):
+        rect=control(key,enabled)
+        for _ in range(5):
+            x,y=rect["x"]+rect["w"]/2,rect["y"]+rect["h"]/2
+            if 0<=x<w and 0<=y<h:
+                before=page.evaluate("window.d11PointerEvents.length")
+                attempt={"key":key,"x":x,"y":y,"input":"touch" if w<1000 else "mouse","event_index":before}
+                attempts.append(attempt)
+                if w<1000: page.touchscreen.tap(x,y)
+                else: page.mouse.click(x,y)
+                # Allow the actual Flutter gesture and route animation to settle.
+                # No fallback click or direct invocation of a widget callback.
+                page.wait_for_timeout(350)
+                attempt["events"]=page.evaluate("i=>window.d11PointerEvents.slice(i)",before)
+                return
+            page.mouse.move(w/2,h/2)
+            page.mouse.wheel(0, min(450,max(-450,y-h/2)))
+            page.wait_for_timeout(200)
+            rect=control(key,enabled)
+        raise AssertionError(("not reachable",key,rect))
+    def shot(stage):
+        path=proof/f"{label}-{stage}.png"
+        page.screenshot(path=str(path),animations="disabled")
+        frames.append({"file":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()})
+        assert not ui()["errors"], ui()["errors"]
+    def reports():
+        r=ctx.request.get(backend+"/api/v1/documents/",headers={"Authorization":"Bearer "+token})
+        assert r.status==200, r.status
+        return r.json()
+    def choose(payload):
+        with page.expect_response(lambda r: r.url.startswith(backend+"/api/v1/documents/ingest")
+                and r.request.method=="POST",timeout=30000) as response:
+            with page.expect_file_chooser(timeout=15000) as chooser:
+                tap("choose-document-button",True)
+            chooser.value.set_files({"name":"synthetic.xlsx",
+                "mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","buffer":payload})
+        r=response.value
+        assert r.status==200, r.status
+        assert "d11-source-clock-analyze" not in ui()
+        return r.json()
+    try:
+        page.goto(origin+"/",wait_until="load",timeout=60000)
+        page.wait_for_function("typeof d11Mount==='function'",timeout=60000)
+        page.evaluate("([lang,token,backend])=>d11Mount(lang,token,backend)",[lang,token,backend])
+        control("choose-document-button",True)
+        assert ui()["direction"]==("rtl" if lang=="ar" else "ltr")
+        shot("pick")
+        assert reports()==[]
+        preview=choose(valid)
+        assert preview['source_format']=='excel'
+        assert not preview["errors"] and len(preview["glucose_readings"])==1, preview["errors"]
+        assert preview["glucose_readings"][0]["value_mgdl"]==126
+        control("d11-confirm-import",True)
+        assert reports()==[]
+        control("d11-review-ready")
+        assert not any("extracted=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
+        shot("preview")
+        with page.expect_response(lambda r: "/api/v1/documents/confirm/" in r.url
+                and r.request.method=="POST",timeout=30000) as response:
+            tap("d11-confirm-import",True)
+        confirmed=response.value.json()
+        assert response.value.status==200 and confirmed["ok"] and confirmed["glucose_readings_saved"]==1
+        control("d11-import-result")
+        expected="تم استيراد المستند!" if lang=="ar" else "Document importé !"
+        assert ui()["d11-import-result"]["text"]==expected
+        shot("saved")
+        assert len(reports())==1
+        tap("d11-import-another",True)
+        preview=choose(invalid)
+        assert preview['errors'] and preview['needs_review']
+        control("d11-review-blocked")
+        button=ui().get('d11-confirm-import')
+        assert button is None or button['enabled'] is False
+        control("d11-review-blocked")
+        assert "d11-review-ready" not in ui()
+        assert not any("csv_review_required" in x or "timestamp_requires_review=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
+        shot("blocked")
+        assert len(reports())==1
+        assert len([n for n in network if n[0]=="POST"])==3,network
+        assert not errors and not blocked and not bad_fonts, (errors,blocked,bad_fonts)
+        result={"case":label,"source":os.environ["GITHUB_SHA"],"status":"PASS",
+                "real_http":True,"frames":frames,"network":network,
+                "attempts":attempts,"requests":request_events}
+        print("PASS",label,flush=True)
+    except Exception as exc:
+        page.screenshot(path=str(proof/f"{label}-failure.png"))
+        # No browser payloads, tokens or raw document bytes in reports.
+        result={"case":label,"status":"FAIL","source":os.environ["GITHUB_SHA"],
+                "frames":frames,"network":network,"blocked_count":len(blocked),
+                "browser_error_count":len(errors),"failure_type":type(exc).__name__,
+                "attempts":attempts,"requests":request_events,
+                "dialog_open": "d11-source-clock-analyze" in ui()}
+        print("FAIL",label,type(exc).__name__,json.dumps({"requests":request_events,"last_attempt":attempts[-1] if attempts else None,"dialog_open":result["dialog_open"],"blocked_count":len(blocked)}),flush=True)
+        raise
+    finally:
+        if "result" in locals():
+            (proof/f"{label}.json").write_text(json.dumps(result,indent=2))
+        ctx.close()
+
+failures = []
+with serve() as origin, sync_playwright() as pw:
+    for engine in ("chromium","webkit"):
+        browser=getattr(pw,engine).launch()
+        try:
+            for e,lang,w,h in cases:
+                if e==engine:
+                    try:
+                        exercise(browser,origin,e,lang,w,h)
+                    except Exception as exc:
+                        failures.append((e,lang,w,h,type(exc).__name__))
+        finally:
+            browser.close()
+assert not failures, failures
+print("D11_XLSX_BROWSER_REAL_HTTP_PASS 12/12",flush=True)
