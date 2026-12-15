@@ -14,7 +14,16 @@ extension DocumentImportLocalizedCopy on AppLocalizations {
   String get fileReadFailed => _pick(en: 'Unable to read this file.', fr: 'Impossible de lire le fichier.', ar: 'تعذر قراءة الملف.');
   String documentError(Object error) => _pick(en: 'Error: $error', fr: 'Erreur : $error', ar: 'خطأ: $error');
   String get documentAnalysisFailed => _pick(en: 'The server could not analyze this document. Please try again.', fr: 'Le serveur n’a pas pu analyser ce document. Veuillez réessayer.', ar: 'تعذر على الخادم تحليل هذا المستند. يرجى المحاولة مرة أخرى.');
-  String get documentConfirmationFailed => _pick(en: 'Confirmation failed. The document was not saved.', fr: 'La confirmation a échoué. Le document n’a pas été enregistré.', ar: 'فشل التأكيد. لم يتم حفظ المستند.');
+  String get documentConfirmationFailed => _pick(en: 'Confirmation result unavailable. Check your history before reimporting.', fr: 'Résultat de confirmation indisponible. Vérifiez votre historique avant de réimporter.', ar: 'نتيجة التأكيد غير متاحة. تحقق من السجل قبل إعادة الاستيراد.');
+  String get csvClockTitle => _pick(en: 'Source dates and time zone', fr: 'Dates et fuseau du fichier', ar: 'تواريخ الملف والمنطقة الزمنية');
+  String get csvClockBody => _pick(en: 'Use the date order and time zone of the source device, not necessarily your current location. Leave blank only if not needed. Ambiguous times cannot be saved.', fr: 'Utilisez le format de date et le fuseau de l’appareil source, pas forcément votre position actuelle. Laissez vide uniquement si inutile. Les heures ambiguës ne peuvent pas être enregistrées.', ar: 'استخدم ترتيب التاريخ والمنطقة الزمنية للجهاز المصدر، وليس بالضرورة موقعك الحالي. اترك الحقل فارغًا فقط إن لم يكن مطلوبًا. لا يمكن حفظ الأوقات الملتبسة.');
+  String get csvTimezoneLabel => _pick(en: 'Source time zone (IANA)', fr: 'Fuseau source (IANA)', ar: 'المنطقة الزمنية للمصدر (IANA)');
+  String get csvDateOrderLabel => _pick(en: 'Source date order', fr: 'Ordre des dates du fichier', ar: 'ترتيب تواريخ الملف');
+  String get csvDateOrderUnspecified => _pick(en: 'Not specified / ISO dates', fr: 'Non précisé / dates ISO', ar: 'غير محدد / تواريخ ISO');
+  String get csvDateOrderDmy => _pick(en: 'Day / Month / Year', fr: 'Jour / Mois / Année', ar: 'يوم / شهر / سنة');
+  String get csvDateOrderMdy => _pick(en: 'Month / Day / Year', fr: 'Mois / Jour / Année', ar: 'شهر / يوم / سنة');
+  String get csvAnalyze => _pick(en: 'Analyze file', fr: 'Analyser le fichier', ar: 'تحليل الملف');
+  String get csvClockBlocked => _pick(en: 'Import blocked. Check the file, glucose units, dates and source time zone. Select the file again to correct the options.', fr: 'Import bloqué. Vérifiez le fichier, les unités glycémiques, les dates et le fuseau source. Sélectionnez à nouveau le fichier pour corriger les options.', ar: 'تم إيقاف الاستيراد. تحقق من الملف ووحدات الغلوكوز والتواريخ والمنطقة الزمنية للمصدر. اختر الملف مجددًا لتصحيح الخيارات.');
   String get analyzedDocument => _pick(en: 'Analyzed document', fr: 'Document analysé', ar: 'المستند المحلل');
   String get glucoseReadings => _pick(en: 'Glucose readings', fr: 'Glycémies', ar: 'قراءات الغلوكوز');
   String get labResults => _pick(en: 'Lab results', fr: 'Bilan biologique', ar: 'نتائج التحاليل');

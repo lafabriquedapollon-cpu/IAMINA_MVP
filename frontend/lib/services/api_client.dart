@@ -894,9 +894,13 @@ class ApiClient {
     Stream<List<int>> fileStream,
     int byteLength,
     String filename,
-    String mimeType,
-  ) async {
+    String mimeType, {
+    String? sourceTimezone,
+    String? sourceDateOrder,
+  }) async {
     if (!canSyncClinicalData) return null;
+    if ((sourceTimezone != null || sourceDateOrder != null) &&
+        !filename.toLowerCase().endsWith('.csv')) return null;
     if (!isDocumentUploadSizeAllowed(byteLength)) return null;
     if (!isMinimizableDocumentImage(filename: filename, mimeType: mimeType)) {
       return _ingestDocumentStreamRaw(
@@ -904,6 +908,8 @@ class ApiClient {
         byteLength,
         filename,
         mimeType,
+        sourceTimezone: sourceTimezone,
+        sourceDateOrder: sourceDateOrder,
       );
     }
 
@@ -943,8 +949,10 @@ class ApiClient {
     Stream<List<int>> fileStream,
     int byteLength,
     String filename,
-    String mimeType,
-  ) async {
+    String mimeType, {
+    String? sourceTimezone,
+    String? sourceDateOrder,
+  }) async {
     if (!canSyncClinicalData) return null;
     if (!isDocumentUploadSizeAllowed(byteLength)) {
       return null;
@@ -953,7 +961,12 @@ class ApiClient {
     try {
       final epoch = AuthEpoch.value;
       final token = await readForStableAuthEpoch(_authService.getIdToken);
-      final uri = Uri.parse('$baseUrl/api/v1/documents/ingest?confirm=false');
+      final baseUri = Uri.parse('$baseUrl/api/v1/documents/ingest?confirm=false');
+      final uri = baseUri.replace(queryParameters: {
+        ...baseUri.queryParameters,
+        if (sourceTimezone != null) 'source_timezone': sourceTimezone,
+        if (sourceDateOrder != null) 'source_date_order': sourceDateOrder,
+      });
 
       final request = http.MultipartRequest('POST', uri);
       if (token != null && token.isNotEmpty) {

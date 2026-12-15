@@ -4,12 +4,12 @@ Document Pulper API — Phase 12
 POST /api/v1/documents/ingest
   Body: multipart/form-data
     - file     : UploadedFile  (PDF, image, Excel, CSV, DOCX)
-    - confirm  : bool = False  — if True, persist to DB; if False, return preview only
+    - confirm  : bool = False  — true is rejected; use the staged confirmation route
 
 Two-step flow:
   1. POST with confirm=False → returns PulperPreviewResponse (no DB write)
      Flutter shows the user what was extracted, asks for confirmation.
-  2. POST with confirm=True  → persists and returns PulperConfirmResponse
+  2. POST /documents/confirm/{batch_id} → persists the staged preview
 
 GET /api/v1/documents/
   Returns list of LabReport rows for the current patient.
@@ -25,7 +25,9 @@ import logging
 import uuid
 from typing import List, Optional
 
+from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import transaction
 from django.http import HttpRequest
 from ninja import File, Router, Schema, UploadedFile
 
@@ -151,12 +153,15 @@ def ingest_document(
     request: HttpRequest,
     file: UploadedFile = File(...),
     confirm: bool = False,
+    source_timezone: Optional[str] = None,
+    source_date_order: Optional[str] = None,
 ):
     """
     Stage 1 (confirm=False): Extract and validate.  Returns preview.
-    Stage 2 (confirm=True):  Persist from a previously staged batch_id
-                             passed as query param ?batch_id=<uuid>.
+    Stage 2: POST /documents/confirm/{batch_id} with the staged preview ID.
     """
+    if confirm:
+        return 422, {"detail": "preview_confirmation_required"}
     patient   = request.auth
     mime_type = file.content_type or ''
     filename  = file.name or 'upload'
@@ -169,7 +174,10 @@ def ingest_document(
     assert file_bytes is not None
 
     # ── Extract ────────────────────────────────────────────────────────────────
-    output    = ingest(file_bytes, filename, mime_type)
+    clock_options = {}
+    if source_timezone is not None or source_date_order is not None:
+        clock_options = {"source_timezone": source_timezone, "source_date_order": source_date_order}
+    output    = ingest(file_bytes, filename, mime_type, **clock_options)
     batch_id  = str(uuid.uuid4())
     cache.set(_pending_key(patient.id, batch_id), output, timeout=_PENDING_TTL)
 
@@ -178,7 +186,7 @@ def ingest_document(
         document_type=output.document_type,
         source_format=output.source_format,
         confidence=output.confidence,
-        needs_review=output.needs_review,
+        needs_review=output.needs_review or bool(output.errors),
         glucose_readings=[
             GlucoseReadingOut(
                 value_mgdl=r.value_mgdl,
@@ -208,39 +216,37 @@ def ingest_document(
         errors=output.errors,
     )
 
-    if not confirm:
-        logger.info(
-            "documents.ingest preview patient=%s type=%s confidence=%.0f%% readings=%d",
-            getattr(patient, 'id', '?'), output.document_type,
-            output.confidence * 100, len(output.glucose_readings),
-        )
-        return 200, preview
-
-    # ── Confirm & persist ──────────────────────────────────────────────────────
-    cache.delete(_pending_key(patient.id, batch_id))
-    return _do_persist(output, patient, batch_id)
+    logger.info(
+        "documents.ingest preview patient=%s type=%s confidence=%.0f%% readings=%d",
+        getattr(patient, 'id', '?'), output.document_type,
+        output.confidence * 100, len(output.glucose_readings),
+    )
+    return 200, preview
 
 
 @router.post("/documents/confirm/{batch_id}", response=PulperConfirmResponse)
 def confirm_import(request: HttpRequest, batch_id: str):
-    """
-    Persist a previously staged extraction (batch_id from /ingest response).
-    Called when the user taps "Confirmer" in the Flutter UI.
-    """
+    """Consume a patient-scoped staged preview under the patient DB row lock."""
     patient = request.auth
-    output = cache.get(_pending_key(patient.id, batch_id))
-    if output is not None:
-        cache.delete(_pending_key(patient.id, batch_id))   # consume once — no replay attacks
-    if output is None:
-        return PulperConfirmResponse(
-            ok=False,
-            lab_report_id=None,
-            glucose_readings_saved=0,
-            glucose_duplicates=0,
-            errors=["Session expirée — veuillez réimporter le document."],
-        )
-
-    return _do_persist(output, patient, batch_id)
+    key = _pending_key(patient.pk, batch_id)
+    try:
+        with transaction.atomic():
+            # PostgreSQL serializes confirmation requests for the same patient.
+            # The cache get/delete pair alone is not a concurrency primitive.
+            User.objects.select_for_update().get(pk=patient.pk)
+            output = cache.get(key)
+            if output is not None and cache.delete(key):
+                return _do_persist(output, patient, batch_id)
+    except Exception as exc:
+        logger.error("documents.confirm failed error_class=%s", type(exc).__name__)
+    # A consumed or unavailable preview cannot be retried silently. Re-import.
+    return PulperConfirmResponse(
+        ok=False,
+        lab_report_id=None,
+        glucose_readings_saved=0,
+        glucose_duplicates=0,
+        errors=["Session expirée — veuillez réimporter le document."],
+    )
 
 
 @router.get("/documents/", response=List[LabReportOut])

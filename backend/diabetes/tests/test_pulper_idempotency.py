@@ -8,6 +8,7 @@ from diabetes.api.v1.imports import _make_client_uuid
 from diabetes.models import LabReport, LogEntry
 from diabetes.services.documents.schema import GlucoseReading, PulperOutput
 from diabetes.services.documents.store import _make_uuid, persist
+from diabetes.services.documents.pulper import ingest
 from diabetes.services.import_identity import make_import_client_uuid
 
 
@@ -16,18 +17,34 @@ class PulperIdempotencyTest(TestCase):
         self.patient = User.objects.create_user(username="pulper-idem-patient")
 
     def _output(self, source_sha256: str = "a" * 64) -> PulperOutput:
-        return PulperOutput(
-            document_type="glucose_log",
-            source_format="csv",
-            confidence=0.95,
-            source_sha256=source_sha256,
-            glucose_readings=[
-                GlucoseReading(
-                    value_mgdl=126.0,
-                    timestamp="2026-08-20T08:15:00+02:00",
-                )
-            ],
+        output = ingest(
+            b"timestamp,glucose,unit\n2026-08-20T08:15:00+02:00,126,mg/dL\n",
+            "readings.csv", "text/csv",
         )
+        self.assertFalse(output.errors, output.errors)
+        self.assertEqual(len(output.glucose_readings), 1)
+        self.assertEqual(output.extractor_version, "3")
+        # Preserve the original controlled hash scenarios, including malformed hashes.
+        output.source_sha256 = source_sha256
+        return output
+
+    def test_legacy_csv_batch_requires_reimport(self):
+        output = self._output()
+        output.extractor_version = "2"
+        result = persist(output, self.patient, "legacy")
+        self.assertFalse(result.ok)
+        self.assertIn("csv_reimport_required", result.errors)
+        self.assertFalse(LabReport.objects.filter(patient=self.patient).exists())
+        self.assertFalse(LogEntry.objects.filter(patient=self.patient).exists())
+
+    def test_missing_unit_is_rejected_without_writes(self):
+        output = ingest(b"timestamp,glucose\n2026-08-20T08:15:00+02:00,126\n",
+                        "readings.csv", "text/csv")
+        self.assertFalse(output.glucose_readings)
+        result = persist(output, self.patient, "missing-unit")
+        self.assertFalse(result.ok)
+        self.assertFalse(LabReport.objects.filter(patient=self.patient).exists())
+        self.assertFalse(LogEntry.objects.filter(patient=self.patient).exists())
 
     def test_same_document_different_batches_reuses_report_and_reading(self):
         first = persist(self._output(), self.patient, "batch-a")

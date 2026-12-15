@@ -11,6 +11,7 @@ import '../../core/widgets/mobile_page_header.dart';
 import '../../l10n/audited_page_copy.dart';
 import '../../data/models/document_models.dart';
 import '../../services/api_client.dart';
+import 'document_source_clock_dialog.dart';
 
 part 'document_import_screen_presentation.dart';
 
@@ -55,6 +56,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
         withReadStream: true,
       );
 
+      if (!mounted) return;
       if (picked == null || picked.files.isEmpty) {
         setState(() => _loading = false);
         return;
@@ -70,14 +72,28 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
         return;
       }
 
+      DocumentSourceClock? clock;
+      if (pf.name.toLowerCase().endsWith('.csv')) {
+        clock = await showDialog<DocumentSourceClock>(
+          context: context,
+          builder: (_) => const DocumentSourceClockDialog(),
+        );
+        if (!mounted) return;
+        if (clock == null) {
+          setState(() => _loading = false);
+          return;
+        }
+      }
       _fileName = pf.name;
       await _ingest(
         stream,
         pf.size,
         pf.name,
         _mimeFromExt(pf.extension ?? ''),
+        clock: clock,
       );
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
         _error = AppLocalizations.of(context)!.documentError(e);
@@ -89,16 +105,20 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
     Stream<List<int>> stream,
     int byteLength,
     String name,
-    String mime,
-  ) async {
+    String mime, {
+    DocumentSourceClock? clock,
+  }) async {
     final api = context.read<ApiClient>();
     final preview = await api.ingestDocumentStream(
       stream,
       byteLength,
       name,
       mime,
+      sourceTimezone: clock?.timezone,
+      sourceDateOrder: clock?.dateOrder,
     );
 
+    if (!mounted) return;
     setState(() {
       _loading = false;
       if (preview == null) {
@@ -111,7 +131,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
   }
 
   Future<void> _confirm() async {
-    if (_preview == null) return;
+    if (_loading || !(_preview?.canConfirm ?? false)) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -120,6 +140,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
     final api = context.read<ApiClient>();
     final result = await api.confirmDocumentImport(_preview!.batchId);
 
+    if (!mounted) return;
     setState(() {
       _loading = false;
       if (result == null) {
@@ -307,11 +328,15 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             const _EmptyCard(),
             const SizedBox(height: 16),
           ],
+          if (p.sourceFormat == 'csv' && p.errors.isNotEmpty) ...[
+            _ErrorCard(message: l10n.csvClockBlocked),
+            const SizedBox(height: 12),
+          ],
           if (p.hasUsefulData) ...[
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _confirm,
+                onPressed: p.canConfirm ? _confirm : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AminaTheme.teal600,
                   foregroundColor: Colors.white,

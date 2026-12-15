@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from django.contrib.auth.models import User
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import F
 
 from diabetes.models import LabReport, LogEntry
@@ -30,6 +30,7 @@ from diabetes.services.import_identity import (
     normalize_import_timestamp,
 )
 
+from .extractors.spreadsheet import csv_commit_blocker
 from .neutral_adapter import provenance_snapshot
 from .schema import PulperOutput
 
@@ -53,7 +54,17 @@ def persist(output: PulperOutput, patient: User, import_batch_id: str) -> StoreR
     """Persist PulperOutput to database. Always returns StoreResult, never raises."""
     result = StoreResult()
     try:
-        _persist(output, patient, import_batch_id, result)
+        blocker = csv_commit_blocker(output)
+        if blocker:
+            result.errors.append(blocker)
+            return result
+        if output.errors:
+            result.errors.append("document_review_required")
+            return result
+        with transaction.atomic():
+            _persist(output, patient, import_batch_id, result)
+            if result.errors:
+                transaction.set_rollback(True)
     except ValueError as exc:
         if str(exc) == "source_sha256 invalide":
             result.errors.append("source_sha256 invalide")
@@ -69,6 +80,9 @@ def persist(output: PulperOutput, patient: User, import_batch_id: str) -> StoreR
             type(exc).__name__,
         )
         result.errors.append("Erreur de sauvegarde du document.")
+    if result.errors:
+        # Counts and report IDs must not describe rolled-back writes.
+        return StoreResult(errors=list(result.errors))
     return result
 
 
@@ -133,16 +147,20 @@ def _persist(
         )
 
         try:
-            LogEntry.objects.create(
-                patient=patient,
-                logged_at=canonical_ts,
-                blood_sugar=reading.value_mgdl,
-                client_uuid=client_uuid,
-                source="import",
-                meal_type=reading.context or "",
-            )
+            # A savepoint isolates a concurrent unique-constraint collision.
+            with transaction.atomic():
+                LogEntry.objects.create(
+                    patient=patient,
+                    logged_at=canonical_ts,
+                    blood_sugar=reading.value_mgdl,
+                    client_uuid=client_uuid,
+                    source="import",
+                    meal_type=reading.context or "",
+                )
             result.glucose_readings_saved += 1
         except IntegrityError:
+            if not imported_reading_exists(patient, canonical_ts, reading.value_mgdl):
+                raise
             result.glucose_duplicates += 1
         except Exception as exc:
             logger.warning(

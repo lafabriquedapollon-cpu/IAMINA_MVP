@@ -148,8 +148,8 @@ class PulperTextProvenanceTest(SimpleTestCase):
 
 class PulperSpreadsheetProvenanceTest(SimpleTestCase):
     CSV = (
-        "timestamp,glucose\n"
-        "2026-08-20T08:15:00+01:00,126\n"
+        "timestamp,glucose,unit\n"
+        "2026-08-20T08:15:00+01:00,126,mg/dL\n"
     )
 
     def test_spreadsheet_provenance_uses_exact_source_row_and_column(self):
@@ -162,7 +162,7 @@ class PulperSpreadsheetProvenanceTest(SimpleTestCase):
             hashlib.sha256(payload).hexdigest(),
         )
         self.assertEqual(output.extractor, "diabetes.spreadsheet")
-        self.assertEqual(output.extractor_version, "2")
+        self.assertEqual(output.extractor_version, "3")
         self.assertIsNone(output.parser_model)
 
         glucose_evidence = reading.evidence["value_mgdl"]
@@ -210,8 +210,8 @@ class PulperSpreadsheetProvenanceTest(SimpleTestCase):
 class PulperProvenancePersistenceTest(TestCase):
     def test_provenance_survives_persistence_without_copying_full_raw_text(self):
         payload = (
-            "timestamp,glucose\n"
-            "2026-08-20T08:15:00+01:00,126\n"
+            "timestamp,glucose,unit\n"
+            "2026-08-20T08:15:00+01:00,126,mg/dL\n"
         ).encode()
         output = ingest(payload, "readings.csv", "text/csv")
         patient = User.objects.create_user(username="pulper-provenance-patient")

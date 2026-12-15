@@ -283,15 +283,20 @@ class BoundedExtractorSecurityTest(SimpleTestCase):
         self.assertEqual(backend.calls, [])
 
     def test_spreadsheet_row_limit_is_enforced_before_mapping(self):
-        class OversizedFrame:
-            columns = []
+        # Exercise the real CSV reader, not the removed pandas.read_csv path.
+        payload = b"timestamp,glucose,unit\n" + (
+            b"2026-08-20T08:15:00+01:00,126,mg/dL\n" * 100_001
+        )
+        with self.assertRaisesRegex(DocumentSecurityError, "spreadsheet_row_limit"):
+            extract_spreadsheet(payload, "readings.csv")
 
-            def __len__(self):
-                return 100_001
-
-        with patch("pandas.read_csv", return_value=OversizedFrame()):
-            with self.assertRaisesRegex(DocumentSecurityError, "spreadsheet_row_limit"):
-                extract_spreadsheet(b"glucose,date\n", "readings.csv")
+    def test_spreadsheet_row_limit_accepts_exact_boundary(self):
+        payload = b"timestamp,glucose,unit\n" + (
+            b"2026-08-20T08:15:00+01:00,126,mg/dL\n" * 2
+        )
+        with patch("diabetes.services.documents.extractors.spreadsheet._MAX_ROWS", 2):
+            readings, _, _ = extract_spreadsheet(payload, "readings.csv")
+        self.assertEqual(len(readings), 2)
 
 
 class PulperRawRetentionSecurityTest(TestCase):

@@ -1,9 +1,8 @@
 """Regression tests for Pulper glucose timestamp integrity."""
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
-
-from django.test import SimpleTestCase
+from django.contrib.auth.models import User
+from django.test import SimpleTestCase, TestCase
+from diabetes.models import LabReport, LogEntry
 
 from diabetes.services.documents.schema import GlucoseReading, LabValues, PulperOutput
 from diabetes.services.documents.shield import PulperShield
@@ -102,28 +101,22 @@ class PulperTimestampIntegrityTest(SimpleTestCase):
     def test_store_parser_rejects_date_only_instead_of_inventing_midnight(self):
         self.assertIsNone(_parse_timestamp("2026-01-15"))
 
+class PulperTimestampPersistenceTest(TestCase):
+    def setUp(self):
+        self.patient = User.objects.create_user(username="pulper-clock-fixture")
+
     def test_persist_does_not_replace_missing_timestamp_with_now(self):
         output = PulperOutput(
             glucose_readings=[GlucoseReading(value_mgdl=123, timestamp=None)],
             confidence=1.0,
         )
-        patient = SimpleNamespace(pk=42)
-        report = MagicMock(pk=7)
-
-        with (
-            patch(
-                "diabetes.services.documents.store.LabReport.objects.create",
-                return_value=report,
-            ),
-            patch("diabetes.services.documents.store.LogEntry.objects.create") as create_log,
-        ):
-            result = persist(output, patient, "batch-1")
-
-        create_log.assert_not_called()
+        result = persist(output, self.patient, "batch-1")
+        self.assertFalse(result.ok)
+        self.assertIsNone(result.lab_report_id)
         self.assertEqual(result.glucose_readings_saved, 0)
-        self.assertTrue(
-            any("sans timestamp explicite" in error for error in result.errors)
-        )
+        self.assertTrue(any("sans timestamp explicite" in error for error in result.errors))
+        self.assertFalse(LogEntry.objects.filter(patient=self.patient).exists())
+        self.assertFalse(LabReport.objects.filter(patient=self.patient).exists())
 
     def test_persist_keeps_aware_timestamp_instant_when_canonicalized_to_utc(self):
         timestamp = "2026-01-15T10:20:30+01:00"
@@ -131,25 +124,12 @@ class PulperTimestampIntegrityTest(SimpleTestCase):
             glucose_readings=[GlucoseReading(value_mgdl=123, timestamp=timestamp)],
             confidence=1.0,
         )
-        patient = SimpleNamespace(pk=42)
-        report = MagicMock(pk=7)
-
-        with (
-            patch(
-                "diabetes.services.documents.store.LabReport.objects.create",
-                return_value=report,
-            ),
-            patch("diabetes.services.documents.store.LabReport.objects.filter") as filter_report,
-            patch("diabetes.services.documents.store.LogEntry.objects.filter") as filter_log,
-            patch("diabetes.services.documents.store.LogEntry.objects.create") as create_log,
-        ):
-            filter_log.return_value.exists.return_value = False
-            result = persist(output, patient, "batch-1")
-
+        result = persist(output, self.patient, "batch-1")
+        self.assertTrue(result.ok, result.errors)
         self.assertEqual(result.errors, [])
         self.assertEqual(result.glucose_readings_saved, 1)
-        logged_at = create_log.call_args.kwargs["logged_at"]
+        logged_at = LogEntry.objects.get(patient=self.patient).logged_at
         source_instant = datetime.fromisoformat(timestamp).astimezone(timezone.utc)
         self.assertEqual(logged_at, source_instant)
         self.assertEqual(logged_at.utcoffset(), timedelta(0))
-        filter_report.return_value.update.assert_called_once()
+        self.assertEqual(LabReport.objects.get(pk=result.lab_report_id).glucose_readings_imported, 1)

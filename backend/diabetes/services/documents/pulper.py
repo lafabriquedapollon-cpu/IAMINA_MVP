@@ -112,6 +112,7 @@ def ingest(
     file_bytes: bytes,
     filename: str,
     mime_type: str,
+    *, source_timezone: str | None = None, source_date_order: str | None = None,
 ) -> PulperOutput:
     """Main entry point. Always returns PulperOutput and fails closed."""
     output = PulperOutput(
@@ -120,7 +121,7 @@ def ingest(
     )
 
     try:
-        _ingest(output, file_bytes, filename, mime_type)
+        _ingest(output, file_bytes, filename, mime_type, source_timezone=source_timezone, source_date_order=source_date_order)
     except DocumentSecurityError as exc:
         logger.warning("pulper.ingest rejected document code=%s", exc.code)
         output.errors.append(f"Fichier rejeté pour raisons de sécurité ({exc.code}).")
@@ -133,19 +134,25 @@ def ingest(
         output.errors.append("Erreur d'ingestion du document.")
         output.confidence = 0.0
 
+    extracted_count = len(output.glucose_readings)
     validated = PulperShield.validate(output)
+    if validated.source_format == "csv" and len(validated.glucose_readings) != extracted_count:
+        validated.errors.append("csv_shield_rejected_readings")
     _prune_evidence(validated)
     return validated
 
 
-def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: str) -> None:
+def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: str, *, source_timezone=None, source_date_order=None) -> None:
     inspection = inspect_document(file_bytes, filename, mime_type)
     kind = inspection.kind
 
+    if kind != "csv" and (source_timezone is not None or source_date_order is not None):
+        output.errors.append("csv_clock_options_not_applicable")
+        return
     if kind in {"csv", "xlsx", "xls"}:
         output.extractor = "diabetes.spreadsheet"
-        output.extractor_version = _EXTRACTOR_VERSION
-        _handle_spreadsheet(output, file_bytes, filename)
+        output.extractor_version = "3" if kind == "csv" else _EXTRACTOR_VERSION
+        _handle_spreadsheet(output, file_bytes, filename, source_timezone=source_timezone, source_date_order=source_date_order)
         return
 
     if kind == "docx":
@@ -190,13 +197,25 @@ def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: s
     raise DocumentSecurityError("unsupported_document_kind")
 
 
-def _handle_spreadsheet(output: PulperOutput, file_bytes: bytes, filename: str) -> None:
+def _handle_spreadsheet(output: PulperOutput, file_bytes: bytes, filename: str, *, source_timezone=None, source_date_order=None) -> None:
     ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else "csv"
     output.source_format = "excel" if ext in ("xlsx", "xls") else "csv"
 
-    readings, source_type, raw_summary = extract_spreadsheet(file_bytes, filename)
+    try:
+        readings, source_type, raw_summary = extract_spreadsheet(file_bytes, filename, source_timezone=source_timezone, source_date_order=source_date_order)
+    except ValueError as exc:
+        if str(exc) not in {"invalid_source_timezone", "invalid_source_date_order"}:
+            raise
+        output.errors.append(str(exc))
+        return
     output.raw_text = raw_summary
     output.document_type = source_type
+    if ext == "csv":
+        output.warnings.append(raw_summary)
+        counts = dict(part.split("=", 1) for part in raw_summary.split(";") if "=" in part)
+        critical = {"row_width", "glucose_missing_or_conflicting", "unit_missing_or_conflicting", "timestamp_requires_review"}
+        if any(int(counts.get(key, 0)) for key in critical):
+            output.errors.append("csv_review_required")
 
     if not readings:
         output.errors.append("Aucune glycémie trouvée dans le fichier.")

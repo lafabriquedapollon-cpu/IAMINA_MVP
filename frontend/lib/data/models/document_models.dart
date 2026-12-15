@@ -119,6 +119,9 @@ class PulperPreview {
       !labValues.isEmpty ||
       clinicalNotes.isNotEmpty;
 
+  /// A blocking server error is never overridden by the confirmation UI.
+  bool get canConfirm => hasUsefulData && errors.isEmpty;
+
   factory PulperPreview.fromJson(Map<String, dynamic> j) => PulperPreview(
         batchId:       j['batch_id']      as String,
         documentType:  j['document_type'] as String,
