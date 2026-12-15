@@ -265,6 +265,9 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
       _requireActive();
       if (revision != _revision) throw StateError('Preference superseded');
       await _storage.write(_receiptKey, 'session-opt-in-v1');
+      if (await _storage.read(_receiptKey) != 'session-opt-in-v1') {
+        throw StateError('Consent receipt not verified');
+      }
       final observed = await _storage.read(_generationKey);
       _requireActive();
       if (revision != _revision || observed != generation) {
@@ -357,6 +360,9 @@ final class LocalMealPersonalizationStore extends ChangeNotifier {
         throw StateError('Revocation persistence not verified');
       }
       await _storage.write(_receiptKey, 'off-v1');
+      if (await _storage.read(_receiptKey) != 'off-v1') {
+        throw StateError('Withdrawal receipt not verified');
+      }
     }), stopOnly: true);
     if (signalError != null) throw StateError('Stop notification failed');
     if (!_retired && _active && withdrawal == _withdrawalTicket) {
