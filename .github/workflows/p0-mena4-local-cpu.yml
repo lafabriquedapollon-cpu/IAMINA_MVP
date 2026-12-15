@@ -18,7 +18,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d0d07f6175a333c5fa4ff39347e239de1e6c9611
+          test "$(git rev-parse HEAD^)" = dce40b12e67baeb35aaf12346cc21611be9e10f7
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -166,7 +166,7 @@ jobs:
           actual=set(subprocess.check_output(["git","diff","--name-only"],text=True).splitlines())
           assert actual==expected,(actual,expected)
           print("RUNNER_ONLY_CANDIDATE_APPLIED",sorted(actual),flush=True)
-                    PY
+          PY
           PHASE=before python "$RUNNER_TEMP/prepare-handoff.py"
           (cd frontend && flutter pub get --enforce-lockfile && git diff --exit-code -- pubspec.lock && flutter build web --release --no-pub --no-web-resources-cdn --target=tool/p0_handoff_browser_probe.dart --output="$RUNNER_TEMP/p0-handoff-before")
           PHASE=after python "$RUNNER_TEMP/prepare-handoff.py"
@@ -311,7 +311,7 @@ jobs:
           for row in results:print("HANDOFF_BROWSER_CASE "+json.dumps(row,ensure_ascii=False),flush=True)
           assert len(results)==14 and all(r["status"]=="PASS" for r in results),"HANDOFF_BROWSER_NO_GO"
           print("HANDOFF_BROWSER_PASS 14/14 (8 baseline observations, 6 candidate cases; synthetic Chromium only)",flush=True)
-                    PY
+          PY
           "$RUNNER_TEMP/p0-venv/bin/python" "$RUNNER_TEMP/probe.py"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
