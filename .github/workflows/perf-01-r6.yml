@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 R9 exact P8 reinforced qualification - NO DEPLOY
+name: IAMINA PERF-01 R10 merged rectangle logo qualification - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -102,19 +102,31 @@ jobs:
           assert img.size==(580,116)
           groups=defaultdict(list)
           reconstructed=Image.new("RGBA",img.size)
+          active={}
+          raw_runs=0
+          def emit(k,y0,y1):
+              c,x,w=k
+              argb=(c[3]<<24)|(c[0]<<16)|(c[1]<<8)|c[2]
+              groups[argb].extend((x,y0,w,y1-y0))
+              reconstructed.paste(c,(x,y0,x+w,y1))
           for y in range(img.height):
+              row=set()
               x=0
               while x<img.width:
                   c=img.getpixel((x,y)); end=x+1
                   while end<img.width and img.getpixel((end,y))==c: end+=1
                   if c[3]:
-                      argb=(c[3]<<24)|(c[0]<<16)|(c[1]<<8)|c[2]
-                      groups[argb].extend((x,y,end-x))
-                      reconstructed.paste(c,(x,y,end,y+1))
+                      row.add((c,x,end-x))
+                      raw_runs+=1
                   x=end
-          # Transparent RGB is immaterial; all visible source RGBA must match.
+              for k in sorted(active):
+                  if k not in row: emit(k,active.pop(k),y)
+              for k in sorted(row):
+                  active.setdefault(k,y)
+          for k,y0 in sorted(active.items()):
+              emit(k,y0,img.height)
           assert all(a==b or a[3]==b[3]==0 for a,b in zip(img.getdata(),reconstructed.getdata()))
-          assert groups and sum(len(v)//3 for v in groups.values())<30000
+          assert raw_runs==2583 and len(groups)==7 and sum(len(v)//4 for v in groups.values())==1040
           entries="\n".join("    0x%08x: <int>[%s],"%(c,",".join(map(str,runs))) for c,runs in sorted(groups.items()))
           painter="""class _P8BrandPathPainter extends CustomPainter {
             const _P8BrandPathPainter(this.dark, this.rtl);
@@ -125,8 +137,8 @@ jobs:
             };
             static final Map<int, Path> _paths = _runs.map((color, runs) {
               final path = Path();
-              for (var i = 0; i < runs.length; i += 3) {
-                path.addRect(Rect.fromLTWH(runs[i].toDouble(), runs[i+1].toDouble(), runs[i+2].toDouble(), 1));
+              for (var i = 0; i < runs.length; i += 4) {
+                path.addRect(Rect.fromLTWH(runs[i].toDouble(), runs[i+1].toDouble(), runs[i+2].toDouble(), runs[i+3].toDouble()));
               }
               return MapEntry(color, path);
             });
@@ -179,7 +191,7 @@ jobs:
           p.write_text(s[:a]+part+painter+s[z:])
           proof=Path(os.environ["RUNNER_TEMP"])/"logo-proof"
           proof.mkdir(exist_ok=True)
-          evidence={"png_rgba_sha256":hashlib.sha256(img.tobytes()).hexdigest(),"visible_rgba_exact":True,"colors":len(groups),"runs":sum(len(v)//3 for v in groups.values()),"generated_source_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+          evidence={"png_rgba_sha256":hashlib.sha256(img.tobytes()).hexdigest(),"visible_rgba_exact":True,"colors":len(groups),"raw_runs":raw_runs,"rectangles":sum(len(v)//4 for v in groups.values()),"generated_source_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
           (proof/"geometry.json").write_text(json.dumps(evidence,indent=2))
           print("P8_GEOMETRY",json.dumps(evidence),flush=True)
           PY
@@ -402,17 +414,17 @@ jobs:
           candidate={p.relative_to(web).as_posix():p.read_bytes() for p in web.rglob("*") if p.is_file()}
           assert set(candidate)==set(assets)
           delta={k:[sha(assets[k]),sha(candidate[k])] for k in assets if assets[k]!=candidate[k]}
-          assert delta=={"main.dart.js":["7978cbd5e079a6d13bfea04b134ccf2c067cef7128ae97b15645bb72a80744bf","b2724a7168f1658e259e8c1f82d4ea1c1ea449c7b8ac77abf8ed575ac720c2ff"]},delta
+          assert set(delta)=={"main.dart.js"} and delta["main.dart.js"][1]!="b2724a7168f1658e259e8c1f82d4ea1c1ea449c7b8ac77abf8ed575ac720c2ff",delta
           geometry=json.loads((proof/"geometry.json").read_text())
-          assert geometry=={"png_rgba_sha256":"d7dd9174ed33160be26eeeed365a05228e9270c37b276f851e34c09daf735d2a","visible_rgba_exact":True,"colors":7,"runs":2583,"generated_source_sha256":"08123c44c1ca4bedebecc3380f7422953a72047acaa3dff7ed668946918352da"},geometry
+          assert geometry["png_rgba_sha256"]=="d7dd9174ed33160be26eeeed365a05228e9270c37b276f851e34c09daf735d2a" and geometry["visible_rgba_exact"] and geometry["colors"]==7 and geometry["raw_runs"]==2583 and geometry["rectangles"]==1040,geometry
           assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==headers
           (proof/"delta.json").write_text(json.dumps(delta,indent=2))
-          print("R9_EXACT_P8_BYTES_PASS",json.dumps(delta),flush=True)
+          print("R10_GEOMETRY_DELTA_PASS",json.dumps(delta),flush=True)
           import shutil
           for name in ("geometry.json","delta.json"):
               shutil.copyfile(proof/name,pathlib.Path(os.environ["RECETTE_PROOF"])/name)
           PY
-      - name: Adapt only historical logo presence oracle to exact P8 widget
+      - name: Adapt only historical logo presence oracle to candidate widget
         run: |
           set -euo pipefail
           test "$(git hash-object frontend/tool/recette_hosted_probe.py)" = 00e1f57186afb9e75dc6841c31aea7a478afc4fd
@@ -506,7 +518,7 @@ jobs:
                   if any(x in low for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
                       rec["errors"].append({"phase":phase["name"],"message":msg.text[:1600]})
               page.on("console",console)
-              tag=f"r9-stress-{lang}-dpr{dpr}-{rep}"
+              tag=f"r10-stress-{lang}-dpr{dpr}-{rep}"
               try:
                   phase["name"]="cold"
                   page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded")
@@ -545,8 +557,8 @@ jobs:
                       page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
               finally:
                   results.append(rec)
-                  (proof/"r9-stress.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-                  print("R9_STRESS_SAMPLE",json.dumps(rec,ensure_ascii=False),flush=True)
+                  (proof/"r10-stress.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
+                  print("R10_STRESS_SAMPLE",json.dumps(rec,ensure_ascii=False),flush=True)
                   ctx.close()
           with sync_playwright() as p:
               for rep in range(2):
@@ -560,11 +572,11 @@ jobs:
           values=sorted(t["ms"] for t in timings)
           import math
           metrics={"measurement":"tap to expected screen state plus two animation frames, host wall clock","samples":timings,"n":len(values),"p50_ms":round(statistics.median(values),2) if values else None,"p95_ms":values[math.ceil(.95*len(values))-1] if values else None,"target_ms":300}
-          (proof/"r9-navigation-timing.json").write_text(json.dumps(metrics,indent=2))
-          print("R9_NAV_TIMING",json.dumps({k:v for k,v in metrics.items() if k!="samples"}),flush=True)
-          assert len(results)==8 and all(r["status"]=="PASS" and len(r["phases"])==3 and len(r["logos"])==6 for r in results), "R9 stress failed; preserve evidence"
+          (proof/"r10-navigation-timing.json").write_text(json.dumps(metrics,indent=2))
+          print("R10_NAV_TIMING",json.dumps({k:v for k,v in metrics.items() if k!="samples"}),flush=True)
+          assert len(results)==8 and all(r["status"]=="PASS" and len(r["phases"])==3 and len(r["logos"])==6 for r in results), "R10 stress failed; preserve evidence"
           assert len(values)==96
-          print("R9_STRESS_PASS",8,"sessions",24,"reloads",48,"viewport changes",96,"navigation transitions",flush=True)
+          print("R10_STRESS_PASS",8,"sessions",24,"reloads",48,"viewport changes",96,"navigation transitions",flush=True)
           PY
       - name: Package attested static candidate (artifact only)
         if: success() && matrix.engine == 'chromium'
@@ -586,7 +598,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success() && matrix.engine == 'chromium'
         with:
-          name: recette-r9-static-${{ github.sha }}
+          name: recette-r10-static-${{ github.sha }}
           path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
           if-no-files-found: error
           retention-days: 14
@@ -594,7 +606,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: recette-r9-proof-${{ matrix.engine }}-${{ github.sha }}
+          name: recette-r10-proof-${{ matrix.engine }}-${{ github.sha }}
           path: ${{ runner.temp }}/recette-proof/
           if-no-files-found: warn
           retention-days: 14
