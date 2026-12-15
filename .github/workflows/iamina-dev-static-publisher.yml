@@ -1,4 +1,4 @@
-name: IAMINA protected D10 synthetic lab publication
+name: IAMINA protected renderer synthetic lab publication
 on:
   push:
     branches: [release/iamina-dev-static]
@@ -31,6 +31,10 @@ jobs:
           test "$(gh api repos/$repo/actions/artifacts/16899150245 --jq .workflow_run.head_sha)" = 8e206c7e7cb122423f83d3e1c1106d74b7de1fa3
           test "$(gh api repos/$repo/actions/artifacts/16899150245 --jq .workflow_run.id)" = 49575893529
           test "$(gh api repos/$repo/actions/artifacts/16899150245 --jq .expired)" = false
+          test "$(gh api repos/$repo/actions/runs/49674809914 --jq .head_sha)" = 04c4131932c3515f500d26919bafcbbe674172b2
+          test "$(gh api repos/$repo/actions/runs/49674809914 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153008257840 --jq .run_id)" = 49674809914
+          test "$(gh api repos/$repo/actions/jobs/153008257840 --jq .conclusion)" = success
           gh api repos/$repo/actions/artifacts/16899150245/zip > "$RUNNER_TEMP/recette.zip"
           echo "d245c6b0abf45b007b8f3276c8c6caf67ae4a5d2e6bb8e48515997cc2ea97ea3  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
@@ -76,6 +80,16 @@ jobs:
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
           h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
           assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
+          # Derive the exact tested one-boolean variant after validating the original archive.
+          key=prefix+"flutter_bootstrap.js"
+          old=allowed[key]
+          assert old.count(b"canvasKitForceCpuOnly: true")==1
+          new=old.replace(b"canvasKitForceCpuOnly: true",b"canvasKitForceCpuOnly: false")
+          assert len(new)==len(old)+1
+          before={k:sha(v) for k,v in allowed.items()}
+          allowed[key]=new
+          assert [k for k,v in allowed.items() if sha(v)!=before[k]]==[key]
+          print("RECETTE_RENDERER_EXACT_DELTA",sha(old),sha(new),flush=True)
           release=root/"recette-release"
           release.mkdir()
           for k,v in allowed.items():
@@ -116,6 +130,10 @@ jobs:
           test "$(gh api repos/$repo/actions/artifacts/16899150245 --jq .workflow_run.head_sha)" = 8e206c7e7cb122423f83d3e1c1106d74b7de1fa3
           test "$(gh api repos/$repo/actions/artifacts/16899150245 --jq .workflow_run.id)" = 49575893529
           test "$(gh api repos/$repo/actions/artifacts/16899150245 --jq .expired)" = false
+          test "$(gh api repos/$repo/actions/runs/49674809914 --jq .head_sha)" = 04c4131932c3515f500d26919bafcbbe674172b2
+          test "$(gh api repos/$repo/actions/runs/49674809914 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153008257840 --jq .run_id)" = 49674809914
+          test "$(gh api repos/$repo/actions/jobs/153008257840 --jq .conclusion)" = success
           gh api repos/$repo/actions/artifacts/16899150245/zip > "$RUNNER_TEMP/recette.zip"
           echo "d245c6b0abf45b007b8f3276c8c6caf67ae4a5d2e6bb8e48515997cc2ea97ea3  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
@@ -161,6 +179,16 @@ jobs:
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
           h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
           assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
+          # Derive the exact tested one-boolean variant after validating the original archive.
+          key=prefix+"flutter_bootstrap.js"
+          old=allowed[key]
+          assert old.count(b"canvasKitForceCpuOnly: true")==1
+          new=old.replace(b"canvasKitForceCpuOnly: true",b"canvasKitForceCpuOnly: false")
+          assert len(new)==len(old)+1
+          before={k:sha(v) for k,v in allowed.items()}
+          allowed[key]=new
+          assert [k for k,v in allowed.items() if sha(v)!=before[k]]==[key]
+          print("RECETTE_RENDERER_EXACT_DELTA",sha(old),sha(new),flush=True)
           release=root/"recette-release"
           release.mkdir()
           for k,v in allowed.items():
@@ -186,7 +214,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/release/iamina-dev-static
-          test "$RELEASE_ARMED" = RECETTE-D10-8e206c7
+          test "$RELEASE_ARMED" = RECETTE-RENDERER-04c4131
           test -n "$VERCEL_TOKEN"
           python - <<'PY'
           import hashlib,json,os,pathlib,re,subprocess,urllib.request,urllib.parse
@@ -216,14 +244,14 @@ jobs:
           actual={p.relative_to(release).as_posix():hashlib.sha1(p.read_bytes()).hexdigest() for p in (release/".vercel/output").rglob("*") if p.is_file()}
           assert actual==expected
           # Stage only the existing dedicated lab; do not replace its current domain yet.
-          previous="dpl_FF3HwGG7oiiPvCyySNLDVpWCAKKH"
+          previous="dpl_Cr8pE1oqTjdXWwzjDpgKxZ1aVyyR"
           def check_lab_alias(want):
               a=get("/v4/aliases/"+host)
               assert a["projectId"]==project and a["deploymentId"]==want and not a.get("protectionBypass")
           check_lab_alias(previous)
           old=get("/v13/deployments/"+previous)
           assert old["projectId"]==project and old["readyState"]=="READY" and old["target"]=="production"
-          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=8e206c7e7cb122423f83d3e1c1106d74b7de1fa3","-m","iaminaSyntheticRecipe=D10"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
+          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=8e206c7e7cb122423f83d3e1c1106d74b7de1fa3","-m","iaminaSyntheticRecipe=D10-renderer-default"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
           url=result.stdout.strip()
           assert re.fullmatch(r"https://iamina-recette-complete-20261214-[a-z0-9-]+\.vercel\.app",url)
           d=get("/v13/deployments/"+urllib.parse.urlsplit(url).hostname)
@@ -263,5 +291,5 @@ jobs:
           check_baseline()
           anonymous_denied("https://"+host)
           anonymous_denied(url)
-          print("RECETTE_D10_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr#/d10-habits","rollback",previous,flush=True)
+          print("RECETTE_RENDERER_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr#/dashboard","rollback",previous,flush=True)
           PY
