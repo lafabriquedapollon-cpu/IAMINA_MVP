@@ -56,7 +56,7 @@ jobs:
                   print("VERIFIED", name, source, v["main_js_sha256"], len(v["files"]))
               (base / "manifest.json").write_text(json.dumps(m, indent=2))
           PY
-      - name: Build one isolated logo-composition ablation (not a release)
+      - name: Build one isolated navigation-duration ablation (not a release)
         working-directory: frontend
         env:
           VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
@@ -75,30 +75,30 @@ jobs:
           from pathlib import Path
           p = Path("lib/features/navigation/d2_guest_shell.dart")
           data = p.read_bytes()
-          old = b"webHtmlElementStrategy: WebHtmlElementStrategy.prefer,"
-          new = b"webHtmlElementStrategy: WebHtmlElementStrategy.never,"
+          old = b"          animationDuration: Duration.zero,\n"
+          new = b"          // Diagnostic: use default Material navigation duration.\n"
           assert data.count(old) == 1 and new not in data
           p.write_bytes(data.replace(old, new))
           PY
           test "$(git diff --name-only)" = "frontend/lib/features/navigation/d2_guest_shell.dart"
           git diff --check
-          git diff -- lib/features/navigation/d2_guest_shell.dart > "$RUNNER_TEMP/ux-logo-ablation.diff"
-          cat "$RUNNER_TEMP/ux-logo-ablation.diff"
-          git hash-object lib/features/navigation/d2_guest_shell.dart > "$RUNNER_TEMP/ux-logo-ablation.blob"
+          git diff -- lib/features/navigation/d2_guest_shell.dart > "$RUNNER_TEMP/ux-nav-ablation.diff"
+          cat "$RUNNER_TEMP/ux-nav-ablation.diff"
+          git hash-object lib/features/navigation/d2_guest_shell.dart > "$RUNNER_TEMP/ux-nav-ablation.blob"
           bash vercel_build.sh
           test -s build/web/main.dart.js
           if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then exit 1; fi
           git diff --exit-code -- pubspec.lock
           test "$(git diff --name-only)" = "frontend/lib/features/navigation/d2_guest_shell.dart"
-          mkdir "$RUNNER_TEMP/ux-inputs/logo_canvas"
-          cp -a build/web/. "$RUNNER_TEMP/ux-inputs/logo_canvas/"
+          mkdir "$RUNNER_TEMP/ux-inputs/nav_default"
+          cp -a build/web/. "$RUNNER_TEMP/ux-inputs/nav_default/"
           python - <<'PY'
           import hashlib, json, os
           from pathlib import Path
           temp = Path(os.environ["RUNNER_TEMP"])
           base = temp / "ux-inputs"
           manifest = json.loads((base / "manifest.json").read_text())
-          root = base / "logo_canvas"
+          root = base / "nav_default"
           files = {}
           for p in sorted(root.rglob("*")):
               assert not p.is_symlink()
@@ -106,15 +106,15 @@ jobs:
                   files[p.relative_to(root).as_posix()] = {"bytes": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
           js = files["main.dart.js"]["sha256"]
           assert js != manifest["variants"]["candidate"]["main_js_sha256"]
-          manifest["purpose"] = "LOCAL_LOGO_COMPOSITION_ABLATION_NOT_RELEASE_QUALIFIED"
-          manifest["variants"]["logo_canvas"] = {
+          manifest["purpose"] = "LOCAL_NAV_DURATION_ABLATION_NOT_RELEASE_QUALIFIED"
+          manifest["variants"]["nav_default"] = {
               "source_sha": manifest["variants"]["candidate"]["source_sha"],
-              "source_patch": "WebHtmlElementStrategy.prefer -> never (working copy only)",
-              "source_blob_sha": (temp / "ux-logo-ablation.blob").read_text().strip(),
-              "patch_sha256": hashlib.sha256((temp / "ux-logo-ablation.diff").read_bytes()).hexdigest(),
+              "source_patch": "Remove Duration.zero override; default Material NavigationBar duration (working copy only)",
+              "source_blob_sha": (temp / "ux-nav-ablation.blob").read_text().strip(),
+              "patch_sha256": hashlib.sha256((temp / "ux-nav-ablation.diff").read_bytes()).hexdigest(),
               "main_js_sha256": js, "files": files}
           (base / "ablation-manifest.json").write_text(json.dumps(manifest, indent=2))
-          print("UX_LOGO_ABLATION_BUILD", js, len(files), manifest["variants"]["logo_canvas"]["source_blob_sha"])
+          print("UX_NAV_ABLATION_BUILD", js, len(files), manifest["variants"]["nav_default"]["source_blob_sha"])
           PY
       - name: Install pinned browser diagnostic dependencies
         run: |
@@ -143,7 +143,7 @@ jobs:
           PROOF.mkdir(parents=True, exist_ok=True)
           (PROOF / "input-manifest.json").write_text(json.dumps(manifest, indent=2))
           shutil.copyfile(base / "manifest.json", PROOF / "original-input-manifest.json")
-          shutil.copyfile(Path(os.environ["RUNNER_TEMP"]) / "ux-logo-ablation.diff", PROOF / "logo-ablation.diff")
+          shutil.copyfile(Path(os.environ["RUNNER_TEMP"]) / "ux-nav-ablation.diff", PROOF / "nav-ablation.diff")
           origin = "https://iamina-review-d2-ci-fixture.vercel.app"
           rows = []
           
@@ -217,7 +217,7 @@ jobs:
                           row["html_logo_count"] = logo.count()
                           row["logo_response_statuses"] = logo_responses
                           assert 200 in logo_responses, "logo asset not observed"
-                          assert row["html_logo_count"] == (1 if variant == "candidate" else 0), "unexpected logo composition"
+                          assert row["html_logo_count"] == 1, "HTML logo composition must remain unchanged"
                       assert not blocked and not errors
                       row["result"] = "PASS"
                   finally:
@@ -228,7 +228,7 @@ jobs:
                   for trial in range(3):
                       modes = ("locator", "direct") if (trial + (lang == "ar")) % 2 == 0 else ("direct", "locator")
                       for mode in modes:
-                          order = ("control", "candidate", "logo_canvas")
+                          order = ("control", "candidate", "nav_default")
                           offset = (trial + (mode == "direct") + (lang == "ar")) % 3
                           variants = order[offset:] + order[:offset]
                           for variant in variants:
@@ -247,7 +247,7 @@ jobs:
           summary = []
           for lang in ("fr", "ar"):
               for mode in ("locator", "direct"):
-                  for variant in ("control", "candidate", "logo_canvas"):
+                  for variant in ("control", "candidate", "nav_default"):
                       selected = [r for r in rows if r["lang"]==lang and r["mode"]==mode and r["variant"]==variant and r["result"]=="PASS"]
                       metrics = ("profile_action_ms", "profile_ready_ms", "profile_total_ms", "home_action_ms", "home_ready_ms", "home_total_ms")
                       if mode == "direct":
@@ -258,7 +258,7 @@ jobs:
                       print("UX_ATTRIBUTION_GROUP", json.dumps(entry), flush=True)
           (PROOF / "attribution-summary.json").write_text(json.dumps(summary, indent=2))
           assert len(rows) == 36 and all(r["result"]=="PASS" for r in rows), "incomplete diagnostic; not a release result"
-          print("UX_LOGO_ABLATION_COMPLETE 36/36 (diagnostic only)", flush=True)
+          print("UX_NAV_ABLATION_COMPLETE 36/36 (diagnostic only)", flush=True)
           PY
           "$RUNNER_TEMP/ux-venv/bin/python" -m py_compile "$RUNNER_TEMP/ux-attribution.py"
           "$RUNNER_TEMP/ux-venv/bin/python" "$RUNNER_TEMP/ux-attribution.py"
@@ -266,7 +266,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ux-webkit-logo-ablation-diagnostic-only
+          name: ux-webkit-nav-ablation-diagnostic-only
           path: ${{ runner.temp }}/d2-browser-proof/
           retention-days: 14
           if-no-files-found: warn
