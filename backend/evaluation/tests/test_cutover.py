@@ -10,6 +10,7 @@ def _decision(selected="provider-a"):
         selected_provider=selected,
         ranked_providers=(selected,) if selected else (),
         rejected={},
+        critical_gate_passed=bool(selected),
     )
 
 

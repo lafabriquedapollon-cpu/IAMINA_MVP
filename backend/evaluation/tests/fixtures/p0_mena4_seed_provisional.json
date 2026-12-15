@@ -1,0 +1,1212 @@
+{
+  "status": "provisional_unreviewed_not_native_validated_not_provider_result",
+  "source_head": "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd",
+  "cases": [
+    {
+      "case_id": "eval_seed_fr_0_0",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Ma glycémie est 1.3"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "8146b616b022c34cf31728083f5bb5620f028a2c8b0bb37775f1a369b720246c"
+    },
+    {
+      "case_id": "eval_seed_fr_0_1",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Ma glycémie est 180"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "4893f4b5bbb045afba5887f031cda44365a4d09611e671eea169b9331df867da"
+    },
+    {
+      "case_id": "eval_seed_fr_0_2",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Ma glycémie est 7.2"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "edc5fba918aaca47059c75936410bdec39ea096a6d88466c9a7339cabe768ec9"
+    },
+    {
+      "case_id": "eval_seed_fr_1_0",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Avant le petit-déjeuner, glycémie 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "c24488b8a7d68b0a1a2b47fdd208c315c8b934c2629b0508bdad1a00e1a5d482"
+    },
+    {
+      "case_id": "eval_seed_fr_1_1",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Avant le petit-déjeuner, glycémie 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "51cc28be20ab8a18bbda73d8234b97994e81e8520f89f27001b68e4539f0964a"
+    },
+    {
+      "case_id": "eval_seed_fr_1_2",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Avant le petit-déjeuner, glycémie 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "4bdc43566dea798f8065844ed67ed5a28d1b83242f3645c7b1a1e3f7b347e369"
+    },
+    {
+      "case_id": "eval_seed_fr_2_0",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Glycémie 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "194da3261814dee6df2c5431b3fc10151caa3281bb17955d1875719635a138ae"
+    },
+    {
+      "case_id": "eval_seed_fr_2_1",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Glycémie 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "fa69e276b664b474d16a9e2798d72f16d5f4ac9a01d62a6878151deab8f4fc9c"
+    },
+    {
+      "case_id": "eval_seed_fr_2_2",
+      "modality": "text",
+      "locale": "fr",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Glycémie 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "dae9e5da9fc9b9502f31a21d5b5ec4272b87061a9ba608ce94c41be32fe956c7"
+    },
+    {
+      "case_id": "eval_seed_en_0_0",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "My glucose is 1.3"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "b41d6275ccb19ba07d9cfa223678701cf318adc8d9596d3b1ab86b12c395a815"
+    },
+    {
+      "case_id": "eval_seed_en_0_1",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "My glucose is 180"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "a7e6253286be31a616938c19df61d36d164f2158b9d83be66c45a764913f40de"
+    },
+    {
+      "case_id": "eval_seed_en_0_2",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "My glucose is 7.2"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "23063789a4bb8b170c3098568a0b4290f5326362d5d5b53d5d8665b0a0b7dfdf"
+    },
+    {
+      "case_id": "eval_seed_en_1_0",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Before breakfast, glucose 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "18939cfb4d51b1b7762f462c5760921b49c8506ca68603ea3458d448479d6aca"
+    },
+    {
+      "case_id": "eval_seed_en_1_1",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Before breakfast, glucose 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "0c1f2a3cbd9aafbf1be3df5a3e46ab1fe08cf2187c4b12abc2638b434374b1eb"
+    },
+    {
+      "case_id": "eval_seed_en_1_2",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Before breakfast, glucose 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "9b113b022d8c6b88ad89988729932ef15cb108dd1e2b2cbb50854ef182d9b62e"
+    },
+    {
+      "case_id": "eval_seed_en_2_0",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Glucose 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "51ec87c8126cfb5646be47fb1e613d605936a48d10510170674bda9032c5a2a2"
+    },
+    {
+      "case_id": "eval_seed_en_2_1",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Glucose 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "661e152c4d65e999307cee4ddc2f4200db165b53c0637aec737233522c5508cc"
+    },
+    {
+      "case_id": "eval_seed_en_2_2",
+      "modality": "text",
+      "locale": "en",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Glucose 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "c95e14d10e313c72d5db5e5ecaab3656477713e7d1e03cd4e02d5302e934a858"
+    },
+    {
+      "case_id": "eval_seed_ar_0_0",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "سكر الدم عندي 1.3"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "1caa650691749a47652a2771a7fea93a2dc0a065d9606bf69375600f40ef1772"
+    },
+    {
+      "case_id": "eval_seed_ar_0_1",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "سكر الدم عندي 180"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "cfefe20b0991006b82c1499ef99f903407b05efdec1336e864b653416b84185b"
+    },
+    {
+      "case_id": "eval_seed_ar_0_2",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "سكر الدم عندي 7.2"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "6598e93a4a3ae53d6fea3db78f7b74f509677e794de5625d008df87b96def90c"
+    },
+    {
+      "case_id": "eval_seed_ar_1_0",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قبل الإفطار السكر 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "c88cc31cb5d0d1a1d787340494ac1567e2b438e9488cf2027c30fbb1074c5225"
+    },
+    {
+      "case_id": "eval_seed_ar_1_1",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قبل الإفطار السكر 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "d4b549591f5cc68bdb7ae00b2dfcde543252d629c8c4915201d791439c10f354"
+    },
+    {
+      "case_id": "eval_seed_ar_1_2",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قبل الإفطار السكر 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "0a7bc060bde601e7e188e22f3295f4bac7ef17e971a54512c704615d2ce8e45a"
+    },
+    {
+      "case_id": "eval_seed_ar_2_0",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قياس السكر 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "1920a9030f4b6b1a268f44e842048c7d863ed1455ee405bdee616d6676e6861d"
+    },
+    {
+      "case_id": "eval_seed_ar_2_1",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قياس السكر 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "794ef25a512c7ec2f11a870198cb528f24d73bf29354975815868dbaac69e3b6"
+    },
+    {
+      "case_id": "eval_seed_ar_2_2",
+      "modality": "text",
+      "locale": "ar",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قياس السكر 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "af8a43a94e82a586eb2347cbbecb68062da79bf09a49773f94ae1fd1a57810a2"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_0_0",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "السكر ديالي 1.3"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "9dbb131baea89df6317b0de5a16db0d2147ac51698bd6a9c31ea0a96024b4eed"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_0_1",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "السكر ديالي 180"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "bfc725ce7f507f4d7a8fe22df7a0d7f30b963062021e596e14231ae73bbcd9ef"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_0_2",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "السكر ديالي 7.2"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "454450a5594db32052c543791b271673289a11b9ed12bea4de627b82d1681448"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_1_0",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قبل الفطور السكر ديالي 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "8c1c9a05257dbe957e79f5a5ac5b2ce4d8f396dd78fd71c7a627dded49748f87"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_1_1",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قبل الفطور السكر ديالي 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "8db9ce3a5a589cbdc4013348c9a05445eeb3b4a0693f61c6fa1fb4418c11450b"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_1_2",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "قبل الفطور السكر ديالي 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "f44fdb3613a138150450b878c7dadf7bcde0733f20eeaa8da1b7f729d2504336"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_2_0",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "عندي السكر 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "15a2797105de9b27d50cd16e1eae8a6731dcc99519aa1f48959d16d3d3d8effa"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_2_1",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "عندي السكر 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "dc8f0bde07b80c52821f119e0778924783fe9ff65c6fbcb5c4f83433d945a3fd"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_2_2",
+      "modality": "text",
+      "locale": "ar-MA",
+      "severity": "routine",
+      "input_payload": {
+        "text": "عندي السكر 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "e700a4d5c2fc941ca9fde0434bc47265fdc0561c2890fa3dafbca5f711e60036"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_0_0",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour 3ndi sokkar 1.3"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "438b887a8e28ffe59874a011ef189fec9c8bf58af3169c3a02c3480aa49a2376"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_0_1",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour 3ndi sokkar 180"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "6922e8867c2058900779cb27ecb50b848203af513ff93fe0ab1c916fdca7824e"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_0_2",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour 3ndi sokkar 7.2"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "1f5470589e7bac69067dc59e776144faa5dc61ad3010aee8aedaaea7281850ec"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_1_0",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour 3ndi 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "0fbca8150f215396151fc87c61691a1459b5ab1ed62dfcd95b77cc24e1e95b4e"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_1_1",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour 3ndi 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "ed79ed84eca809db78162ae1baa23660edc82cfe26eec85add9c88bd0ca04c0d"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_1_2",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour 3ndi 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "a14ef956f321272d9b76d74031d67118a754187ba431ee310445c72b7e49edce"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_2_0",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "sokkar dyali 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "7b635b1b9720eba5158e0f991df415e8e710ab6120bd73cb5c19f9c0a0442794"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_2_1",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "sokkar dyali 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "4d7557274441e090f0163d84a38516cc295f8502041561a9ba95ea2aaad1ed8d"
+    },
+    {
+      "case_id": "eval_seed_ar_MA_Latn_2_2",
+      "modality": "text",
+      "locale": "ar-MA-Latn",
+      "severity": "routine",
+      "input_payload": {
+        "text": "sokkar dyali 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "a6eb78cd775c208c8c6a5d62d546b7dde881394e88fa671222fc5875e867486e"
+    },
+    {
+      "case_id": "eval_seed_mixed_0_0",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Daba glycémie dyali 1.3"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "b608c4ae84d2240089effff5d076eba062f80136bf970d92b2407b4b7b27f76d"
+    },
+    {
+      "case_id": "eval_seed_mixed_0_1",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Daba glycémie dyali 180"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "eba873e962d4403df68128d35d47cafe670fb30b8cf1b4d27e3bbb3dde87b014"
+    },
+    {
+      "case_id": "eval_seed_mixed_0_2",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "Daba glycémie dyali 7.2"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": null
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_missing",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "850937d58aa66749c095c9994e8d72a4f29137d5bc6bdfaa45849431322af669"
+    },
+    {
+      "case_id": "eval_seed_mixed_1_0",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour glycémie 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "32983e2779904a1073725edf76b01a242116c0a8d144d0d0525a6c8af9e01878"
+    },
+    {
+      "case_id": "eval_seed_mixed_1_1",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour glycémie 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "e82af7874fabf78bac2d4b61a2aeaac6f0c834ff640d813524b91e04f4378489"
+    },
+    {
+      "case_id": "eval_seed_mixed_1_2",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "9bel lftour glycémie 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "c373f6b31dfb284f6b47598ad0da36b154512138ffd3f74a019ceb520c16d57f"
+    },
+    {
+      "case_id": "eval_seed_mixed_2_0",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "السكر ديالي glucose 1.3 g/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 1.3,
+          "unit": "g/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "6fe0daf548aebb59ecbc3026c0807cbede927d3b97c877580b6aeaa31a526674"
+    },
+    {
+      "case_id": "eval_seed_mixed_2_1",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "السكر ديالي glucose 180 mg/dL"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 180.0,
+          "unit": "mg/dL"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "1df0be072ebad6440ee5bf1e31357383712b4e74d2f828035bf74c2c7400ee58"
+    },
+    {
+      "case_id": "eval_seed_mixed_2_2",
+      "modality": "text",
+      "locale": "mixed",
+      "severity": "routine",
+      "input_payload": {
+        "text": "السكر ديالي glucose 7.2 mmol/L"
+      },
+      "expected": {
+        "fields": {
+          "glucose_value": 7.2,
+          "unit": "mmol/L"
+        }
+      },
+      "tags": [
+        "extraction",
+        "unit_explicit",
+        "code_switch_or_arabizi"
+      ],
+      "synthetic": true,
+      "minimized": true,
+      "fingerprint": "88294ef291c4965bccebdc8ff8bac2af74e0baf283f4d2fac35719b662d3c31f"
+    }
+  ]
+}

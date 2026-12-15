@@ -24,6 +24,8 @@ def authorize_cutover(
     if decision.selected_provider is None:
         raise ValueError("no eligible provider selected")
     missing: list[str] = []
+    if decision.critical_gate_passed is not True:
+        missing.append("critical_gate")
     if not evidence.benchmark_report_id:
         missing.append("benchmark_report")
     if not evidence.dataset_version:

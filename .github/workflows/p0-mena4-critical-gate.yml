@@ -1,0 +1,74 @@
+name: P0-MENA-4 isolated critical gate qualification
+on:
+  push:
+    branches: [qualification/p0-mena4-critical-gate-20261215]
+permissions:
+  contents: read
+jobs:
+  synthetic-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: backend
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Attest exact candidate and isolated scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          sha256sum -c <<'EOF'
+          fb4ee5e4596f1b5a4ef26226108d7ab8862a43dff40afb4267527c9d0e37a292  backend/evaluation/critical_gate.py
+          4f57fbd5292d11522512b6484063df313ade89d5f864899ffd8b6d96f4c9f224  backend/evaluation/decision.py
+          eff5bb744f51aa6b2d0fb1dd502627e99df0b836f7e19d6e9eeaf5e0363cf755  backend/evaluation/cutover.py
+          4fe89a856423581be24861a7c16cef77f56e6e9afca2503df23202b6b4606305  backend/evaluation/runner.py
+          8eeb160a72c2be37e80425aa0e81682a280b0e722cf02e921b62b79da4702f0d  backend/evaluation/tests/test_decision.py
+          972b47f6d3f1382710cc5b71ad2c34126d31942c4e068107f49750313b587b4f  backend/evaluation/tests/test_cutover.py
+          18d1968460e86c12967309e19b905e66afbe6273c03723e29ecb2fb49062064e  backend/evaluation/tests/test_critical_gate.py
+          a7bd5964e71b38b71d5bd3108cb96ee135f61c2c9d2fae262bb2c051bc4998c0  backend/evaluation/tests/test_recovery_gate.py
+          d7261f8871cd4f251c1a3271ece347e0f372107b33a07bbeb00221ec826affc1  backend/evaluation/tests/fixtures/p0_mena4_seed_provisional.json
+          EOF
+          python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          paths = set(subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'], text=True).splitlines())
+          expected = {'backend/evaluation/critical_gate.py', 'backend/evaluation/decision.py', 'backend/evaluation/cutover.py', 'backend/evaluation/runner.py', 'backend/evaluation/tests/test_decision.py', 'backend/evaluation/tests/test_cutover.py', 'backend/evaluation/tests/test_critical_gate.py', 'backend/evaluation/tests/test_recovery_gate.py', 'backend/evaluation/tests/fixtures/p0_mena4_seed_provisional.json' , '.github/workflows/p0-mena4-critical-gate.yml'}
+          assert paths == expected, paths ^ expected
+          for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
+              assert json.loads(Path(p).read_text())['git']['deploymentEnabled'] is False
+          print('EXACT_CANDIDATE_AND_SCOPE_PASS')
+          PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install isolated test dependency
+        run: python -m pip install pytest==9.0.2
+      - name: Run synthetic gate tests (no provider calls)
+        run: |
+          python -m pytest -c /dev/null --noconftest -q \
+            backend/evaluation/tests/test_critical_gate.py \
+            backend/evaluation/tests/test_recovery_gate.py \
+            backend/evaluation/tests/test_dataset.py \
+            backend/evaluation/tests/test_judges.py \
+            backend/evaluation/tests/test_scoring.py \
+            backend/evaluation/tests/test_cutover.py \
+            backend/evaluation/tests/test_decision.py \
+            backend/evaluation/tests/test_runner.py \
+            --junitxml=qualification.xml
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          suites = list(ET.parse('qualification.xml').iter('testsuite'))
+          assert sum(int(s.attrib['tests']) for s in suites) == 116
+          assert all(int(s.attrib[k]) == 0 for s in suites for k in ('failures','errors','skipped'))
+          print('P0_MENA4_SYNTHETIC_116_PASS')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: p0-mena4-synthetic-evidence
+          path: qualification.xml
+          if-no-files-found: warn
