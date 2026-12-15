@@ -91,13 +91,13 @@ jobs:
           
           def shifted(before, after):
               # Independent pixel witness, exclude fixed header/footer; screenshots outside timing.
-              a = Image.open(PROOF / before).convert("L").resize((195,422))
-              b = Image.open(PROOF / after).convert("L").resize((195,422))
-              sample = b.crop((15,90,180,220))
+              a = Image.open(PROOF / before).convert("L").resize((195,270))
+              b = Image.open(PROOF / after).convert("L").resize((195,270))
+              sample = b.crop((15,65,180,115))
               def error(d):
-                  return ImageStat.Stat(ImageChops.difference(sample,a.crop((15,90+d,180,220+d)))).mean[0]
+                  return ImageStat.Stat(ImageChops.difference(sample,a.crop((15,65+d,180,115+d)))).mean[0]
               zero = error(0)
-              d = min(range(0,121),key=error)
+              d = min(range(0,101),key=error)
               return {"shift_css_px":2*d,"zero_error":round(zero,3),"best_error":round(error(d),3)}
           
           def visit(browser, row):
@@ -105,7 +105,7 @@ jobs:
               locale, home, _, _, profile, add, guide, limits, *_ = COPY[lang]
               blocked, errors = [], []
               row["browser_version"] = browser.version
-              with browser.new_context(locale=locale,viewport={"width":390,"height":844},device_scale_factor=1,
+              with browser.new_context(locale=locale,viewport={"width":390,"height":540},device_scale_factor=1,
                                        has_touch=True,service_workers="block") as ctx:
                   ctx.route("**/*",lambda r:static_response(r,base/variant,origin,blocked))
                   attach_websocket_guard(ctx,blocked)
@@ -115,7 +115,7 @@ jobs:
                   try:
                       page.goto(origin,wait_until="domcontentloaded",timeout=60000)
                       enable_semantics(page)
-                      text_visible(page,add)
+                      text_visible(page,guide)
                       assert_direction(page,lang,390)
                       act(control(page,guide),True)
                       expect(limits_group(page,limits)).to_be_visible(timeout=15000)
@@ -134,23 +134,23 @@ jobs:
                       }""")
                       page.wait_for_timeout(400)
                       cdp=ctx.new_cdp_session(page) if engine=="chromium" else None
-                      if not cdp: page.mouse.move(195,500)
+                      if not cdp: page.mouse.move(195,330)
                       page.evaluate("() => {window.__uxScrollProbe.start=performance.now();}")
                       start=time.perf_counter()
                       if cdp:
                           def touch(kind,y=None):
                               cdp.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[] if y is None else [{"x":195,"y":y,"id":1}]})
-                          touch("touchStart",650)
+                          touch("touchStart",375)
                           for i in range(1,21):
-                              deadline=start+i*.020
+                              deadline=start+i*.030
                               time.sleep(max(0,deadline-time.perf_counter()))
-                              touch("touchMove",650-15*i)
+                              touch("touchMove",375-5*i)
                           touch("touchEnd")
                       else:
                           for i in range(1,21):
-                              deadline=start+i*.020
+                              deadline=start+i*.030
                               time.sleep(max(0,deadline-time.perf_counter()))
-                              page.mouse.wheel(0,15)
+                              page.mouse.wheel(0,5)
                       row["driver_elapsed_ms"]=round((time.perf_counter()-start)*1000,2)
                       page.evaluate("() => {window.__uxScrollProbe.end=performance.now();}")
                       page.wait_for_timeout(800)
@@ -188,7 +188,7 @@ jobs:
                           order=("control","candidate") if (trial+(lang=="ar"))%2==0 else ("candidate","control")
                           for variant in order:
                               row={"engine":engine,"input":"trusted_cdp_touch" if engine=="chromium" else "trusted_wheel_proxy",
-                                   "lang":lang,"trial":trial,"variant":variant,"result":"FAIL",
+                                   "lang":lang,"trial":trial,"variant":variant,"viewport":[390,540],"result":"FAIL",
                                    "source_sha":manifest["variants"][variant]["source_sha"],
                                    "main_js_sha256":manifest["variants"][variant]["main_js_sha256"]}
                               rows.append(row)
@@ -215,7 +215,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ux-continuous-scroll-diagnostic-only
+          name: ux-overflow-scroll-diagnostic-only
           path: ${{ runner.temp }}/d2-browser-proof/
           retention-days: 14
           if-no-files-found: warn
