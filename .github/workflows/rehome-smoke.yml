@@ -1,30 +1,258 @@
-name: IAMINA renderer smoke - NO DEPLOY
+name: IAMINA dial ablation smoke - NO DEPLOY
 on:
   push:
     branches: [diagnostic/ux-webkit-attribution-20261215]
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: dial-ablation-smoke
+  cancel-in-progress: false
 jobs:
-  smoke:
+  real-ui:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only a scoped, explicitly marked diagnostic correction may reuse
+        # the unaffected historical browser evidence. Default remains full.
+        variant: [no_card_blur, no_card_animation]
     env:
+      EXPECTED_SHA: 8e206c7e7cb122423f83d3e1c1106d74b7de1fa3
       RECETTE_ENGINE: webkit
+      DIAL_VARIANT: ${{ matrix.variant }}
       RECETTE_ORIGIN: https://iamina-recette-complete-20261214.vercel.app
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 8e206c7e7cb122423f83d3e1c1106d74b7de1fa3
           persist-credentials: false
-      - name: Prepare read-only smoke
+          fetch-depth: 0
+      - name: Verify exact source and isolated delta
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8e206c7e7cb122423f83d3e1c1106d74b7de1fa3
-          mkdir -p "$RUNNER_TEMP/recette-proof"
-          echo "RECETTE_PROOF=$RUNNER_TEMP/recette-proof" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code 1d54c6ba31c78d1a19de54f5f5cd956f7ed7e7fa "$EXPECTED_SHA" -- . ':!frontend/tool/recette_hosted_candidate.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml' ':!frontend/tool/d10_hosted_capture.dart' ':!frontend/tool/d10_hosted_store.dart' ':!frontend/tool/d10_hosted_projection.dart' ':!frontend/tool/d10_hosted_screen.dart'
+          python - <<'PY'
+          import json
+          for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
+              assert json.load(open(name))['git']['deploymentEnabled'] is False, name
+          PY
+          export RECETTE_WEB="$RUNNER_TEMP/recette-web"
+          export RECETTE_PROOF="$RUNNER_TEMP/recette-proof"
           echo "RECETTE_HEADERS=$RUNNER_TEMP/recette-headers.json" >> "$GITHUB_ENV"
-          echo "RECETTE_WEB=$RUNNER_TEMP/lab-variants/control" >> "$GITHUB_ENV"
+          printf 'RECETTE_WEB=%s\nRECETTE_PROOF=%s\n' "$RECETTE_WEB" "$RECETTE_PROOF" >> "$GITHUB_ENV"
+          mkdir -p "$RECETTE_PROOF"
+          echo "SOURCE_SHA=$EXPECTED_SHA" | tee "$RECETTE_PROOF/source.txt"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Apply exactly one isolated dial card delta
+        run: |
+          set -euo pipefail
+          test "$(git hash-object frontend/lib/features/dashboard/widgets/add_log_view.dart)" = 9f6c59715b5b83b07d1164ac1f942a39df2f7e16
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path("frontend/lib/features/dashboard/widgets/add_log_view.dart")
+          s=p.read_text()
+          variant=os.environ["DIAL_VARIANT"]
+          if variant=="no_card_blur":
+              old="            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),"
+              assert s.count(old)==1
+              s=s.replace(old,"            enabled: false,\n"+old)
+          else:
+              assert variant=="no_card_animation"
+              old="duration: const Duration(milliseconds: 130),"
+              assert s.count(old)==2
+              s=s.replace(old,"duration: Duration.zero,")
+          p.write_text(s)
+          PY
+          git diff --check
+          test "$(git diff --name-only)" = frontend/lib/features/dashboard/widgets/add_log_view.dart
+          git diff > "$RECETTE_PROOF/dial-card-only.diff"
+      - name: Build isolated synthetic entrypoint, never product bootstrap
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart
+          # R6: exclude only known repository placeholders from this disposable
+          # QA checkout, before Flutter builds its own asset manifests.
+          python - <<'PY'
+          from pathlib import Path
+          images = Path("assets/images/.placeholder")
+          assert images.read_bytes() == b"Placeholder for clinical images\n"
+          empty = {
+              "assets/icons/": (".placeholder", b"Placeholder for clinical icons\n"),
+              "assets/food/pictograms/v1/": (".gitkeep", b""),
+          }
+          pubspec = Path("pubspec.yaml")
+          text = pubspec.read_text()
+          for directory, (name, expected) in empty.items():
+              folder = Path(directory)
+              assert sorted(p.name for p in folder.iterdir()) == [name], directory
+              assert (folder / name).read_bytes() == expected, directory
+              line = "    - " + directory + "\n"
+              assert text.count(line) == 1, directory
+              text = text.replace(line, "", 1)
+          images.unlink()
+          pubspec.write_text(text)
+          print("RECETTE_R6_SOURCE_PLACEHOLDERS_EXCLUDED", 3, flush=True)
+          PY
+          flutter build web --release --no-pub --no-web-resources-cdn \
+            --target=tool/recette_hosted_candidate.dart \
+            --output="$RECETTE_WEB" \
+            --dart-define=IAMINA_HOSTED_REVIEW_CANDIDATE=true \
+            --dart-define=IAMINA_HOSTED_REVIEW_PROOF=true \
+            --dart-define=IAMINA_HOSTED_REVIEW_ORIGIN="$RECETTE_ORIGIN" \
+            --dart-define=IAMINA_AUDIT_ACCESS=false \
+            --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true \
+            --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false \
+            --dart-define=IAMINA_D2_GUEST_CANDIDATE=false \
+            --dart-define=IAMINA_OFFLINE_DEMO=true \
+            --dart-define=ENABLE_FIREBASE_MIGRATION=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false \
+            --dart-define=API_BASE_URL=https://iamina-recette-unrouted.invalid
+          test -s "$RECETTE_WEB/main.dart.js"
+          test -s "$RECETTE_WEB/assets/assets/images/iamina_logo_horizontal.png"
+          test -s "$RECETTE_WEB/sqlite3.wasm"
+          git diff --exit-code -- pubspec.lock
+          # Static artifact only. No network credentials or deployment commands.
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          origin = os.environ["RECETTE_ORIGIN"]
+          p = root / "index.html"
+          source = p.read_text()
+          lock = '<script src="iamina_app_lock.js"></script>'
+          boot = '<script src="flutter_bootstrap.js" async></script>'
+          assert source.count(lock) == source.count(boot) == 1
+          source = source.replace(lock, '').replace(boot, '')
+          gate = """<div id="recette-refusal" role="alert" style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;color:#000;font:16px sans-serif"><span id="recette-refusal-label">RECETTE_REFUSEE</span></div>
+          <script>
+          (() => {
+            const query = new URLSearchParams(location.search).getAll('recette');
+            if (location.origin !== ORIGIN_TOKEN || location.pathname !== '/' ||
+                query.length !== 1 || query[0] !== 'synthetic') return;
+            const boot = document.createElement('script');
+            boot.src = 'flutter_bootstrap.js';
+            boot.onload = () => document.getElementById('recette-refusal').remove();
+            document.body.appendChild(boot);
+          })();
+          </script>""".replace('ORIGIN_TOKEN',json.dumps(origin))
+          assert source.count('<body>') == 1
+          source = source.replace('<body>', '<body>\n' + gate, 1)
+          source = source.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">', 1)
+          p.write_text(source)
+          bootstrap = root / "flutter_bootstrap.js"
+          js = bootstrap.read_text()
+          marker = 'const IAMINA_HOSTED_REVIEW ='
+          assert js.count(marker) == 1
+          bootstrap.write_text(js.split(marker,1)[0])
+          for name in ('iamina_service_worker.js','flutter_service_worker.js','iamina_app_lock.js','drift_worker.js'):
+              (root/name).unlink(missing_ok=True)
+          assert not list(root.rglob('*.env'))
+          headers = {
+            'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'",
+            'cache-control':'no-store',
+            'x-content-type-options':'nosniff',
+            'referrer-policy':'no-referrer',
+            'x-robots-tag':'noindex, nofollow',
+            'permissions-policy':'camera=(), microphone=(), geolocation=(), usb=()',
+          }
+          Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers,sort_keys=True))
+          PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Reuse pinned D1 and D9 local fallback fonts - no runtime downloads
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
+          python scripts/prepare_d1_runtime_fonts.py "$RECETTE_WEB" frontend/assets/fonts
+          python - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          proof = Path(os.environ["RECETTE_PROOF"])
+          fallback = root / "assets/engine-font-fallback"
+          source = Path("frontend/assets/fonts/d9_local")
+          provenance = json.loads((source / "provenance.json").read_text())
+          assert provenance["license"] == "OFL-1.1"
+          assert hashlib.sha256((source / "OFL.txt").read_bytes()).hexdigest() == provenance["license_sha256"]
+          assert {f["file"] for f in provenance["fonts"]} == {"emoji0.woff2","emoji6.woff2","emoji7.woff2"}
+          fonts = []
+          for item in provenance["fonts"]:
+              prefix = "https://fonts.gstatic.com/s/"
+              assert item["source"].startswith(prefix)
+              relative = item["source"][len(prefix):]
+              assert relative.startswith("notocoloremoji/v32/") and relative.endswith(".woff2")
+              src = source / item["file"]
+              data = src.read_bytes()
+              assert data[:4] == b"wOF2" and len(data) == item["bytes"]
+              assert hashlib.sha256(data).hexdigest() == item["sha256"]
+              dst = fallback / relative
+              assert dst.resolve().is_relative_to(fallback.resolve())
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_bytes(data)
+              shutil.copyfile(source / "OFL.txt", dst.parent / "OFL.txt")
+              fonts.append({"path":str(dst.relative_to(root)), "sha256":item["sha256"]})
+          p = root / "flutter_bootstrap.js"
+          js = p.read_text()
+          local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
+          old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
+          assert js.count(old) == 1 and js.count(local) == 1
+          js = js.replace(old, "_flutter.loader.load({config: {canvasKitForceCpuOnly: true,"+local+"}});")
+          assert js.count(local) == 2
+          p.write_text(js)
+          receipt = {"emoji":fonts,"bootstrap_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
+                     "source_sha":os.environ["EXPECTED_SHA"]}
+          (proof / "font-preparation.json").write_text(json.dumps(receipt,indent=2))
+          print("RECETTE_LOCAL_FONTS_READY",json.dumps(receipt),flush=True)
+          PY
+          # Keep the publisher's path restrictions unchanged. Fail before
+          # browser tests if a new unexpected file or stale manifest appears.
+          python - <<'PY'
+          import base64, json, os, re
+          from pathlib import Path
+          root = Path(os.environ["RECETTE_WEB"])
+          build_id = root / ".last_build_id"
+          assert re.fullmatch(b"[a-f0-9]{32}", build_id.read_bytes())
+          build_id.unlink()
+          binary = (root / "assets/AssetManifest.bin").read_bytes()
+          encoded = json.loads((root / "assets/AssetManifest.bin.json").read_text())
+          assert base64.b64decode(encoded, validate=True) == binary
+          excluded = ("assets/images/.placeholder", "assets/icons/.placeholder",
+                      "assets/food/pictograms/v1/.gitkeep")
+          for key in excluded:
+              assert key.encode() not in binary, key
+              assert not (root / "assets" / key).exists(), key
+          files = []
+          for p in root.rglob("*"):
+              assert not p.is_symlink(), p
+              if not p.is_file():
+                  continue
+              rel = p.relative_to(root)
+              assert not any(q.startswith(".") or q.lower() in
+                             ("api","functions","backend","node_modules") for q in rel.parts), rel
+              assert not rel.as_posix().endswith((".env",".map","iamina_service_worker.js",
+                         "flutter_service_worker.js","iamina_app_lock.js","drift_worker.js")), rel
+              assert p.stat().st_size <= 40*1024*1024, rel
+              files.append(p)
+          assert sum(p.stat().st_size for p in files) < 100*1024*1024
+          print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
+          PY
+          (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
       - name: Verify exact published-source archive and prepare renderer ablation
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,24 +286,27 @@ jobs:
               expected[p.relative_to(root.resolve()).as_posix()]=digest
           assert set(expected)=={p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
           shutil.copytree(root,base/"control")
-          shutil.copytree(root,base/"renderer_default")
-          p=base/"renderer_default/flutter_bootstrap.js"
-          s=p.read_text()
-          old="canvasKitForceCpuOnly: true"
-          assert s.count(old)==1
-          p.write_text(s.replace(old,"canvasKitForceCpuOnly: false"))
+          shutil.copytree(Path(os.environ["RECETTE_WEB"]),base/"candidate")
+          for v in ("control","candidate"):
+              p=base/v/"flutter_bootstrap.js"
+              s=p.read_text()
+              old="canvasKitForceCpuOnly: true"
+              assert s.count(old)==1
+              p.write_text(s.replace(old,"canvasKitForceCpuOnly: false"))
+          assert hashlib.sha256((base/"control/flutter_bootstrap.js").read_bytes()).hexdigest()=="09749568402f29865a7cb4be6ce74e9b86df5e1451eb6e1ce77d96e7ca441ee1"
           config=json.loads((pkg/".vercel/output/config.json").read_text())
           headers=config["routes"][0]["headers"]
-          Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers))
+          assert headers==json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
           manifest={}
-          for v in ("control","renderer_default"):
+          for v in ("control","candidate"):
               manifest[v]={p.relative_to(base/v).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in (base/v).rglob("*") if p.is_file()}
-          assert [k for k in manifest["control"] if manifest["control"][k]!=manifest["renderer_default"][k]]==["flutter_bootstrap.js"]
+          assert set(manifest["control"])==set(manifest["candidate"])
+          assert manifest["control"]["main.dart.js"]!=manifest["candidate"]["main.dart.js"]
           (Path(os.environ["RECETTE_PROOF"])/"variant-hashes.json").write_text(json.dumps(manifest,indent=2))
           print("LAB_VARIANTS_VERIFIED", {v:m["main.dart.js"] for v,m in manifest.items()})
           PY
-      - name: Install WebKit and run bounded smoke only
-        timeout-minutes: 7
+      - name: Run paired bounded dial gesture smoke
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/recette-venv"
@@ -120,62 +351,65 @@ jobs:
               events=[e for e in p["events"] if e["trusted"] and e["type"]==kind and p["start"]<=e["t"]<=p["end"]]
               assert len(g)>=5 and len(events)>=3,"Insufficient continuous gesture"
               return {"p95_ms":sorted(g)[min(len(g)-1,int(.95*len(g)))],"max_ms":max(g),"over_25ms":sum(x>25 for x in g),"over_50ms":sum(x>50 for x in g),"duration_ms":p["end"]-p["start"],"frames":len(g),"events":len(events),"raw":p}
-          def scroll_case(lang,screen,tag):
+          def dial_case(lang,tag):
               def f(page,requests):
-                  s=wait_screen(page,screen);assert_safe(s)
-                  assert s["locale"]==lang and s["route"]==("/journal" if screen=="journal" else "/dashboard")
+                  s=wait_screen(page,"add");assert_safe(s)
                   assert rows(page)["count"]==63
-                  page.wait_for_timeout(900)
+                  assert s["locale"]==lang and s["route"]=="/ajouter"
+                  key="glucose-half-dial-gesture"
+                  page.wait_for_function("k=>!!JSON.parse(window.iaminaHostedState()).boxes[k]",arg=key,timeout=15000)
+                  for _ in range(10):
+                      x,y,w,h=state(page)["boxes"][key]
+                      if y>45 and y+h<730: break
+                      page.mouse.move(195,430)
+                      page.mouse.wheel(0,120 if y+h>=730 else -120)
+                      page.wait_for_timeout(450)
+                  else: raise AssertionError("Dial not visible")
+                  cx,cy=x+w/2,y+h-18
+                  radius=min(w/2-30,h-35)
+                  def point(i):
+                      theta=math.pi+0.30+(math.pi-.60)*i/20
+                      return cx+radius*math.cos(theta),cy+radius*math.sin(theta)
                   a=image(page,tag+"-before")
-                  page.mouse.move(195,440)
+                  page.mouse.move(*point(0))
                   start_probe(page)
+                  page.mouse.down()
                   start=time.monotonic()
-                  for i in range(20):
-                      time.sleep(max(0,start+(i+1)*.035-time.monotonic()))
-                      page.mouse.wheel(0,10)
-                  m=stop_probe(page,"wheel")
-                  page.wait_for_timeout(650)
+                  for i in range(1,21):
+                      time.sleep(max(0,start+i*.035-time.monotonic()))
+                      page.mouse.move(*point(i))
+                  page.mouse.up()
+                  m=stop_probe(page,"pointermove")
+                  page.wait_for_timeout(500)
                   b=image(page,tag+"-after")
-                  m["motion"]=motion(a,b)
+                  m["visual_change"]=ImageStat.Stat(ImageChops.difference(a,b)).mean[0]
                   perf.append({"case":tag,**m})
-                  x=m["motion"]
-                  assert x["shift_px"]>=12 and x["best"]<x["zero"]*.85,"No verified scroll motion"
-                  # Old blank-frame bug: test resize roundtrip with visual witness.
-                  page.set_viewport_size({"width":391,"height":844})
-                  page.wait_for_timeout(600)
-                  image(page,tag+"-391")
-                  page.set_viewport_size({"width":390,"height":844})
-                  page.wait_for_timeout(600)
-                  after=image(page,tag+"-390")
-                  m["resize_diff"]=ImageStat.Stat(ImageChops.difference(b,after)).mean[0]
-                  assert m["resize_diff"]<8,"Resize visual divergence"
+                  assert m["visual_change"]>0.5,"No visible dial change"
                   assert_safe(state(page));assert rows(page)["count"]==63
                   return {"perf":m,"state":state(page)}
               return f
           import sys
-          variant,lang=sys.argv[1:]
-          assert variant in ("control","renderer_default") and lang in ("fr","ar")
+          variant=sys.argv[1]
+          assert variant in ("control","candidate")
           root=base/variant
-          tag=f"{variant}-{lang}-journal"
+          tag=os.environ["DIAL_VARIANT"]+"-"+variant
           try:
               with sync_playwright() as pw:
                   with pw.webkit.launch(headless=True,timeout=15000) as browser:
-                      run_case(browser,tag,origin+"/?recette=synthetic&lang="+lang+"#/journal",lang+"-MA",scroll_case(lang,"journal",tag))
+                      run_case(browser,tag,origin+"/?recette=synthetic&lang=fr#/ajouter","fr-MA",dial_case("fr",tag))
           finally:
               (proof/(tag+".json")).write_text(json.dumps(results,indent=2,ensure_ascii=False))
           assert len(results)==1 and results[0]["status"]=="PASS",results
           PY
           "$RUNNER_TEMP/recette-venv/bin/python" -m py_compile "$RUNNER_TEMP/lab-perf.py"
-          for lang in fr ar; do
-            for variant in control renderer_default; do
-              echo "SMOKE_START $variant $lang"
-              timeout --kill-after=5s 60s "$RUNNER_TEMP/recette-venv/bin/python" "$RUNNER_TEMP/lab-perf.py" "$variant" "$lang"
-            done
+          for variant in control candidate; do
+            echo "DIAL_SMOKE_START $DIAL_VARIANT $variant"
+            timeout --kill-after=5s 60s "$RUNNER_TEMP/recette-venv/bin/python" "$RUNNER_TEMP/lab-perf.py" "$variant"
           done
-      - name: Preserve smoke proof
+      - name: Preserve paired diagnostic proof only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: renderer-smoke-not-release
+          name: dial-smoke-${{ matrix.variant }}-not-release
           path: ${{ runner.temp }}/recette-proof/
           retention-days: 14
