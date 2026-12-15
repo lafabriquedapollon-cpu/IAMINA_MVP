@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 R10 merged rectangle logo qualification - NO DEPLOY
+name: IAMINA PERF-01 R11 exact artifacts browser lifetime diagnostic - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -9,604 +9,150 @@ concurrency:
   group: iamina-perf-01-r8-logo
   cancel-in-progress: false
 jobs:
-  real-ui:
+  lifetime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        # Only a scoped, explicitly marked diagnostic correction may reuse
-        # the unaffected historical browser evidence. Default remains full.
-        engine: [chromium, webkit]
+        variant: [r8, r9, r10]
+        lifetime: [shared, fresh]
     env:
       EXPECTED_SHA: ${{ github.sha }}
-      RECETTE_ENGINE: ${{ matrix.engine }}
+      RECETTE_ENGINE: webkit
       RECETTE_ORIGIN: https://iamina-recette-complete-20261214.vercel.app
+      R11_VARIANT: ${{ matrix.variant }}
+      R11_LIFETIME: ${{ matrix.lifetime }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify exact source and isolated delta
+      - name: Verify exact source and isolate Git delta
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           git diff --exit-code c34db6d367f0627f681dc2144e68e83c0ade3312 "$EXPECTED_SHA" -- . ':!.github/workflows/perf-01-r6.yml'
+          test "$(git hash-object frontend/tool/recette_hosted_probe.py)" = 00e1f57186afb9e75dc6841c31aea7a478afc4fd
           python - <<'PY'
           import json
           for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
               assert json.load(open(name))['git']['deploymentEnabled'] is False, name
           PY
-          export RECETTE_WEB="$RUNNER_TEMP/recette-web"
-          export RECETTE_PROOF="$RUNNER_TEMP/recette-proof"
-          echo "RECETTE_HEADERS=$RUNNER_TEMP/recette-headers.json" >> "$GITHUB_ENV"
-          printf 'RECETTE_WEB=%s\nRECETTE_PROOF=%s\n' "$RECETTE_WEB" "$RECETTE_PROOF" >> "$GITHUB_ENV"
-          mkdir -p "$RECETTE_PROOF"
-          echo "SOURCE_SHA=$EXPECTED_SHA" | tee "$RECETTE_PROOF/source.txt"
-          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ~/.pub-cache/hosted/pub.dev
-          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+          echo "RECETTE_WEB=$RUNNER_TEMP/r11-web" >> "$GITHUB_ENV"
+          echo "RECETTE_HEADERS=$RUNNER_TEMP/r11-headers.json" >> "$GITHUB_ENV"
+          echo "RECETTE_PROOF=$RUNNER_TEMP/r11-proof" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/r11-proof"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Install pinned offline geometry generator
-        run: |
-          python -m pip install --only-binary=:all: Pillow==11.3.0
-      - name: Build isolated synthetic entrypoint, never product bootstrap
-        working-directory: frontend
-        run: |
-          set -euo pipefail
-          # Exact isolated P2/P3 variant; do not change product source in Git.
-          python - <<'PY'
-          from pathlib import Path
-          p=Path("lib/features/navigation/main_shell.dart")
-          s=p.read_text()
-          old="child: BackdropFilter(\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"
-          assert s.count(old)==1
-          p.write_text(s.replace(old,"child: BackdropFilter(\n                  enabled: false,\n                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),"))
-          PY
-          # Diagnostic only: retain colors, offsets and spread, cap large
-          # BoxShadow blur radii in the two theme files and mobile shell.
-          python - <<'PY'
-          import re
-          from pathlib import Path
-          counts={}
-          for name in ("lib/core/theme/app_theme.dart","lib/core/theme/amina_visual_language.dart","lib/features/navigation/main_shell.dart"):
-              p=Path(name)
-              s=p.read_text()
-              changes=[]
-              def cap(m):
-                  value=int(m.group(1))
-                  if value<=8: return m.group(0)
-                  changes.append(value)
-                  return "blurRadius: 8"
-              out=re.sub(r"blurRadius: (\d+)\b",cap,s)
-              assert changes,name
-              p.write_text(out)
-              counts[name]=changes
-          print("PERF05_SHADOW_DELTA",counts,flush=True)
-          PY
-          # P8: paint exact PNG pixel runs using paths, never drawImage.
-          test "$(git hash-object lib/features/dashboard/dashboard_premium_screen.dart)" = 2fba36b1f82923e93ebfb2a5f48f15b50329aa9b
-          test "$(git hash-object assets/images/iamina_logo_horizontal.png)" = afac1acbe80b255528d18dd11a7d25d9d712c80f
-          python - <<'PY'
-          from pathlib import Path
-          from PIL import Image
-          from collections import defaultdict
-          import hashlib, json, os
-          img=Image.open("assets/images/iamina_logo_horizontal.png").convert("RGBA")
-          assert img.size==(580,116)
-          groups=defaultdict(list)
-          reconstructed=Image.new("RGBA",img.size)
-          active={}
-          raw_runs=0
-          def emit(k,y0,y1):
-              c,x,w=k
-              argb=(c[3]<<24)|(c[0]<<16)|(c[1]<<8)|c[2]
-              groups[argb].extend((x,y0,w,y1-y0))
-              reconstructed.paste(c,(x,y0,x+w,y1))
-          for y in range(img.height):
-              row=set()
-              x=0
-              while x<img.width:
-                  c=img.getpixel((x,y)); end=x+1
-                  while end<img.width and img.getpixel((end,y))==c: end+=1
-                  if c[3]:
-                      row.add((c,x,end-x))
-                      raw_runs+=1
-                  x=end
-              for k in sorted(active):
-                  if k not in row: emit(k,active.pop(k),y)
-              for k in sorted(row):
-                  active.setdefault(k,y)
-          for k,y0 in sorted(active.items()):
-              emit(k,y0,img.height)
-          assert all(a==b or a[3]==b[3]==0 for a,b in zip(img.getdata(),reconstructed.getdata()))
-          assert raw_runs==2583 and len(groups)==7 and sum(len(v)//4 for v in groups.values())==1040
-          entries="\n".join("    0x%08x: <int>[%s],"%(c,",".join(map(str,runs))) for c,runs in sorted(groups.items()))
-          painter="""class _P8BrandPathPainter extends CustomPainter {
-            const _P8BrandPathPainter(this.dark, this.rtl);
-            final bool dark;
-            final bool rtl;
-            static const _runs = <int, List<int>>{
-          """+entries+"""
-            };
-            static final Map<int, Path> _paths = _runs.map((color, runs) {
-              final path = Path();
-              for (var i = 0; i < runs.length; i += 4) {
-                path.addRect(Rect.fromLTWH(runs[i].toDouble(), runs[i+1].toDouble(), runs[i+2].toDouble(), runs[i+3].toDouble()));
-              }
-              return MapEntry(color, path);
-            });
-            @override
-            void paint(Canvas canvas, Size size) {
-              final sx = size.width / 580;
-              final sy = size.height / 116;
-              final scale = sx < sy ? sx : sy;
-              canvas.save();
-              canvas.translate(rtl ? size.width - 580 * scale : 0, (size.height - 116 * scale) / 2);
-              canvas.scale(scale);
-              final paint = Paint()..isAntiAlias = false;
-              _paths.forEach((argb, path) {
-                paint.color = Color(dark ? ((argb & 0xff000000) | 0x00ffffff) : argb);
-                canvas.drawPath(path, paint);
-              });
-              canvas.restore();
-            }
-            @override
-            bool shouldRepaint(covariant _P8BrandPathPainter oldDelegate) =>
-                oldDelegate.dark != dark || oldDelegate.rtl != rtl;
-          }
-          
-          """
-          p=Path("lib/features/dashboard/dashboard_premium_screen.dart")
-          s=p.read_text()
-          a=s.index("class PremiumDashboardBrandHeader extends StatelessWidget {")
-          z=s.index("class _LatestReadingCard",a)
-          part=s[a:z]
-          old="""child: Image.asset(
-                            'assets/images/iamina_logo_horizontal.png',
-                            width: 198,
-                            height: 52,
-                            alignment: AlignmentDirectional.centerStart,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.high,
-                            color: AminaTheme.isDark(context) ? Colors.white : null,
-                            colorBlendMode: BlendMode.srcIn,
-                          ),"""
-          # Match the exact original indentation after the YAML heredoc dedent.
-          import re
-          pattern=r"child: Image\.asset\(\s*'assets/images/iamina_logo_horizontal\.png',\s*width: 198,\s*height: 52,\s*alignment: AlignmentDirectional.centerStart,\s*fit: BoxFit.contain,\s*filterQuality: FilterQuality.high,\s*color: AminaTheme.isDark\(context\) \? Colors.white : null,\s*colorBlendMode: BlendMode.srcIn,\s*\),"
-          replacement="""child: CustomPaint(
-                    key: const ValueKey('p8-dashboard-brand-path'),
-                    size: const Size(198, 52),
-                    painter: _P8BrandPathPainter(AminaTheme.isDark(context), Directionality.of(context).name == 'rtl'),
-                  ),"""
-          part,n=re.subn(pattern,lambda _:replacement,part)
-          assert n==1
-          p.write_text(s[:a]+part+painter+s[z:])
-          proof=Path(os.environ["RUNNER_TEMP"])/"logo-proof"
-          proof.mkdir(exist_ok=True)
-          evidence={"png_rgba_sha256":hashlib.sha256(img.tobytes()).hexdigest(),"visible_rgba_exact":True,"colors":len(groups),"raw_runs":raw_runs,"rectangles":sum(len(v)//4 for v in groups.values()),"generated_source_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
-          (proof/"geometry.json").write_text(json.dumps(evidence,indent=2))
-          print("P8_GEOMETRY",json.dumps(evidence),flush=True)
-          PY
-          flutter pub get --enforce-lockfile
-          git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart
-          # R6: exclude only known repository placeholders from this disposable
-          # QA checkout, before Flutter builds its own asset manifests.
-          python - <<'PY'
-          from pathlib import Path
-          images = Path("assets/images/.placeholder")
-          assert images.read_bytes() == b"Placeholder for clinical images\n"
-          empty = {
-              "assets/icons/": (".placeholder", b"Placeholder for clinical icons\n"),
-              "assets/food/pictograms/v1/": (".gitkeep", b""),
-          }
-          pubspec = Path("pubspec.yaml")
-          text = pubspec.read_text()
-          for directory, (name, expected) in empty.items():
-              folder = Path(directory)
-              assert sorted(p.name for p in folder.iterdir()) == [name], directory
-              assert (folder / name).read_bytes() == expected, directory
-              line = "    - " + directory + "\n"
-              assert text.count(line) == 1, directory
-              text = text.replace(line, "", 1)
-          images.unlink()
-          pubspec.write_text(text)
-          print("RECETTE_R6_SOURCE_PLACEHOLDERS_EXCLUDED", 3, flush=True)
-          PY
-          flutter build web --release --no-pub --no-web-resources-cdn \
-            --target=tool/recette_hosted_candidate.dart \
-            --output="$RECETTE_WEB" \
-            --dart-define=IAMINA_HOSTED_REVIEW_CANDIDATE=true \
-            --dart-define=IAMINA_HOSTED_REVIEW_PROOF=true \
-            --dart-define=IAMINA_HOSTED_REVIEW_ORIGIN="$RECETTE_ORIGIN" \
-            --dart-define=IAMINA_AUDIT_ACCESS=false \
-            --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true \
-            --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false \
-            --dart-define=IAMINA_D2_GUEST_CANDIDATE=false \
-            --dart-define=IAMINA_OFFLINE_DEMO=true \
-            --dart-define=ENABLE_FIREBASE_MIGRATION=false \
-            --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false \
-            --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
-            --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false \
-            --dart-define=API_BASE_URL=https://iamina-recette-unrouted.invalid
-          test -s "$RECETTE_WEB/main.dart.js"
-          test -s "$RECETTE_WEB/assets/assets/images/iamina_logo_horizontal.png"
-          test -s "$RECETTE_WEB/sqlite3.wasm"
-          git diff --exit-code -- pubspec.lock
-          # Static artifact only. No network credentials or deployment commands.
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          root = Path(os.environ["RECETTE_WEB"])
-          origin = os.environ["RECETTE_ORIGIN"]
-          p = root / "index.html"
-          source = p.read_text()
-          lock = '<script src="iamina_app_lock.js"></script>'
-          boot = '<script src="flutter_bootstrap.js" async></script>'
-          assert source.count(lock) == source.count(boot) == 1
-          source = source.replace(lock, '').replace(boot, '')
-          gate = """<div id="recette-refusal" role="alert" style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;color:#000;font:16px sans-serif"><span id="recette-refusal-label">RECETTE_REFUSEE</span></div>
-          <script>
-          (() => {
-            const query = new URLSearchParams(location.search).getAll('recette');
-            if (location.origin !== ORIGIN_TOKEN || location.pathname !== '/' ||
-                query.length !== 1 || query[0] !== 'synthetic') return;
-            const boot = document.createElement('script');
-            boot.src = 'flutter_bootstrap.js';
-            boot.onload = () => document.getElementById('recette-refusal').remove();
-            document.body.appendChild(boot);
-          })();
-          </script>""".replace('ORIGIN_TOKEN',json.dumps(origin))
-          assert source.count('<body>') == 1
-          source = source.replace('<body>', '<body>\n' + gate, 1)
-          source = source.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">', 1)
-          p.write_text(source)
-          bootstrap = root / "flutter_bootstrap.js"
-          js = bootstrap.read_text()
-          marker = 'const IAMINA_HOSTED_REVIEW ='
-          assert js.count(marker) == 1
-          bootstrap.write_text(js.split(marker,1)[0])
-          for name in ('iamina_service_worker.js','flutter_service_worker.js','iamina_app_lock.js','drift_worker.js'):
-              (root/name).unlink(missing_ok=True)
-          assert not list(root.rglob('*.env'))
-          headers = {
-            'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'",
-            'cache-control':'no-store',
-            'x-content-type-options':'nosniff',
-            'referrer-policy':'no-referrer',
-            'x-robots-tag':'noindex, nofollow',
-            'permissions-policy':'camera=(), microphone=(), geolocation=(), usb=()',
-          }
-          Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers,sort_keys=True))
-          PY
-      - name: Reuse pinned D1 and D9 local fallback fonts - no runtime downloads
-        run: |
-          set -euo pipefail
-          python -m pip install --require-hashes --only-binary=:all: -r scripts/h4-font-requirements.txt
-          python scripts/prepare_d1_runtime_fonts.py "$RECETTE_WEB" frontend/assets/fonts
-          python - <<'PY'
-          import hashlib, json, os, shutil
-          from pathlib import Path
-          root = Path(os.environ["RECETTE_WEB"])
-          proof = Path(os.environ["RECETTE_PROOF"])
-          fallback = root / "assets/engine-font-fallback"
-          source = Path("frontend/assets/fonts/d9_local")
-          provenance = json.loads((source / "provenance.json").read_text())
-          assert provenance["license"] == "OFL-1.1"
-          assert hashlib.sha256((source / "OFL.txt").read_bytes()).hexdigest() == provenance["license_sha256"]
-          assert {f["file"] for f in provenance["fonts"]} == {"emoji0.woff2","emoji6.woff2","emoji7.woff2"}
-          fonts = []
-          for item in provenance["fonts"]:
-              prefix = "https://fonts.gstatic.com/s/"
-              assert item["source"].startswith(prefix)
-              relative = item["source"][len(prefix):]
-              assert relative.startswith("notocoloremoji/v32/") and relative.endswith(".woff2")
-              src = source / item["file"]
-              data = src.read_bytes()
-              assert data[:4] == b"wOF2" and len(data) == item["bytes"]
-              assert hashlib.sha256(data).hexdigest() == item["sha256"]
-              dst = fallback / relative
-              assert dst.resolve().is_relative_to(fallback.resolve())
-              dst.parent.mkdir(parents=True, exist_ok=True)
-              dst.write_bytes(data)
-              shutil.copyfile(source / "OFL.txt", dst.parent / "OFL.txt")
-              fonts.append({"path":str(dst.relative_to(root)), "sha256":item["sha256"]})
-          p = root / "flutter_bootstrap.js"
-          js = p.read_text()
-          local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
-          old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
-          assert js.count(old) == 1 and js.count(local) == 1
-          js = js.replace(old, "_flutter.loader.load({config: {canvasKitForceCpuOnly: true,"+local+"}});")
-          assert js.count(local) == 2
-          p.write_text(js)
-          receipt = {"emoji":fonts,"bootstrap_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
-                     "source_sha":os.environ["EXPECTED_SHA"]}
-          (proof / "font-preparation.json").write_text(json.dumps(receipt,indent=2))
-          print("RECETTE_LOCAL_FONTS_READY",json.dumps(receipt),flush=True)
-          PY
-          # Keep the publisher's path restrictions unchanged. Fail before
-          # browser tests if a new unexpected file or stale manifest appears.
-          python - <<'PY'
-          import base64, json, os, re
-          from pathlib import Path
-          root = Path(os.environ["RECETTE_WEB"])
-          build_id = root / ".last_build_id"
-          assert re.fullmatch(b"[a-f0-9]{32}", build_id.read_bytes())
-          build_id.unlink()
-          binary = (root / "assets/AssetManifest.bin").read_bytes()
-          encoded = json.loads((root / "assets/AssetManifest.bin.json").read_text())
-          assert base64.b64decode(encoded, validate=True) == binary
-          excluded = ("assets/images/.placeholder", "assets/icons/.placeholder",
-                      "assets/food/pictograms/v1/.gitkeep")
-          for key in excluded:
-              assert key.encode() not in binary, key
-              assert not (root / "assets" / key).exists(), key
-          files = []
-          for p in root.rglob("*"):
-              assert not p.is_symlink(), p
-              if not p.is_file():
-                  continue
-              rel = p.relative_to(root)
-              assert not any(q.startswith(".") or q.lower() in
-                             ("api","functions","backend","node_modules") for q in rel.parts), rel
-              assert not rel.as_posix().endswith((".env",".map","iamina_service_worker.js",
-                         "flutter_service_worker.js","iamina_app_lock.js","drift_worker.js")), rel
-              assert p.stat().st_size <= 40*1024*1024, rel
-              files.append(p)
-          assert sum(p.stat().st_size for p in files) < 100*1024*1024
-          print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
-          PY
-          (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
-      - name: Retrieve and attest exact R8 baseline
+      - name: Retrieve exact existing artifacts and attest only JS difference
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repo=lafabriquedapollon-cpu/IAMINA_MVP
-          test "$(gh api repos/$repo/actions/runs/49513460906 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/artifacts/16865392174 --jq .workflow_run.head_sha)" = bb22db568d000711b2be0c361a14e058f5f0fd45
-          gh api repos/$repo/actions/artifacts/16865392174/zip > "$RUNNER_TEMP/r8.zip"
-          echo "1514c733518cfe0df81eb14d484c202108baf67190d0d9d7cadd4ca385daa0db  $RUNNER_TEMP/r8.zip" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/logo-proof"
-          test "$(gh api repos/$repo/actions/runs/49535792316 --jq .conclusion)" = success
           python - <<'PY'
-          import hashlib, io, json, mimetypes, os, pathlib, re, tarfile, zipfile
-          from urllib.parse import urlsplit
-          from PIL import Image
+          import hashlib, io, json, os, pathlib, subprocess, tarfile, zipfile
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
-          proof=root/"logo-proof"
+          proof=pathlib.Path(os.environ["RECETTE_PROOF"])
+          repo="lafabriquedapollon-cpu/IAMINA_MVP"
+          variants={
+              "r8":(16865392174,"1514c733518cfe0df81eb14d484c202108baf67190d0d9d7cadd4ca385daa0db","bb22db568d000711b2be0c361a14e058f5f0fd45","7978cbd5e079a6d13bfea04b134ccf2c067cef7128ae97b15645bb72a80744bf"),
+              "r9":(16880075071,"4ff3eb177f583055c840938d494f3b05f3afb4ff7cdeecc6e68e3fe6d6403ae6","3e992bf17e04bfb87a976bad1bf19071259cddd0","b2724a7168f1658e259e8c1f82d4ea1c1ea449c7b8ac77abf8ed575ac720c2ff"),
+              "r10":(16881620206,"a5800eb1ae8f0776fa0e49dbfa019171f3f3fc5e4228a04219886add161f13eb","3ac2533c9b3fd6c03d1abc9a41e8b865e2c23efe","a66526e03070a7ff27c76c34e65dce67fdff11de36ca19277b82eafad0b2c244"),
+          }
           sha=lambda b:hashlib.sha256(b).hexdigest()
-          origin="https://iamina-recette-complete-20261214.vercel.app"
-          prefix=".vercel/output/static/"
-          with zipfile.ZipFile(root/"r8.zip") as z:
-              assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
-              raw=z.read(z.namelist()[0])
-          assert sha(raw)=="069b16546722c571bffe75263861ea20393e1fc5431b96c50201ae2fb4b06c26"
-          data={}
-          with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
-              for m in t:
-                  if m.isdir(): continue
-                  n=m.name.removeprefix("./")
-                  assert m.isfile() and n not in data and not n.startswith("/") and ".." not in pathlib.PurePosixPath(n).parts
-                  assert n in ("source.txt","build.sha256",".vercel/output/config.json") or n.startswith(prefix)
-                  data[n]=t.extractfile(m).read()
-          assert data["source.txt"].decode().strip()=="SOURCE_SHA=bb22db568d000711b2be0c361a14e058f5f0fd45"
-          assets={k[len(prefix):]:v for k,v in data.items() if k.startswith(prefix)}
-          manifest={l.split("  ",1)[1].removeprefix("./"):l.split("  ",1)[0] for l in data["build.sha256"].decode().splitlines()}
-          assert len(assets)==62 and {k:sha(v) for k,v in assets.items()}==manifest
-          headers=json.loads(data[".vercel/output/config.json"])["routes"][0]["headers"]
-          assert headers["cache-control"]=="no-store" and "worker-src 'none'" in headers["content-security-policy"]
-          assert sha(assets["flutter_bootstrap.js"])=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
-          assert sha(assets["main.dart.js"])=="7978cbd5e079a6d13bfea04b134ccf2c067cef7128ae97b15645bb72a80744bf"
-          key="assets/assets/images/iamina_logo_horizontal.png"
-          original=Image.open(io.BytesIO(assets[key]))
-          assert original.mode=="P" and original.size==(580,116) and "transparency" in original.info
-          rgba=original.convert("RGBA")
+          def read(v):
+              ident,digest,source,js=variants[v]
+              api=f"repos/{repo}/actions/artifacts/{ident}"
+              meta=json.loads(subprocess.check_output(["gh","api",api]))
+              assert meta["workflow_run"]["head_sha"]==source and not meta["expired"]
+              raw=subprocess.check_output(["gh","api",api+"/zip"])
+              assert sha(raw)==digest
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
+                  tar=z.read(z.namelist()[0])
+              data={}
+              prefix=".vercel/output/static/"
+              with tarfile.open(fileobj=io.BytesIO(tar),mode="r:gz") as t:
+                  for m in t:
+                      if m.isdir(): continue
+                      n=m.name.removeprefix("./")
+                      assert m.isfile() and n not in data and not n.startswith("/") and ".." not in pathlib.PurePosixPath(n).parts
+                      assert n in ("source.txt","build.sha256",".vercel/output/config.json") or n.startswith(prefix)
+                      data[n]=t.extractfile(m).read()
+              assert data["source.txt"].decode().strip()=="SOURCE_SHA="+source
+              assets={k[len(prefix):]:b for k,b in data.items() if k.startswith(prefix)}
+              manifest={l.split("  ",1)[1].removeprefix("./"):l.split("  ",1)[0] for l in data["build.sha256"].decode().splitlines()}
+              assert len(assets)==62 and {k:sha(b) for k,b in assets.items()}==manifest
+              assert sha(assets["main.dart.js"])==js
+              assert sha(assets["flutter_bootstrap.js"])=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
+              headers=json.loads(data[".vercel/output/config.json"])["routes"][0]["headers"]
+              assert headers["cache-control"]=="no-store" and "worker-src 'none'" in headers["content-security-policy"]
+              return assets,headers,sha(tar)
+          v=os.environ["R11_VARIANT"]
+          baseline,bheaders,btar=read("r8")
+          assets,headers,tarsha=(baseline,bheaders,btar) if v=="r8" else read(v)
+          assert set(assets)==set(baseline) and headers==bheaders
+          delta={k:[sha(baseline[k]),sha(assets[k])] for k in assets if assets[k]!=baseline[k]}
+          assert set(delta)==(set() if v=="r8" else {"main.dart.js"})
           web=pathlib.Path(os.environ["RECETTE_WEB"])
-          candidate={p.relative_to(web).as_posix():p.read_bytes() for p in web.rglob("*") if p.is_file()}
-          assert set(candidate)==set(assets)
-          delta={k:[sha(assets[k]),sha(candidate[k])] for k in assets if assets[k]!=candidate[k]}
-          assert set(delta)=={"main.dart.js"} and delta["main.dart.js"][1]!="b2724a7168f1658e259e8c1f82d4ea1c1ea449c7b8ac77abf8ed575ac720c2ff",delta
-          geometry=json.loads((proof/"geometry.json").read_text())
-          assert geometry["png_rgba_sha256"]=="d7dd9174ed33160be26eeeed365a05228e9270c37b276f851e34c09daf735d2a" and geometry["visible_rgba_exact"] and geometry["colors"]==7 and geometry["raw_runs"]==2583 and geometry["rectangles"]==1040,geometry
-          assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==headers
-          (proof/"delta.json").write_text(json.dumps(delta,indent=2))
-          print("R10_GEOMETRY_DELTA_PASS",json.dumps(delta),flush=True)
-          import shutil
-          for name in ("geometry.json","delta.json"):
-              shutil.copyfile(proof/name,pathlib.Path(os.environ["RECETTE_PROOF"])/name)
+          for k,b in assets.items():
+              p=web/k
+              assert p.resolve().is_relative_to(web.resolve())
+              p.parent.mkdir(parents=True,exist_ok=True)
+              p.write_bytes(b)
+          pathlib.Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers))
+          receipt={"variant":v,"lifetime":os.environ["R11_LIFETIME"],"source":variants[v][2],"artifact":variants[v][0],"zip_sha256":variants[v][1],"tar_sha256":tarsha,"js":variants[v][3],"delta":delta,"files":len(assets)}
+          (proof/"attestation.json").write_text(json.dumps(receipt,indent=2))
+          print("R11_EXACT_ARTIFACT",json.dumps(receipt),flush=True)
           PY
-      - name: Adapt only historical logo presence oracle to candidate widget
+      - name: Adapt only diagnostic observation and browser lifetime
         run: |
           set -euo pipefail
-          test "$(git hash-object frontend/tool/recette_hosted_probe.py)" = 00e1f57186afb9e75dc6841c31aea7a478afc4fd
           python - <<'PY'
           from pathlib import Path
+          import os
           p=Path("frontend/tool/recette_hosted_probe.py")
           s=p.read_text()
-          old='assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s'
-          new='assert "p8-dashboard-brand-path" in s["keys"] and "p8-dashboard-brand-path" in s["boxes"],s'
-          assert s.count(old)==1
-          p.write_text(s.replace(old,new))
-          PY
-      - name: Test real UI and D9 meal under simulated HTTPS, with network isolation
-        run: |
-          set -euo pipefail
-          python -m venv "$RUNNER_TEMP/recette-venv"
-          "$RUNNER_TEMP/recette-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
-          "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps "$RECETTE_ENGINE"
-          "$RUNNER_TEMP/recette-venv/bin/python" frontend/tool/recette_hosted_probe.py
-      - name: WebKit repeated rotation and reload stress with strict font/error capture
-        if: success() && matrix.engine == 'webkit'
-        run: |
-          set -euo pipefail
-          "$RUNNER_TEMP/recette-venv/bin/python" - <<'PY'
-          import contextlib, hashlib, io, json, mimetypes, os, statistics, time
-          from pathlib import Path
-          from urllib.parse import urlsplit
-          from PIL import Image
-          from playwright.sync_api import sync_playwright
-          root=Path(os.environ["RECETTE_WEB"])
-          proof=Path(os.environ["RECETTE_PROOF"])
-          origin=os.environ["RECETTE_ORIGIN"]
-          headers=json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
-          results=[]
-          timings=[]
-          logo=Image.open(root/"assets/assets/images/iamina_logo_horizontal.png").convert("RGBA")
-          alpha=logo.resize((198,40),Image.Resampling.LANCZOS).getchannel("A")
-          mask={(x,y) for y in range(40) for x in range(198) if alpha.getpixel((x,y))>=128}
-          assert len(mask)>1000
-          def brand(page,lang,tag):
-              im=Image.open(io.BytesIO(page.screenshot(scale="css"))).convert("RGB")
-              assert im.size==(390,844)
-              left=20 if lang=="fr" else 172
-              observed={(x,y) for y in range(38,94) for x in range(max(0,left-4),min(390,left+202)) if (lambda p:p[0]<85 and p[1]<125 and p[2]<115)(im.getpixel((x,y)))}
-              best=(0.,0.)
-              for dx in range(-4,5):
-                  for top in range(42,55):
-                      expected={(x+left+dx,y+top) for x,y in mask}
-                      n=len(expected&observed)
-                      best=max(best,(n/len(expected|observed),n/len(expected)))
-              assert best[0]>=.90 and best[1]>=.95,(tag,best)
-              return {"iou":round(best[0],4),"recall":round(best[1],4)}
-          def state(page):
-              return page.evaluate("JSON.parse(window.iaminaHostedState())")
-          def ready(page,lang,screen,path):
-              page.wait_for_function("s => typeof window.iaminaHostedState === 'function' && JSON.parse(window.iaminaHostedState()).screens.includes(s)",arg=screen,polling=100,timeout=45000)
-              page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
-              s=state(page)
-              assert s["locale"]==lang and s["route"]==path and s["syntheticDb"],s
-              assert not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
-              return s
-          def snap(page,tag):
-              b=page.screenshot(path=str(proof/(tag+".png")))
-              im=Image.open(io.BytesIO(b)).convert("RGB")
-              w,h=im.size
-              colors=len(im.crop((int(w*.08),int(h*.22),int(w*.92),int(h*.78))).resize((100,100)).getcolors(10001) or [])
-              assert colors>=12,("blank-content",tag,colors)
-              return colors
-          def run(browser,dpr,lang,rep):
-              rec={"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","errors":[],"console":[],"egress":[],"missing":[],"phases":[]}
-              ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
-              phase={"name":"initial"}
-              def guard(route):
-                  u=urlsplit(route.request.url)
-                  if u.scheme=="blob" and urlsplit(u.path).scheme+"://"+urlsplit(u.path).netloc==origin and route.request.method=="GET":
-                      route.continue_();return
-                  if u.scheme+"://"+u.netloc!=origin or route.request.method not in ("GET","HEAD") or u.path.startswith(("/api","/auth")):
-                      rec["egress"].append(u.path);route.abort();return
-                  p=(root/(u.path.lstrip("/") or "index.html")).resolve()
-                  if not p.is_relative_to(root.resolve()) or not p.is_file():
-                      rec["missing"].append(u.path);route.fulfill(status=404,headers=headers,body="Not found");return
-                  mime="application/wasm" if p.suffix==".wasm" else mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=p.read_bytes())
-              ctx.route("**/*",guard)
-              page=ctx.new_page()
-              page.on("pageerror",lambda e:rec["errors"].append({"phase":phase["name"],"message":str(e),"stack":str(getattr(e,"stack",""))[:2500]}))
-              def console(msg):
-                  if msg.type in ("error","warning"):
-                      rec["console"].append({"phase":phase["name"],"type":msg.type,"text":msg.text[:1600]})
-                  low=msg.text.lower()
-                  if any(x in low for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
-                      rec["errors"].append({"phase":phase["name"],"message":msg.text[:1600]})
-              page.on("console",console)
-              tag=f"r10-stress-{lang}-dpr{dpr}-{rep}"
+          def change(old,new):
+              global s
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          if os.environ["R11_VARIANT"]!="r8":
+              change('assert "assets/images/iamina_logo_horizontal.png" in s["logos"],s','assert "p8-dashboard-brand-path" in s["keys"] and "p8-dashboard-brand-path" in s["boxes"],s')
+          change('def run_case(browser, name, url, locale, fn):','def run_case_inner(browser, name, url, locale, fn):\n    started=time.monotonic()')
+          change('page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))','page.on("pageerror",lambda exc:errors.append({"message":str(exc)[:1500],"repr":repr(exc)[:1500],"stack":str(getattr(exc,"stack",""))[:3000]}))\n    page.on("crash",lambda _:errors.append({"event":"page-crash"}))')
+          change('record.update(external=external,errors=errors,requests=requests,denied=denied,console=console,font_errors=font_errors,missing=missing)','record.update(external=external,errors=errors,requests=requests,denied=denied,console=console,font_errors=font_errors,missing=missing,elapsed_ms=round((time.monotonic()-started)*1000,2))')
+          change('record["error"]=str(exc)[:1500]','record["error"]=str(exc)[:1500]\n        with contextlib.suppress(Exception):\n            record["failure_state"]=state(page)')
+          change('try:\n    with sync_playwright() as pw:\n        browser=getattr(pw,engine).launch(headless=True)','''def run_case(browser,*args):
+              if os.environ["R11_LIFETIME"]=="shared":
+                  return run_case_inner(browser,*args)
+              fresh=pw.webkit.launch(headless=True)
               try:
-                  phase["name"]="cold"
-                  page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded")
-                  rec["logos"]=[]
-                  for cycle in range(3):
-                      phase["name"]=f"dashboard-{cycle}"
-                      ready(page,lang,"dashboard","/dashboard")
-                      for path,screen in (("/journal","journal"),("/summary","reports"),("/settings","settings"),("/dashboard","dashboard")):
-                          phase["name"]=f"cycle{cycle}-{path}"
-                          x,y,w,h=state(page)["boxes"]["mobile-nav-"+path]
-                          t0=time.perf_counter()
-                          page.touchscreen.tap(x+w/2,y+h/2)
-                          ready(page,lang,screen,path)
-                          timings.append({"locale":lang,"dpr":dpr,"path":path,"ms":round((time.perf_counter()-t0)*1000,2)})
-                      for width,height,label in ((844,390,"landscape"),(390,844,"portrait")):
-                          phase["name"]=f"cycle{cycle}-{label}"
-                          page.set_viewport_size({"width":width,"height":height})
-                          ready(page,lang,"dashboard","/dashboard")
-                          page.wait_for_timeout(500)
-                          snap(page,tag+f"-{cycle}-{label}")
-                          if label=="portrait":
-                              rec["logos"].append(brand(page,lang,tag+f"-{cycle}-{label}"))
-                      phase["name"]=f"reload-{cycle}"
-                      page.reload(wait_until="domcontentloaded")
-                      ready(page,lang,"dashboard","/dashboard")
-                      page.wait_for_timeout(700)
-                      snap(page,tag+f"-reload-{cycle}")
-                      rec["logos"].append(brand(page,lang,tag+f"-reload-{cycle}"))
-                      assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
-                      assert not rec["errors"] and not rec["egress"] and not rec["missing"],rec
-                      rec["phases"].append(cycle)
-                  rec["status"]="PASS"
-              except Exception as exc:
-                  rec["failure"]=str(exc)[:4000]
-                  with contextlib.suppress(Exception):
-                      page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
+                  return run_case_inner(fresh,*args)
               finally:
-                  results.append(rec)
-                  (proof/"r10-stress.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-                  print("R10_STRESS_SAMPLE",json.dumps(rec,ensure_ascii=False),flush=True)
-                  ctx.close()
-          with sync_playwright() as p:
-              for rep in range(2):
-                  for dpr in (1,3):
-                      for lang in ("fr","ar"):
-                          browser=p.webkit.launch(headless=True)
-                          try:
-                              run(browser,dpr,lang,rep)
-                          finally:
-                              browser.close()
-          values=sorted(t["ms"] for t in timings)
-          import math
-          metrics={"measurement":"tap to expected screen state plus two animation frames, host wall clock","samples":timings,"n":len(values),"p50_ms":round(statistics.median(values),2) if values else None,"p95_ms":values[math.ceil(.95*len(values))-1] if values else None,"target_ms":300}
-          (proof/"r10-navigation-timing.json").write_text(json.dumps(metrics,indent=2))
-          print("R10_NAV_TIMING",json.dumps({k:v for k,v in metrics.items() if k!="samples"}),flush=True)
-          assert len(results)==8 and all(r["status"]=="PASS" and len(r["phases"])==3 and len(r["logos"])==6 for r in results), "R10 stress failed; preserve evidence"
-          assert len(values)==96
-          print("R10_STRESS_PASS",8,"sessions",24,"reloads",48,"viewport changes",96,"navigation transitions",flush=True)
+                  fresh.close()
+
+          try:
+              with sync_playwright() as pw:
+                  browser=getattr(pw,engine).launch(headless=True) if os.environ["R11_LIFETIME"]=="shared" else None'''.replace("\n          ","\n"))
+          change('        browser.close()','        if browser is not None: browser.close()')
+          # Preserve the original 26 scenarios and assertions, including D9 persistence/reset.
+          p.write_text(s)
+          compile(s,str(p),"exec")
           PY
-      - name: Package attested static candidate (artifact only)
-        if: success() && matrix.engine == 'chromium'
+      - name: Execute unchanged scenario matrix under isolated simulated HTTPS
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/recette-package/.vercel/output/static"
-          cp -a "$RECETTE_WEB/." "$RUNNER_TEMP/recette-package/.vercel/output/static/"
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          headers=json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
-          out=Path(os.environ["RUNNER_TEMP"])/"recette-package/.vercel/output/config.json"
-          out.write_text(json.dumps({"version":3,"routes":[{"src":"/.*","headers":headers,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}))
-          PY
-          cp "$RECETTE_PROOF/build.sha256" "$RUNNER_TEMP/recette-package/"
-          cp "$RECETTE_PROOF/source.txt" "$RUNNER_TEMP/recette-package/"
-          (cd "$RUNNER_TEMP/recette-package" && tar -czf "$RUNNER_TEMP/recette-hosted-candidate.tar.gz" .)
-          sha256sum "$RUNNER_TEMP/recette-hosted-candidate.tar.gz"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success() && matrix.engine == 'chromium'
-        with:
-          name: recette-r10-static-${{ github.sha }}
-          path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-      - name: Preserve proof only - no deployment
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps webkit
+          python frontend/tool/recette_hosted_probe.py
+      - name: Preserve diagnostic results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: recette-r10-proof-${{ matrix.engine }}-${{ github.sha }}
-          path: ${{ runner.temp }}/recette-proof/
-          if-no-files-found: warn
+          name: r11-${{ matrix.variant }}-${{ matrix.lifetime }}-${{ github.sha }}
+          path: ${{ runner.temp }}/r11-proof/
+          if-no-files-found: error
           retention-days: 14
