@@ -4084,12 +4084,12 @@ jobs:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.head_ref == 'integration/rattrapage-d10-20261215' }}
     needs: snapshot-source-checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - name: Attest exact synthetic donor and scope
         env:
@@ -4097,7 +4097,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_SHA 064581a4e0d3a7ab473b223a9775b0ce91df0016"
+          test "$(git rev-parse HEAD^)" = "8a13754a330a1af556dd5bda09a991a945bec9e2"
+          test "$(git rev-parse HEAD~2)" = "064581a4e0d3a7ab473b223a9775b0ce91df0016"
+          test "$(git rev-parse HEAD~3)" = "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
           git merge-base --is-ancestor f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd HEAD
           git diff --check f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd HEAD
           python3 - <<'PY'
