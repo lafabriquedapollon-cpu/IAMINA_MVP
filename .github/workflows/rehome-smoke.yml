@@ -1321,6 +1321,68 @@ jobs:
             exit 1
           fi
           git diff --exit-code -- pubspec.lock
+      - name: Package protected static builds for local diagnostic only
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/d2-main-control" rev-parse HEAD)" = "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import zipfile
+
+          output = Path(os.environ["RUNNER_TEMP"]) / "d2-local-diagnostic"
+          output.mkdir(exist_ok=False)
+          variants = {
+              "control": (Path(os.environ["GITHUB_WORKSPACE"]) / "d2-main-control/frontend/build/web",
+                          "f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd"),
+              "candidate": (Path("build/web").resolve(), os.environ["EXPECTED_SHA"]),
+          }
+          def digest(path):
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+          manifest = {"purpose": "LOCAL_DIAGNOSTIC_ONLY_NOT_RELEASE_QUALIFIED",
+                      "run_id": os.environ["GITHUB_RUN_ID"],
+                      "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                      "variants": {}}
+          for variant, (root, source_sha) in variants.items():
+              assert (root / "main.dart.js").is_file()
+              assert (root / "index.html").is_file()
+              archive = output / (variant + ".zip")
+              files = {}
+              with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
+                  for file in sorted(root.rglob("*")):
+                      if file.is_symlink():
+                          raise RuntimeError("Unexpected symlink in static build")
+                      if file.is_file():
+                          relative = file.relative_to(root).as_posix()
+                          files[relative] = {"bytes": file.stat().st_size, "sha256": digest(file)}
+                          z.write(file, relative)
+              with zipfile.ZipFile(archive) as z:
+                  assert z.testzip() is None
+              manifest["variants"][variant] = {
+                  "source_sha": source_sha, "archive_sha256": digest(archive),
+                  "main_js_sha256": files["main.dart.js"]["sha256"],
+                  "files": files}
+          (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+          print("D2_LOCAL_DIAGNOSTIC_READY", {k: v["main_js_sha256"] for k, v in manifest["variants"].items()})
+          PY
+      - name: Retain local diagnostic builds (not publication artifacts)
+        if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d2-local-diagnostic-only-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/d2-local-diagnostic/
+          if-no-files-found: error
+          retention-days: 7
       - name: Compare guest startup and navigation against exact published D5
         if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
         env:
