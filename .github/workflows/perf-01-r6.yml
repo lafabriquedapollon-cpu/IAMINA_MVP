@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 R15 exact R12 idle frame and reduced motion diagnosis - NO DEPLOY
+name: IAMINA PERF-01 R16 exact R12 focused font reload diagnostic - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -15,12 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [webkit, chromium]
+        variant: [r12]
     env:
       EXPECTED_SHA: ${{ github.sha }}
-      RECETTE_ENGINE: ${{ matrix.engine }}
+      RECETTE_ENGINE: webkit
       RECETTE_ORIGIN: https://iamina-recette-complete-20261214.vercel.app
-      R15_VARIANT: r12
+      R16_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -37,10 +37,10 @@ jobs:
           for name in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
               assert json.load(open(name))['git']['deploymentEnabled'] is False, name
           PY
-          echo "RECETTE_WEB=$RUNNER_TEMP/r15-web" >> "$GITHUB_ENV"
-          echo "RECETTE_HEADERS=$RUNNER_TEMP/r15-headers.json" >> "$GITHUB_ENV"
-          echo "RECETTE_PROOF=$RUNNER_TEMP/r15-proof" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/r15-proof"
+          echo "RECETTE_WEB=$RUNNER_TEMP/r16-web" >> "$GITHUB_ENV"
+          echo "RECETTE_HEADERS=$RUNNER_TEMP/r16-headers.json" >> "$GITHUB_ENV"
+          echo "RECETTE_PROOF=$RUNNER_TEMP/r16-proof" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/r16-proof"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -87,7 +87,7 @@ jobs:
               headers=json.loads(data[".vercel/output/config.json"])["routes"][0]["headers"]
               assert headers["cache-control"]=="no-store" and "worker-src 'none'" in headers["content-security-policy"]
               return assets,headers,sha(tar)
-          v=os.environ["R15_VARIANT"]
+          v=os.environ["R16_VARIANT"]
           baseline,bheaders,btar=read("r8")
           assets,headers,tarsha=(baseline,bheaders,btar) if v=="r8" else read(v)
           assert set(assets)==set(baseline) and headers==bheaders
@@ -104,14 +104,14 @@ jobs:
           pathlib.Path(os.environ["RECETTE_HEADERS"]).write_text(json.dumps(headers))
           receipt={"variant":v,"source":variants[v][2],"artifact":variants[v][0],"zip_sha256":variants[v][1],"tar_sha256":tarsha,"js":variants[v][3],"delta":delta,"files":len(assets)}
           (proof/"attestation.json").write_text(json.dumps(receipt,indent=2))
-          print("R15_EXACT_ARTIFACT",json.dumps(receipt),flush=True)
+          print("R16_EXACT_ARTIFACT",json.dumps(receipt),flush=True)
           PY
       - name: Install pinned browser tooling
         run: |
           set -euo pipefail
           python -m pip install playwright==1.55.0 Pillow==11.3.0
-          python -m playwright install --with-deps "$RECETTE_ENGINE"
-      - name: Profile idle frames and motion preference on exact R12
+          python -m playwright install --with-deps webkit
+      - name: Complete stress and profile without visual early abort
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -127,8 +127,10 @@ jobs:
           results=[]
           timings=[]
           references={}
-          variant=os.environ["R15_VARIANT"]
-          engine=os.environ["RECETTE_ENGINE"]
+          variant=os.environ["R16_VARIANT"]
+          font_key="/assets/assets/fonts/d9_local/emoji0.woff2"
+          font_digest="928e12b560823ba9fe0de01abbdbf35c40fb4c4f27700d4b27b884240df84e1a"
+          assert hashlib.sha256((root/font_key.lstrip("/")).read_bytes()).hexdigest()==font_digest
           asset_path="/assets/assets/images/iamina_logo_horizontal.png"
           png=(root/asset_path.lstrip("/")).read_bytes()
           logo=Image.open(root/"assets/assets/images/iamina_logo_horizontal.png").convert("RGBA")
@@ -141,7 +143,7 @@ jobs:
               crop=im.crop((left,top,left+w,top+h)).convert("RGB")
               return {(i%w,i//w) for i,p in enumerate(crop.getdata()) if dark(p)}
           def native_reference(pw,dpr,lang):
-              browser=getattr(pw,engine).launch(headless=True)
+              browser=pw.webkit.launch(headless=True)
               ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA")
               blocked=[]
               left=20 if lang=="fr" else 172
@@ -210,11 +212,7 @@ jobs:
               assert s["locale"]==lang and s["route"]==path and s["syntheticDb"],s
               assert not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
               return s
-          def profiled_tap(page,lang,dpr,rep,cycle,path,screen,x,y,motion):
-              page.wait_for_timeout(1000)
-              idle=page.evaluate("""() => new Promise(resolve=>{ const start=performance.now(); const frames=[]; const next=()=>{frames.push(performance.now()); if(frames.length===6) resolve({start,frames}); else requestAnimationFrame(next);}; requestAnimationFrame(next); })""")
-              idle_pairs=[idle["frames"][j+2]-idle["frames"][j] for j in range(4)]
-              idle_from_request=idle["frames"][1]-idle["start"]
+          def profiled_tap(page,lang,dpr,rep,cycle,path,screen,x,y):
               page.evaluate("""() => {
                 const rec={arm:performance.now(),events:{},poll:[],matched:null};
                 const listener=e=>{if(rec.events[e.type]===undefined)rec.events[e.type]=performance.now();};
@@ -250,7 +248,7 @@ jobs:
               assert s["locale"]==lang and s["route"]==path and screen in s["screens"] and s["syntheticDb"],s
               assert not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
               first=min((v for k,v in marks["events"].items() if k in ("pointerdown","touchstart","pointerup","touchend","click")),default=None)
-              return {"engine":engine,"motion":motion,"idle_two_raf_ms":round(statistics.median(idle_pairs),2),"idle_request_two_raf_ms":round(idle_from_request,2),"idle_intervals_ms":idle_pairs,"locale":lang,"dpr":dpr,"rep":rep,"cycle":cycle,"path":path,"ms":round((validated-start)*1000,2),
+              return {"locale":lang,"dpr":dpr,"rep":rep,"cycle":cycle,"path":path,"ms":round((validated-start)*1000,2),
                       "tap_host_ms":round((tap_return-start)*1000,2),"wait_host_ms":round((observed-tap_return)*1000,2),"raf_host_ms":round((framed-observed)*1000,2),"validation_host_ms":round((validated-framed)*1000,2),
                       "browser_input_to_observed_ms":round(marks["matched"]-first,2) if first is not None else None,"browser_input_to_two_raf_ms":round(marks["frames"]-first,2) if first is not None else None,
                       "browser_witness_sum_ms":round(sum(marks["poll"]),2),"browser_witness_max_ms":round(max(marks["poll"]),2),"poll_count":len(marks["poll"]),"browser_marks":marks}
@@ -261,9 +259,9 @@ jobs:
               colors=len(im.crop((int(w*.08),int(h*.22),int(w*.92),int(h*.78))).resize((100,100)).getcolors(10001) or [])
               assert colors>=12,("blank-content",tag,colors)
               return colors
-          def run(browser,dpr,lang,rep,motion):
-              rec={"engine":engine,"motion":motion,"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","errors":[],"console":[],"egress":[],"missing":[],"phases":[]}
-              ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow",reduced_motion=motion)
+          def run(browser,dpr,lang,rep):
+              rec={"dpr":dpr,"locale":lang,"rep":rep,"status":"FAIL","errors":[],"console":[],"egress":[],"missing":[],"phases":[],"font_responses":[],"font_request_failures":[]}
+              ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=dpr,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
               phase={"name":"initial"}
               def guard(route):
                   u=urlsplit(route.request.url)
@@ -275,11 +273,17 @@ jobs:
                   if not p.is_relative_to(root.resolve()) or not p.is_file():
                       rec["missing"].append(u.path);route.fulfill(status=404,headers=headers,body="Not found");return
                   mime="application/wasm" if p.suffix==".wasm" else mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=p.read_bytes())
+                  body=p.read_bytes()
+                  if u.path==font_key:
+                      digest=hashlib.sha256(body).hexdigest()
+                      assert digest==font_digest
+                      rec["font_responses"].append({"phase":phase["name"],"status":200,"mime":mime,"size":len(body),"sha256":digest})
+                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=body)
               ctx.route("**/*",guard)
               page=ctx.new_page()
               page.on("pageerror",lambda e:rec["errors"].append({"phase":phase["name"],"message":str(e),"stack":str(getattr(e,"stack",""))[:2500]}))
               page.on("crash",lambda _:rec["errors"].append({"phase":phase["name"],"event":"page-crash"}))
+              page.on("requestfailed",lambda req:rec["font_request_failures"].append({"phase":phase["name"],"url":req.url,"failure":req.failure}) if urlsplit(req.url).path==font_key else None)
               def console(msg):
                   if msg.type in ("error","warning"):
                       rec["console"].append({"phase":phase["name"],"type":msg.type,"text":msg.text[:1600]})
@@ -287,19 +291,18 @@ jobs:
                   if any(x in low for x in ("out of bounds memory access","canvaskit threw an exception","failed to load font","fonts.gstatic.com")):
                       rec["errors"].append({"phase":phase["name"],"message":msg.text[:1600]})
               page.on("console",console)
-              tag=f"r15-{engine}-{motion}-{lang}-dpr{dpr}-{rep}"
+              tag=f"r16-stress-{lang}-dpr{dpr}-{rep}"
               try:
                   phase["name"]="cold"
                   page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded")
-                  assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")== (motion=="reduce")
                   rec["logos"]=[]
-                  for cycle in range(1):
+                  for cycle in range(3):
                       phase["name"]=f"dashboard-{cycle}"
                       ready(page,lang,"dashboard","/dashboard")
                       for path,screen in (("/journal","journal"),("/summary","reports"),("/settings","settings"),("/dashboard","dashboard")):
                           phase["name"]=f"cycle{cycle}-{path}"
                           x,y,w,h=state(page)["boxes"]["mobile-nav-"+path]
-                          timings.append(profiled_tap(page,lang,dpr,rep,cycle,path,screen,x+w/2,y+h/2,motion))
+                          timings.append(profiled_tap(page,lang,dpr,rep,cycle,path,screen,x+w/2,y+h/2))
                       for width,height,label in ((844,390,"landscape"),(390,844,"portrait")):
                           phase["name"]=f"cycle{cycle}-{label}"
                           page.set_viewport_size({"width":width,"height":height})
@@ -324,50 +327,43 @@ jobs:
                       page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
               finally:
                   results.append(rec)
-                  (proof/"r15-stress.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
+                  (proof/"r16-stress.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
                   print("R13_STRESS_SAMPLE",json.dumps(rec,ensure_ascii=False),flush=True)
                   ctx.close()
           with sync_playwright() as p:
-              if variant=="r12":
-                  for dpr in (1,3):
-                      for lang in ("fr","ar"):
-                          references[(dpr,lang)]=native_reference(p,dpr,lang)
-              for dpr in (1,3):
-                  for lang in ("fr","ar"):
-                      modes=("no-preference","reduce") if (dpr==1)==(lang=="fr") else ("reduce","no-preference")
-                      for motion in modes:
-                          browser=getattr(p,engine).launch(headless=True)
-                          try:
-                              run(browser,dpr,lang,0,motion)
-                          finally:
-                              browser.close()
+              references[(3,"fr")]=native_reference(p,3,"fr")
+              for rep in range(4):
+                  browser=p.webkit.launch(headless=True)
+                  try:
+                      run(browser,3,"fr",rep)
+                  finally:
+                      browser.close()
           import math
           def stats(rows,key):
               v=sorted(t[key] for t in rows if t.get(key) is not None)
               return {"n":len(v),"p50_ms":round(statistics.median(v),2) if v else None,"p95_ms":v[math.ceil(.95*len(v))-1] if v else None}
-          keys=("ms","idle_two_raf_ms","idle_request_two_raf_ms","tap_host_ms","wait_host_ms","raf_host_ms","validation_host_ms","browser_input_to_observed_ms","browser_input_to_two_raf_ms","browser_witness_sum_ms","browser_witness_max_ms")
+          keys=("ms","tap_host_ms","wait_host_ms","raf_host_ms","validation_host_ms","browser_input_to_observed_ms","browser_input_to_two_raf_ms","browser_witness_sum_ms","browser_witness_max_ms")
           metrics={"measurement":"host tap to validated route + two RAF; browser input to witness/RAF separately; synthetic headless, not physical phone","variant":variant,"samples":timings,"target_ms":300,"overall":{k:stats(timings,k) for k in keys},
                    "by_dpr":{str(d):{k:stats([t for t in timings if t["dpr"]==d],k) for k in keys} for d in (1,3)},
                    "by_route":{p:{k:stats([t for t in timings if t["path"]==p],k) for k in keys} for p in ("/journal","/summary","/settings","/dashboard")}}
-          metrics["by_motion_dpr"]={f"{m}-dpr{d}":{k:stats([t for t in timings if t["motion"]==m and t["dpr"]==d],k) for k in keys} for m in ("no-preference","reduce") for d in (1,3)}
-          metrics["engine"]=engine
-          (proof/"r15-navigation-timing.json").write_text(json.dumps(metrics,indent=2))
+          (proof/"r16-navigation-timing.json").write_text(json.dumps(metrics,indent=2))
           logos=[l for r in results for l in r.get("logos",[])]
-          stability=len(results)==8 and all(r["status"]=="PASS" and len(r["phases"])==1 and len(r["logos"])==2 for r in results) and len(timings)==32
-          summary={"variant":variant,"engine":engine,"diagnostic_only":True,"full_stress_qualification":False,"diagnostic_sessions_pass":stability,"sessions_pass":sum(r["status"]=="PASS" for r in results),"cycles":sum(len(r["phases"]) for r in results),"transitions":len(timings),"visual_checks":len(logos),
+          stability=len(results)==4 and all(r["status"]=="PASS" and len(r["phases"])==3 and len(r["logos"])==6 for r in results) and len(timings)==48
+          summary={"variant":variant,"diagnostic_only":True,"full_stress_qualification":False,"focused_stability_pass":stability,"font_responses":sum(len(r["font_responses"]) for r in results),"font_request_failures":sum(len(r["font_request_failures"]) for r in results),"sessions_pass":sum(r["status"]=="PASS" for r in results),"cycles":sum(len(r["phases"]) for r in results),"transitions":len(timings),"visual_checks":len(logos),
                    "legacy_pass":sum(l["legacy_pass"] for l in logos),"native_pass":sum(l.get("native_pass",False) for l in logos),"dom_pass":sum(l.get("dom_pass",False) for l in logos),
-                   "performance_target_met":False,"diagnostic_host_p95_under_300":len(timings)==32 and metrics["overall"]["ms"]["p95_ms"]<=300,"historical_visual_gate_preserved":True}
+                   "performance_target_met":False,"historical_visual_gate_preserved":True}
           (proof/"summary.json").write_text(json.dumps(summary,indent=2))
-          print("R15_SUMMARY",json.dumps(summary),flush=True)
-          print("R15_TIMING",json.dumps({k:v for k,v in metrics.items() if k!="samples"}),flush=True)
-          assert stability,"R15 focused diagnostic incomplete; preserve all evidence"
-          # This diagnostic does not requalify the existing RED visual or latency gates.
+          print("R16_SUMMARY",json.dumps(summary),flush=True)
+          print("R16_TIMING",json.dumps({k:v for k,v in metrics.items() if k!="samples"}),flush=True)
+          assert stability,"R16 focused font reload failed; preserve evidence"
+          assert summary["font_responses"]>0 and summary["font_request_failures"]==0,"R16 font transport witness incomplete"
+          # Historical visual, performance and full-stress gates remain open.
           PY
       - name: Preserve evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: r15-${{ matrix.engine }}-${{ github.sha }}
-          path: ${{ runner.temp }}/r15-proof/
+          name: r16-${{ matrix.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/r16-proof/
           if-no-files-found: error
           retention-days: 14
