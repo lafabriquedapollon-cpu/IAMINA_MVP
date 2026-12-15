@@ -1,0 +1,34 @@
+{
+  "version": "p0-mena4-media-collection-20261215-v1",
+  "source_head": "3d2ce768e9392e4c5e1e59bf917867a0e20e9781",
+  "status": "COLLECTION_PLAN_ONLY_NO_MEDIA_OR_CONSENT",
+  "plan_sha256": "02a8dadc1d50cf2239f5253c965c76e319247b48b7e6d3937cf7b8c1e829dd35",
+  "planned_counts": {
+    "meal_vision": 300,
+    "stt": 150
+  },
+  "audio_locale_counts": {
+    "ar": 25,
+    "ar-MA": 25,
+    "ar-MA-Latn": 25,
+    "en": 25,
+    "fr": 25,
+    "mixed": 25
+  },
+  "photo_family_count": 15,
+  "audio_script_family_count": 30,
+  "canonical_audio_smoke_slots": 12,
+  "acquired_counts": {
+    "meal_vision": 0,
+    "stt": 0
+  },
+  "reviewed_counts": {
+    "meal_vision": 0,
+    "stt": 0
+  },
+  "qualification_eligible": false,
+  "review_policy": "Independent native/clinical review pending. Public scripts are development material, not private independent holdout.",
+  "privacy_policy": "No patients; consenting adult test speakers or separately labelled synthetic TTS; private consent and raw media; no recording of real clinical events, personal identifiers or bystanders; honor deletion and revocation.",
+  "capture_policy": "Use independent scenes and renditions; derivatives grouped by parent, never counted as independent. Capture actual weight, device, noise and consent evidence, never fabricate.",
+  "partition_policy": "Group by scene, script, speaker and derivatives; reserve independent private holdout before model tuning. Do not send references or gold to provider."
+}
