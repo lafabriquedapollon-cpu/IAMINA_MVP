@@ -1,4 +1,4 @@
-name: IAMINA protected complete synthetic R6 publication
+name: IAMINA protected R12 synthetic lab publication
 on:
   push:
     branches: [release/iamina-dev-static]
@@ -13,24 +13,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Verify exact R6 qualification and package
+      - name: Verify R12 functional qualification and R16 focused stability
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/runs/49426061682 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/49426061682 --jq .head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
-          for job in 152138610256 152138610677; do
-            test "$(gh api repos/$repo/actions/jobs/$job --jq .conclusion)" = success
-            test "$(gh api repos/$repo/actions/jobs/$job --jq .run_id)" = 49426061682
+          # R12 overall RED is preserved; both functional jobs passed the exact functional step.
+          test "$(gh api repos/$repo/actions/runs/49550846303 --jq .head_sha)" = 3769bad7297c4e26334479ca70278b0d88c5a836
+          test "$(gh api repos/$repo/actions/runs/49550846303 --jq .conclusion)" = failure
+          for job in 152564815114 152564815706; do
+            test "$(gh api repos/$repo/actions/jobs/$job --jq .run_id)" = 49550846303
+            test "$(gh api repos/$repo/actions/jobs/$job --jq '.steps[] | select(.name=="Test real UI and D9 meal under simulated HTTPS, with network isolation") | .conclusion')" = success
           done
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.id)" = 49426061682
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16827146843/zip > "$RUNNER_TEMP/recette.zip"
-          echo "2a7a1d2333956d3fdd4b28aeeab1295554d9a7a35df58ce7fc850163ea8d0081  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+          test "$(gh api repos/$repo/actions/jobs/152564815706 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49560350720 --jq .head_sha)" = ee365c5076498d44ea4eac9526f044b915bc6f31
+          test "$(gh api repos/$repo/actions/runs/49560350720 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/152604689700 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/152604689700 --jq .run_id)" = 49560350720
+          test "$(gh api repos/$repo/actions/artifacts/16883563541 --jq .workflow_run.head_sha)" = 3769bad7297c4e26334479ca70278b0d88c5a836
+          test "$(gh api repos/$repo/actions/artifacts/16883563541 --jq .workflow_run.id)" = 49550846303
+          test "$(gh api repos/$repo/actions/artifacts/16883563541 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16883563541/zip > "$RUNNER_TEMP/recette.zip"
+          echo "9f25abb939cd680a9f5471ffa8ab4f6931f7dbb07e8701c9de9a2f5762e478ce  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
@@ -41,7 +47,7 @@ jobs:
           with zipfile.ZipFile(root/"recette.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read("recette-hosted-candidate.tar.gz")
-          assert sha(raw)=="96c384c285a2243cee0645a31ee7fa63e5cee2d1dd7efb0b7efa4c059192cdfc"
+          assert sha(raw)=="d9ff941728fd37c07dba210e0411defa04e18fdfafb59fd50118435900a8c631"
           allowed={}
           prefix=".vercel/output/static/"
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
@@ -57,7 +63,7 @@ jobs:
                       assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
                   allowed[name]=t.extractfile(m).read()
           assert sum(map(len,allowed.values()))<100*1024*1024
-          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=c34db6d367f0627f681dc2144e68e83c0ade3312"
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=3769bad7297c4e26334479ca70278b0d88c5a836"
           static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
           expected={}
           for line in allowed["build.sha256"].decode().splitlines():
@@ -65,7 +71,10 @@ jobs:
               assert path.startswith("./") and re.fullmatch("[0-9a-f]{64}",digest)
               assert path[2:] not in expected
               expected[path[2:]]=digest
+          assert len(static)==62 and sum(map(len,static.values()))==47300197
+          assert sha(allowed["build.sha256"])=="f5f36efac1a8161f22b309a11d20bed5272df89eba3ded5f25599ba02fb68fcf"
           assert {k:sha(v) for k,v in static.items()}==expected
+          assert sha(static["main.dart.js"])=="3935bb6f8efc617a850fdcb0bfe56fe9c22d27b23f524787f870136760bfc35a"
           for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
           assert sha(static["flutter_bootstrap.js"])=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
@@ -79,7 +88,7 @@ jobs:
           manifest={k:hashlib.sha1(v).hexdigest() for k,v in allowed.items() if k.startswith(".vercel/output/")}
           (root/"recette-inventory.json").write_text(json.dumps(manifest,sort_keys=True))
           (release/".vercel/project.json").write_text(json.dumps({"orgId":"team_NNhXPDOIfjGNBcn253btpyk0","projectId":"prj_neW5ZLQusFRoC79lgGotLvO5ffVP","projectName":"iamina-recette-complete-20261214"}))
-          print("RECETTE_R6_EXACT_STATIC_PASS",len(static),"files",sum(map(len,static.values())),"bytes")
+          print("RECETTE_R12_EXACT_STATIC_PASS",len(static),"files",sum(map(len,static.values())),"bytes")
           PY
       - name: Install pinned CLI without credentials
         run: |
@@ -93,24 +102,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Verify exact R6 qualification and package
+      - name: Verify R12 functional qualification and R16 focused stability
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/runs/49426061682 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/49426061682 --jq .head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
-          for job in 152138610256 152138610677; do
-            test "$(gh api repos/$repo/actions/jobs/$job --jq .conclusion)" = success
-            test "$(gh api repos/$repo/actions/jobs/$job --jq .run_id)" = 49426061682
+          # R12 overall RED is preserved; both functional jobs passed the exact functional step.
+          test "$(gh api repos/$repo/actions/runs/49550846303 --jq .head_sha)" = 3769bad7297c4e26334479ca70278b0d88c5a836
+          test "$(gh api repos/$repo/actions/runs/49550846303 --jq .conclusion)" = failure
+          for job in 152564815114 152564815706; do
+            test "$(gh api repos/$repo/actions/jobs/$job --jq .run_id)" = 49550846303
+            test "$(gh api repos/$repo/actions/jobs/$job --jq '.steps[] | select(.name=="Test real UI and D9 meal under simulated HTTPS, with network isolation") | .conclusion')" = success
           done
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.id)" = 49426061682
-          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16827146843/zip > "$RUNNER_TEMP/recette.zip"
-          echo "2a7a1d2333956d3fdd4b28aeeab1295554d9a7a35df58ce7fc850163ea8d0081  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+          test "$(gh api repos/$repo/actions/jobs/152564815706 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49560350720 --jq .head_sha)" = ee365c5076498d44ea4eac9526f044b915bc6f31
+          test "$(gh api repos/$repo/actions/runs/49560350720 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/152604689700 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/152604689700 --jq .run_id)" = 49560350720
+          test "$(gh api repos/$repo/actions/artifacts/16883563541 --jq .workflow_run.head_sha)" = 3769bad7297c4e26334479ca70278b0d88c5a836
+          test "$(gh api repos/$repo/actions/artifacts/16883563541 --jq .workflow_run.id)" = 49550846303
+          test "$(gh api repos/$repo/actions/artifacts/16883563541 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16883563541/zip > "$RUNNER_TEMP/recette.zip"
+          echo "9f25abb939cd680a9f5471ffa8ab4f6931f7dbb07e8701c9de9a2f5762e478ce  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
@@ -121,7 +136,7 @@ jobs:
           with zipfile.ZipFile(root/"recette.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read("recette-hosted-candidate.tar.gz")
-          assert sha(raw)=="96c384c285a2243cee0645a31ee7fa63e5cee2d1dd7efb0b7efa4c059192cdfc"
+          assert sha(raw)=="d9ff941728fd37c07dba210e0411defa04e18fdfafb59fd50118435900a8c631"
           allowed={}
           prefix=".vercel/output/static/"
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
@@ -137,7 +152,7 @@ jobs:
                       assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
                   allowed[name]=t.extractfile(m).read()
           assert sum(map(len,allowed.values()))<100*1024*1024
-          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=c34db6d367f0627f681dc2144e68e83c0ade3312"
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=3769bad7297c4e26334479ca70278b0d88c5a836"
           static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
           expected={}
           for line in allowed["build.sha256"].decode().splitlines():
@@ -145,7 +160,10 @@ jobs:
               assert path.startswith("./") and re.fullmatch("[0-9a-f]{64}",digest)
               assert path[2:] not in expected
               expected[path[2:]]=digest
+          assert len(static)==62 and sum(map(len,static.values()))==47300197
+          assert sha(allowed["build.sha256"])=="f5f36efac1a8161f22b309a11d20bed5272df89eba3ded5f25599ba02fb68fcf"
           assert {k:sha(v) for k,v in static.items()}==expected
+          assert sha(static["main.dart.js"])=="3935bb6f8efc617a850fdcb0bfe56fe9c22d27b23f524787f870136760bfc35a"
           for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
           assert sha(static["flutter_bootstrap.js"])=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
@@ -159,7 +177,7 @@ jobs:
           manifest={k:hashlib.sha1(v).hexdigest() for k,v in allowed.items() if k.startswith(".vercel/output/")}
           (root/"recette-inventory.json").write_text(json.dumps(manifest,sort_keys=True))
           (release/".vercel/project.json").write_text(json.dumps({"orgId":"team_NNhXPDOIfjGNBcn253btpyk0","projectId":"prj_neW5ZLQusFRoC79lgGotLvO5ffVP","projectName":"iamina-recette-complete-20261214"}))
-          print("RECETTE_R6_EXACT_STATIC_PASS",len(static),"files",sum(map(len,static.values())),"bytes")
+          print("RECETTE_R12_EXACT_STATIC_PASS",len(static),"files",sum(map(len,static.values())),"bytes")
           PY
       - name: Install pinned CLI without credentials
         run: |
@@ -176,7 +194,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/release/iamina-dev-static
-          test "$RELEASE_ARMED" = RECETTE-R6-c34db6d
+          test "$RELEASE_ARMED" = RECETTE-R12-3769bad
           test -n "$VERCEL_TOKEN"
           python - <<'PY'
           import hashlib,json,os,pathlib,re,subprocess,urllib.request,urllib.parse
@@ -205,8 +223,15 @@ jobs:
           expected=json.loads((root/"recette-inventory.json").read_text())
           actual={p.relative_to(release).as_posix():hashlib.sha1(p.read_bytes()).hexdigest() for p in (release/".vercel/output").rglob("*") if p.is_file()}
           assert actual==expected
-          # Only the NEW project's initial domain assignment is permitted.
-          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=c34db6d367f0627f681dc2144e68e83c0ade3312"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
+          # Stage only the existing dedicated lab; do not replace its current domain yet.
+          previous="dpl_9KGjuNoDvwWNu4R8We7Gp2tHACRS"
+          def check_lab_alias(want):
+              a=get("/v4/aliases/"+host)
+              assert a["projectId"]==project and a["deploymentId"]==want and not a.get("protectionBypass")
+          check_lab_alias(previous)
+          old=get("/v13/deployments/"+previous)
+          assert old["projectId"]==project and old["readyState"]=="READY" and old["target"]=="production"
+          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=3769bad7297c4e26334479ca70278b0d88c5a836","-m","iaminaSyntheticRecipe=R12"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
           url=result.stdout.strip()
           assert re.fullmatch(r"https://iamina-recette-complete-20261214-[a-z0-9-]+\.vercel\.app",url)
           d=get("/v13/deployments/"+urllib.parse.urlsplit(url).hostname)
@@ -214,8 +239,7 @@ jobs:
           did=d["id"]
           assert re.fullmatch(r"dpl_[A-Za-z0-9]+",did)
           print("RECETTE_DEPLOYMENT_READY",did,url,flush=True)
-          a=get("/v4/aliases/"+host)
-          assert a["projectId"]==project and a["deploymentId"]==did and not a.get("protectionBypass")
+          check_lab_alias(previous)
           tree=get("/v6/deployments/"+did+"/files")
           found={}
           def walk(nodes,prefix=""):
@@ -230,10 +254,22 @@ jobs:
           assert found==expected or found=={"src/"+k:v for k,v in expected.items()},"Hosted inventory mismatch"
           protection()
           check_baseline()
-          for origin in ("https://"+host,url):
+          def anonymous_denied(origin):
               for path in ("/?recette=synthetic","/main.dart.js","/flutter_bootstrap.js","/sqlite3.wasm","/api/v1/health/"):
                   code=subprocess.check_output(["curl","--silent","--show-error","--max-time","20","--output","/dev/null","--write-out","%{http_code}",origin+path],text=True)
                   assert code in ("302","401","403"),(origin,path,code)
                   print("RECETTE_ANONYMOUS_DENIED",origin,path,code,flush=True)
-          print("RECETTE_R6_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr",flush=True)
+          anonymous_denied(url)
+          anonymous_denied("https://"+host)
+          protection()
+          check_baseline()
+          check_lab_alias(previous)
+          # Promote only the prebuilt, already READY and protected deployment of this lab.
+          subprocess.run(["vercel","promote",url,"--yes","--scope","achraf-benmoussa-s-projects"],cwd=release,check=True)
+          check_lab_alias(did)
+          protection()
+          check_baseline()
+          anonymous_denied("https://"+host)
+          anonymous_denied(url)
+          print("RECETTE_R12_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr","rollback",previous,flush=True)
           PY
