@@ -1,0 +1,163 @@
+name: D11-02 Pulper isolated PostgreSQL Redis qualification
+on:
+  push:
+    branches: [qualification/d11-02-pulper-pg-20261215]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d11_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: d11-ci-fixture-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d11_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: d11-ci-synthetic-not-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest exact baseline and no-deploy delta
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = 'qualification/d11-02-pulper-pg-20261215'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 'f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml qualification/d11/candidate.zip) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test ! -e .env
+          test ! -e backend/.env
+          test "$(git rev-parse HEAD:backend/diabetes/api/v1/documents.py)" = 71406768ffccf6e30679523b0ec154ffa0dce2cd
+          test "$(git rev-parse HEAD:backend/diabetes/services/documents/store.py)" = b7e5fa997b4c264005c093902c7c62c19a1c15fd
+          test "$(git rev-parse HEAD:backend/diabetes/services/documents/pulper.py)" = 5e7f2c8929d64e0ad1b394ea4262d82c1279e348
+          test "$(git rev-parse HEAD:backend/diabetes/services/documents/extractors/spreadsheet.py)" = 4242e27af2ce8b87728ef2b92b75ffba1db28e17
+          printf '%s  %s\n' 6dc9ac5a99ab4fd16f0224a54e6d3afce67993f8c549fcb2f8e99abc564bca24 qualification/d11/candidate.zip | sha256sum -c -
+          python3 - <<'PY'
+          import json
+          for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
+              assert json.load(open(p))['git']['deploymentEnabled'] is False
+          PY
+          echo "SOURCE_SHA=$GITHUB_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install repository dependencies
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt 'reportlab>=4.2,<5' xlwt==1.3.0
+          python -m pip check
+      - name: Verify actual PostgreSQL 16 and Redis
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import django,redis
+          django.setup()
+          from django.db import connection
+          from django.core.cache import cache
+          from django.conf import settings
+          assert connection.vendor=='postgresql'
+          assert connection.settings_dict['HOST']=='127.0.0.1'
+          assert connection.settings_dict['NAME']=='iamina_d11_ci'
+          connection.ensure_connection()
+          assert 160000<=connection.pg_version<170000
+          assert settings.CACHES['default']['LOCATION']=='redis://127.0.0.1:6379/0'
+          assert redis.Redis(host='127.0.0.1',port=6379,db=0).ping()
+          cache.set('d11-ci-probe','ready',timeout=30)
+          assert cache.get('d11-ci-probe')=='ready'
+          assert cache.delete('d11-ci-probe')
+          print('POSTGRES16_REDIS_REAL_PASS')
+          PY
+      - name: Historical Pulper baseline (unmodified)
+        id: baseline
+        continue-on-error: true
+        working-directory: backend
+        run: python -m pytest -q diabetes/tests/test_pulper*.py --tb=short -rA
+      - name: Apply exact candidate only in runner worktree
+        id: prepare
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d11"
+          python -m zipfile -e qualification/d11/candidate.zip "$RUNNER_TEMP/d11"
+          git apply --check "$RUNNER_TEMP/d11/D11-02-extractor.patch"
+          git apply --unidiff-zero --check "$RUNNER_TEMP/d11/D11-02-integration-proposed.patch"
+          git apply "$RUNNER_TEMP/d11/D11-02-extractor.patch"
+          git apply --unidiff-zero "$RUNNER_TEMP/d11/D11-02-integration-proposed.patch"
+          python "$RUNNER_TEMP/d11/harden_confirmation.py" .
+          git diff --check
+          git diff --stat
+          diff -u <(printf '%s\n' backend/diabetes/api/v1/documents.py backend/diabetes/services/documents/extractors/spreadsheet.py backend/diabetes/services/documents/pulper.py backend/diabetes/services/documents/store.py) <(git diff --name-only | LC_ALL=C sort)
+          cp "$RUNNER_TEMP/d11/test_d11_confirmation_integration.py" backend/diabetes/tests/
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('backend/diabetes/tests/test_d11_confirmation_integration.py')
+          s=p.read_text()
+          lines=s.splitlines()
+          indexes=[i for i,line in enumerate(lines) if line.startswith('_TEST_CACHE = ')]
+          assert len(indexes)==1
+          lines[indexes[0]]='from django.conf import settings\n_TEST_CACHE = settings.CACHES'
+          p.write_text('\n'.join(lines)+'\n')
+          compile(p.read_text(),str(p),'exec')
+          PY
+      - name: Candidate five integration tests on PostgreSQL and actual Redis
+        id: integration
+        if: steps.prepare.outcome == 'success'
+        continue-on-error: true
+        working-directory: backend
+        run: python -m pytest -q diabetes/tests/test_d11_confirmation_integration.py --tb=short -rA
+      - name: Candidate historical Pulper regression (no fixture changes)
+        id: regression
+        if: steps.prepare.outcome == 'success'
+        continue-on-error: true
+        working-directory: backend
+        run: python -m pytest -q diabetes/tests/test_pulper*.py --tb=short -rA
+      - name: Explicit gate verdict
+        if: always()
+        env:
+          BASELINE: ${{ steps.baseline.outcome }}
+          PREPARE: ${{ steps.prepare.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
+          REGRESSION: ${{ steps.regression.outcome }}
+        run: |
+          printf 'BASELINE=%s PREPARE=%s INTEGRATION=%s REGRESSION=%s\n' "$BASELINE" "$PREPARE" "$INTEGRATION" "$REGRESSION"
+          test "$BASELINE" = success
+          test "$PREPARE" = success
+          test "$INTEGRATION" = success
+          test "$REGRESSION" = success
