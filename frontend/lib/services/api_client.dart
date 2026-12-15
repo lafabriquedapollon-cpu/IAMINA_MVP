@@ -286,7 +286,9 @@ bool treatmentMirrorMatches(
       profile['treatment_declaration_version'] != 1 ||
       profile['treatment_declaration_state'] != state ||
       remoteCodes is! List ||
-      remoteCodes.length != codes.length) return false;
+      remoteCodes.length != codes.length) {
+    return false;
+  }
   for (var i = 0; i < codes.length; i++) {
     if (remoteCodes[i] != codes[i]) return false;
   }
@@ -296,7 +298,9 @@ bool treatmentMirrorMatches(
 DateTime? verifiedServerTreatmentRevision(Map<String, dynamic> profile) {
   final raw = profile['treatment_declaration_updated_at'];
   if (raw is! String ||
-      !RegExp(r'(Z|[+-][0-9]{2}:[0-9]{2})$').hasMatch(raw)) return null;
+      !RegExp(r'(Z|[+-][0-9]{2}:[0-9]{2})$').hasMatch(raw)) {
+    return null;
+  }
   return DateTime.tryParse(raw)?.toUtc();
 }
 
@@ -900,7 +904,9 @@ class ApiClient {
   }) async {
     if (!canSyncClinicalData) return null;
     if ((sourceTimezone != null || sourceDateOrder != null) &&
-        !filename.toLowerCase().endsWith('.csv')) return null;
+        !filename.toLowerCase().endsWith('.csv')) {
+      return null;
+    }
     if (!isDocumentUploadSizeAllowed(byteLength)) return null;
     if (!isMinimizableDocumentImage(filename: filename, mimeType: mimeType)) {
       return _ingestDocumentStreamRaw(

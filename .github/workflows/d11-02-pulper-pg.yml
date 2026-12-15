@@ -55,50 +55,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 4
-      - name: Attest tracked source and unchanged no-deploy config
+          fetch-depth: 2
+      - name: Attest isolated delta and preserve clinical engine
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = 'qualification/d11-02-pulper-pg-20261215'
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 'e50799006400ef11a5f03ef43982a9fc42f47e1b'
-          test "$(git rev-parse HEAD^^^)" = 'f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml backend/diabetes/api/v1/documents.py backend/diabetes/services/documents/extractors/spreadsheet.py backend/diabetes/services/documents/pulper.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_confirmation_integration.py backend/diabetes/tests/test_document_confirmation_scope.py backend/diabetes/tests/test_pulper_idempotency.py backend/diabetes/tests/test_pulper_provenance.py backend/diabetes/tests/test_pulper_security.py backend/diabetes/tests/test_pulper_shield_timestamp.py frontend/lib/core/localization/document_import_localized_copy.dart frontend/lib/data/models/document_models.dart frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_source_clock_dialog.dart frontend/lib/services/api_client.dart frontend/test/features/documents/d11_document_clock_test.dart) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '1257250af29f67c914ec3b06e83fb3273e3e025d'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml backend/diabetes/api/v1/documents.py backend/diabetes/tests/test_d11_confirmation_integration.py frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_source_clock_dialog.dart frontend/lib/services/api_client.dart frontend/tool/d11_browser_probe.dart frontend/tool/d11_browser_probe.py qualification/d11/browser_seed.py qualification/d11/browser_verify.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git diff --exit-code HEAD^ HEAD -- backend/diabetes/services/documents vercel.json frontend/vercel.json backend/vercel.json
           test ! -e .env
           test ! -e backend/.env
-          printf '%s  %s\n' 6dc9ac5a99ab4fd16f0224a54e6d3afce67993f8c549fcb2f8e99abc564bca24 qualification/d11/candidate.zip | sha256sum -c -
           python3 - <<'PY'
           import json
           for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
               assert json.load(open(p))['git']['deploymentEnabled'] is False
           PY
           echo "SOURCE_SHA=$GITHUB_SHA"
-      - name: Rebuild previous green candidate and compare all nine files byte for byte
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/d11"
-          python3 -m zipfile -e qualification/d11/candidate.zip "$RUNNER_TEMP/d11"
-          git worktree add --detach "$RUNNER_TEMP/d11-reference" 'e50799006400ef11a5f03ef43982a9fc42f47e1b'
-          reference="$RUNNER_TEMP/d11-reference"
-          git -C "$reference" apply --check "$RUNNER_TEMP/d11/D11-02-extractor.patch"
-          git -C "$reference" apply --unidiff-zero --check "$RUNNER_TEMP/d11/D11-02-integration-proposed.patch"
-          git -C "$reference" apply "$RUNNER_TEMP/d11/D11-02-extractor.patch"
-          git -C "$reference" apply --unidiff-zero "$RUNNER_TEMP/d11/D11-02-integration-proposed.patch"
-          python3 "$RUNNER_TEMP/d11/harden_confirmation.py" "$reference"
-          cp "$RUNNER_TEMP/d11/test_d11_confirmation_integration.py" "$reference/backend/diabetes/tests/"
-          python3 - "$reference" <<'PY'
-          from pathlib import Path
-          import sys
-          p=Path(sys.argv[1])/'backend/diabetes/tests/test_d11_confirmation_integration.py'
-          lines=p.read_text().splitlines()
-          indexes=[i for i,line in enumerate(lines) if line.startswith('_TEST_CACHE = ')]
-          assert len(indexes)==1
-          lines[indexes[0]]='from django.conf import settings\n_TEST_CACHE = settings.CACHES'
-          p.write_text('\n'.join(lines)+'\n')
-          PY
-          python3 qualification/d11/migrate_regressions.py "$reference"
-          for p in backend/diabetes/api/v1/documents.py backend/diabetes/services/documents/extractors/spreadsheet.py backend/diabetes/services/documents/pulper.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_pulper_idempotency.py backend/diabetes/tests/test_pulper_provenance.py backend/diabetes/tests/test_pulper_security.py backend/diabetes/tests/test_pulper_shield_timestamp.py backend/diabetes/tests/test_d11_confirmation_integration.py; do cmp "$reference/$p" "$p"; done
-          echo 'D11_TRACKED_CANDIDATE_EQUIVALENT_9_OF_9'
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -131,7 +104,7 @@ jobs:
       - name: Real HTTP scope and existing document regressions
         working-directory: backend
         run: |
-          python -m pytest -q diabetes/tests/test_pulper*.py diabetes/tests/test_d11_confirmation_integration.py diabetes/tests/test_document_confirmation_scope.py diabetes/tests/test_document_upload_limits.py diabetes/tests/test_pending_document_erasure.py diabetes/tests/test_document_list_storage_contract.py diabetes/tests/test_document_portability.py --tb=short -rA
+          python -m pytest -q -W error::pytest.PytestWarning -W error::DeprecationWarning:ninja.operation diabetes/tests/test_pulper*.py diabetes/tests/test_d11_confirmation_integration.py diabetes/tests/test_document_confirmation_scope.py diabetes/tests/test_document_upload_limits.py diabetes/tests/test_pending_document_erasure.py diabetes/tests/test_document_list_storage_contract.py diabetes/tests/test_document_portability.py --tb=short -rA
   flutter-document:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -152,5 +125,139 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub --no-fatal-infos lib/features/documents/document_import_screen.dart lib/features/documents/document_source_clock_dialog.dart lib/services/api_client.dart lib/data/models/document_models.dart lib/core/localization/document_import_localized_copy.dart
+          flutter analyze --no-pub lib/features/documents/document_import_screen.dart lib/features/documents/document_source_clock_dialog.dart lib/services/api_client.dart lib/data/models/document_models.dart lib/core/localization/document_import_localized_copy.dart
           flutter test --no-pub --reporter expanded test/features/documents/d11_document_clock_test.dart test/features/documents/document_import_decomposition_contract_test.dart test/features/document_import_truthfulness_contract_test.dart test/document_import_english_localization_contract_test.dart
+  browser-document:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d11_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: d11-ci-fixture-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d11_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: d11-ci-synthetic-not-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Attest runner source and loopback only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$DATABASE_URL" = 'postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci'
+          test "$REDIS_URL" = 'redis://127.0.0.1:6379/0'
+          test ! -e .env
+          test ! -e backend/.env
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install repository dependencies
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt 'reportlab>=4.2,<5' xlwt==1.3.0
+          python -m pip check
+      - name: Verify actual PostgreSQL 16 and Redis
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import django,redis
+          django.setup()
+          from django.db import connection
+          from django.core.cache import cache
+          from django.conf import settings
+          assert connection.vendor=='postgresql'
+          assert connection.settings_dict['HOST']=='127.0.0.1'
+          assert connection.settings_dict['NAME']=='iamina_d11_ci'
+          connection.ensure_connection()
+          assert 160000<=connection.pg_version<170000
+          assert settings.CACHES['default']['LOCATION']=='redis://127.0.0.1:6379/0'
+          assert redis.Redis(host='127.0.0.1',port=6379,db=0).ping()
+          cache.set('d11-ci-probe','ready',timeout=30)
+          assert cache.get('d11-ci-probe')=='ready'
+          assert cache.delete('d11-ci-probe')
+          print('POSTGRES16_REDIS_REAL_PASS')
+          PY
+      - name: Pin existing Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build isolated browser probe (never the deployment entrypoint)
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d11_browser_probe.dart --output="$RUNNER_TEMP/d11-web"
+      - name: Install pinned browser driver
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium webkit
+      - name: Real browser import, review, confirm and reject ambiguous clock
+        run: |
+          set -euo pipefail
+          export D11_TOKEN_FILE="$RUNNER_TEMP/d11-fixture-tokens.json"
+          mkdir -p "$RUNNER_TEMP/d11-browser-proof"
+          cd backend
+          python manage.py migrate --noinput
+          python manage.py shell -c "exec(open('../qualification/d11/browser_seed.py').read())"
+          python manage.py runserver 127.0.0.1:8000 --noreload > "$RUNNER_TEMP/d11-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$D11_TOKEN_FILE"' EXIT
+          for i in $(seq 1 40); do
+            if curl --noproxy '*' -fsS -o /dev/null http://127.0.0.1:8000/api/docs; then break; fi
+            sleep 1
+          done
+          kill -0 "$pid"
+          cd ../frontend
+          python tool/d11_browser_probe.py | tee "$RUNNER_TEMP/d11-browser-proof/browser.log"
+          grep -x 'D11_BROWSER_REAL_HTTP_PASS 8/8' "$RUNNER_TEMP/d11-browser-proof/browser.log"
+          cd ../backend
+          python manage.py shell -c "exec(open('../qualification/d11/browser_verify.py').read())" | tee "$RUNNER_TEMP/d11-browser-proof/db-witness.log"
+          grep -x 'D11_BROWSER_DB_WITNESS_PASS 8/8' "$RUNNER_TEMP/d11-browser-proof/db-witness.log"
+      - name: Upload screenshots and metadata only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d11-browser-proof
+          path: ${{ runner.temp }}/d11-browser-proof/
+          if-no-files-found: warn
+          retention-days: 7

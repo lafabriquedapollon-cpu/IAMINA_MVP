@@ -336,6 +336,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
+                key: const ValueKey('d11-confirm-import'),
                 onPressed: p.canConfirm ? _confirm : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AminaTheme.teal600,
@@ -357,6 +358,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton(
+              key: const ValueKey('d11-cancel-preview'),
               onPressed: () => setState(() {
                 _phase = _Phase.pick;
                 _preview = null;
@@ -393,6 +395,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           const SizedBox(height: 24),
           Text(
             r.ok ? l10n.documentImported : l10n.importFailed,
+            key: const ValueKey('d11-import-result'),
             style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
@@ -437,6 +440,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           ),
           const SizedBox(height: 12),
           TextButton(
+            key: const ValueKey('d11-import-another'),
             onPressed: () => setState(() {
               _phase = _Phase.pick;
               _preview = null;

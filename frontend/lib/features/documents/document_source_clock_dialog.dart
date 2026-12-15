@@ -53,7 +53,7 @@ class _DocumentSourceClockDialogState extends State<DocumentSourceClockDialog> {
               value: _dateOrder,
               items: [
                 DropdownMenuItem(value: '', child: Text(l10n.csvDateOrderUnspecified)),
-                DropdownMenuItem(value: 'DMY', child: Text(l10n.csvDateOrderDmy)),
+                DropdownMenuItem(value: 'DMY', child: Text(l10n.csvDateOrderDmy, key: const ValueKey('d11-order-dmy'))),
                 DropdownMenuItem(value: 'MDY', child: Text(l10n.csvDateOrderMdy)),
               ],
               onChanged: (value) => setState(() => _dateOrder = value ?? ''),
@@ -63,6 +63,7 @@ class _DocumentSourceClockDialogState extends State<DocumentSourceClockDialog> {
       ),
       actions: [
         TextButton(
+          key: const ValueKey('d11-clock-cancel'),
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.cancelImport),
         ),

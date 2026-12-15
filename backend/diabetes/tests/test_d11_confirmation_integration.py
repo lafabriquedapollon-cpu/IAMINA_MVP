@@ -1,6 +1,4 @@
-"""Proposed actual Django DB tests; NOT RUN in the artifact environment.
-Install in backend/diabetes/tests/ after applying D11-02 + hardening.
-"""
+"""D11 confirmation contracts on real Django/PostgreSQL and Redis in CI."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
@@ -9,7 +7,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import close_old_connections, connection, IntegrityError
+from django.db import close_old_connections, connection, connections, IntegrityError
 from django.test import TestCase, TransactionTestCase, override_settings
 
 from diabetes.api.v1.documents import confirm_import, _pending_key
@@ -101,7 +99,8 @@ class D11ConfirmationPostgresRaceTest(TransactionTestCase):
                 barrier.wait(timeout=10)
                 return confirm_import(SimpleNamespace(auth=actor), batch).ok
             finally:
-                close_old_connections()
+                # CONN_MAX_AGE keeps healthy connections alive; close this worker explicitly.
+                connections.close_all()
         with ThreadPoolExecutor(max_workers=2) as pool:
             a, b = pool.submit(run), pool.submit(run)
             self.assertEqual(sum([a.result(timeout=20), b.result(timeout=20)]), 1)

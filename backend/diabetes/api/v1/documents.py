@@ -30,6 +30,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.http import HttpRequest
 from ninja import File, Router, Schema, UploadedFile
+from ninja.responses import Status
 
 from core.ai_egress import IMAGE, TEXT, patient_ai_egress_scope
 from diabetes.models import LabReport
@@ -161,16 +162,16 @@ def ingest_document(
     Stage 2: POST /documents/confirm/{batch_id} with the staged preview ID.
     """
     if confirm:
-        return 422, {"detail": "preview_confirmation_required"}
+        return Status(422, {"detail": "preview_confirmation_required"})
     patient   = request.auth
     mime_type = file.content_type or ''
     filename  = file.name or 'upload'
 
     file_bytes, upload_error = _read_upload_with_limit(file)
     if upload_error == "empty":
-        return 422, {"detail": "Fichier vide."}
+        return Status(422, {"detail": "Fichier vide."})
     if upload_error == "too_large":
-        return 422, {"detail": "Fichier trop volumineux (max 15 MB)."}
+        return Status(422, {"detail": "Fichier trop volumineux (max 15 MB)."})
     assert file_bytes is not None
 
     # ── Extract ────────────────────────────────────────────────────────────────
@@ -221,7 +222,7 @@ def ingest_document(
         getattr(patient, 'id', '?'), output.document_type,
         output.confidence * 100, len(output.glucose_readings),
     )
-    return 200, preview
+    return Status(200, preview)
 
 
 @router.post("/documents/confirm/{batch_id}", response=PulperConfirmResponse)
