@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 R7 qualification - NO DEPLOY
+name: IAMINA PERF-01 R7b safe CPU qualification - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -195,7 +195,7 @@ jobs:
           local = "fontFallbackBaseUrl:new URL('assets/engine-font-fallback/',document.baseURI).href"
           old = "_flutter.loader.load({config: {canvasKitForceCpuOnly: true}});"
           assert js.count(old) == 1 and js.count(local) == 1
-          js = js.replace(old, "_flutter.loader.load({config: {"+local+"}});")
+          js = js.replace(old, "_flutter.loader.load({config: {canvasKitForceCpuOnly: true,"+local+"}});")
           assert js.count(local) == 2
           p.write_text(js)
           receipt = {"emoji":fonts,"bootstrap_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
@@ -236,7 +236,7 @@ jobs:
           print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
           PY
           (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
-      - name: Attest exact P3 optimized bytes against R6 archive
+      - name: Attest exact P3 CPU no-blur bytes against R6 archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -268,12 +268,11 @@ jobs:
           assert len(expected)==62 and set(expected)==set(actual)
           delta={k:[expected[k],actual[k]] for k in actual if expected[k]!=actual[k]}
           assert delta=={
-              "flutter_bootstrap.js":["3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd","a5ca1558cf8f971c8e2ce4405b52128507d1b6bf82bb820ce3c3be03395744b1"],
               "main.dart.js":["7cbe5634b6faa52b95b80285df8a48f8338bd1f3b849c696c48a0c0a0c7e0a0d","5269ed753183f665e79a5e0f8ebb6c618076b5042bb9ca096945357167d6c13e"]},delta
           assert json.loads(pathlib.Path(os.environ["RECETTE_HEADERS"]).read_text())==json.loads(baseline[".vercel/output/config.json"])["routes"][0]["headers"]
           receipt={"source":os.environ["EXPECTED_SHA"],"r6_artifact":16827146843,"p3_run":49502521029,"files":len(actual),"delta":delta}
           (pathlib.Path(os.environ["RECETTE_PROOF"])/"r7-exact-delta.json").write_text(json.dumps(receipt,indent=2))
-          print("RECETTE_R7_EXACT_P3_BYTES_PASS",json.dumps(receipt),flush=True)
+          print("RECETTE_R7B_EXACT_CPU_BYTES_PASS",json.dumps(receipt),flush=True)
           PY
       - name: Test real UI and D9 meal under simulated HTTPS, with network isolation
         run: |
@@ -302,7 +301,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success() && matrix.engine == 'chromium'
         with:
-          name: recette-r7-static-${{ github.sha }}
+          name: recette-r7b-static-${{ github.sha }}
           path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
           if-no-files-found: error
           retention-days: 14
@@ -310,7 +309,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: recette-r7-proof-${{ matrix.engine }}-${{ github.sha }}
+          name: recette-r7b-proof-${{ matrix.engine }}-${{ github.sha }}
           path: ${{ runner.temp }}/recette-proof/
           if-no-files-found: warn
           retention-days: 14
