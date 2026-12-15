@@ -1303,8 +1303,10 @@ jobs:
         if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           gh api repos/lafabriquedapollon-cpu/IAMINA_MVP/actions/artifacts/16675884747/zip > "$RUNNER_TEMP/d2-before.zip"
           echo "d65d6122f37d58d74bc6294bd508b4c3b0d729ded528f1c75487b78b14f2ff14  $RUNNER_TEMP/d2-before.zip" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/d2-before"
