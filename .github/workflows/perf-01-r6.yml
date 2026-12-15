@@ -1,4 +1,4 @@
-name: IAMINA PERF-01 P2 backdrop isolation - NO DEPLOY
+name: IAMINA PERF-01 P3 renderer stability without backdrop - NO DEPLOY
 on:
   push:
     branches: [diagnostic/perf-01-r6-20261215]
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   webkit-perf:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -337,20 +337,29 @@ jobs:
                   key=u.path.lstrip("/") or "index.html"
                   if key not in assets:
                       rec["missing"].append(key);route.fulfill(status=404,headers=headers,body="Not found");return
-                  selected=candidate if mode=="noblur" else assets
-                  b=alternative if key=="flutter_bootstrap.js" else selected[key]
+                  b=(alternative if mode=="default-noblur" else boot) if key=="flutter_bootstrap.js" else candidate[key]
                   rec["requests"].append({"path":key,"bytes":len(b)})
                   mime="application/wasm" if key.endswith(".wasm") else mimetypes.guess_type(key)[0] or "application/octet-stream"
                   route.fulfill(status=200,headers={**headers,"content-type":mime},body=b)
               ctx.route("**/*",guard)
               page=ctx.new_page()
-              page.on("pageerror",lambda exc:rec["errors"].append(str(exc)[:500]))
+              phase={"name":"initial"}
+              rec["error_details"]=[]
+              rec["console_diagnostics"]=[]
+              def page_error(exc):
+                  rec["errors"].append(str(exc)[:500])
+                  rec["error_details"].append({"phase":phase["name"],"message":str(exc)[:500],"type":type(exc).__name__,"repr":repr(exc)[:1200],"stack":str(getattr(exc,"stack",""))[:2500]})
+                  print("PERF03_PAGE_ERROR",json.dumps({"mode":mode,"locale":lang,"rep":rep,**rec["error_details"][-1]}),flush=True)
+              page.on("pageerror",page_error)
               def console(msg):
+                  if msg.type in ("error","warning") and len(rec["console_diagnostics"])<100:
+                      rec["console_diagnostics"].append({"phase":phase["name"],"type":msg.type,"text":msg.text[:1200],"location":msg.location})
                   if "fonts.gstatic.com" in msg.text or "Failed to load font" in msg.text or ("engine-font-fallback/" in msg.text and msg.type=="error"):
                       rec["font_errors"].append(msg.text[:500])
               page.on("console",console)
               tag=f"{mode}-{lang}-{rep}"
               try:
+                  phase["name"]="cold"
                   response=page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded",timeout=30000)
                   assert response and response.status==200
                   rec["environment"]=page.evaluate("() => ({vendor:navigator.vendor,ua:navigator.userAgent,dpr:devicePixelRatio,width:innerWidth,height:innerHeight})")
@@ -363,6 +372,7 @@ jobs:
                   rec["visual"].append(visual(page,tag+"-dashboard",rep==0))
                   for cycle in range(2):
                       for path,screen in (("/journal","journal"),("/summary","reports"),("/settings","settings"),("/dashboard","dashboard")):
+                          phase["name"]=f"nav-{cycle}-{path}"
                           x,y,w,h=state(page)["boxes"]["mobile-nav-"+path]
                           before=page.evaluate("performance.now()")
                           page.touchscreen.tap(x+w/2,y+h/2)
@@ -375,6 +385,7 @@ jobs:
                           rec["visual"].append(visual(page,tag+f"-{cycle}-"+screen,rep==0 and cycle==0))
                   rec["add_nav"]=[]
                   for key,path,screen in (("mobile-nav-add","/ajouter","add"),("amina-page-exit","/dashboard","dashboard")):
+                      phase["name"]="add-flow-"+path
                       x,y,w,h=state(page)["boxes"][key]
                       before=page.evaluate("performance.now()")
                       page.touchscreen.tap(x+w/2,y+h/2)
@@ -385,12 +396,14 @@ jobs:
                       after=page.evaluate("performance.now()")
                       rec["add_nav"].append({"path":path,"ready_ms":round(end-before,1),"frame_gaps":gaps(page,before,after)})
                       rec["visual"].append(visual(page,tag+"-add-"+screen,rep==0))
-                  for width,height,label in ((844,390,"landscape"),(390,844,"portrait")):
+                  for width,height,label in ((844,390,"landscape-1"),(390,844,"portrait-1"),(844,390,"landscape-2"),(390,844,"portrait-2")):
+                      phase["name"]="resize-"+label
                       page.set_viewport_size({"width":width,"height":height})
                       ready(page,"dashboard")
                       page.wait_for_timeout(500)
                       rec["visual"].append(visual(page,tag+"-"+label,True))
                   n=len(rec["requests"])
+                  phase["name"]="reload"
                   page.reload(wait_until="domcontentloaded",timeout=30000)
                   rec["reload_ready_ms"]=round(ready(page,"dashboard"),1)
                   safe(state(page),lang,"/dashboard","dashboard")
@@ -399,11 +412,13 @@ jobs:
                   rec["visual"].append(visual(page,tag+"-reload",rep==0))
                   assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
                   n=len(rec["requests"])
+                  phase["name"]="refusal-navigation"
                   page.goto(origin+"/",wait_until="domcontentloaded")
                   assert page.locator("#recette-refusal-label").inner_text()=="RECETTE_REFUSEE"
                   assert page.evaluate("typeof window.iaminaHostedState")=="undefined"
                   assert not any(x["path"].endswith((".js",".wasm")) for x in rec["requests"][n:])
-                  assert not any(rec[k] for k in ("external","missing","errors","font_errors")),rec
+                  page.wait_for_timeout(700)
+                  assert not any(rec[k] for k in ("external","missing","errors","font_errors")), {k:rec[k] for k in ("external","missing","error_details","font_errors")}
                   rec["status"]="PASS"
               except Exception as exc:
                   rec["failure"]=str(exc)[:2500]
@@ -416,13 +431,13 @@ jobs:
                   ctx.close()
           with sync_playwright() as p:
               browser=p.webkit.launch(headless=True)
-              for rep in range(3):
+              for rep in range(4):
                   for lang in ("fr","ar"):
-                      for mode in (("default","noblur") if rep%2==0 else ("noblur","default")):
+                      for mode in (("default-noblur","cpu-noblur") if rep%2==0 else ("cpu-noblur","default-noblur")):
                           one(browser,mode,lang,rep)
               browser.close()
           summary=[]
-          for mode in ("default","noblur"):
+          for mode in ("default-noblur","cpu-noblur"):
               for lang in ("fr","ar"):
                   group=[r for r in results if r["mode"]==mode and r["locale"]==lang]
                   passed=[r for r in group if r["status"]=="PASS"]
@@ -431,13 +446,13 @@ jobs:
           receipt={"artifact":16827146843,"source":"c34db6d367f0627f681dc2144e68e83c0ade3312","baseline_bootstrap":sha(boot),"variant_bootstrap":sha(alternative),"candidate_source":os.environ["GITHUB_SHA"],"candidate_main_js":sha(candidate["main.dart.js"]),"summary":summary,"limits":"Linux WebKit headless, emulated viewport/touch/DPR, local fulfilled requests, no physical Safari, no network throttling, rAF/witness proxy not actual paint or Flutter raster profiler; variant not deployable."}
           (proof/"summary.json").write_text(json.dumps(receipt,indent=2))
           print("PERF01_SUMMARY",json.dumps(receipt),flush=True)
-          assert len(results)==12 and all(r["status"]=="PASS" for r in results), "Rendering/safety/navigation sample failed; inspect preserved evidence."
+          assert len(results)==16 and all(r["status"]=="PASS" for r in results), "Rendering/safety/navigation sample failed; inspect preserved evidence."
           PY
       - name: Preserve metrics and screenshots only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: perf-01-p2-evidence
+          name: perf-01-p3-evidence
           path: ${{ runner.temp }}/perf-proof/
           if-no-files-found: warn
           retention-days: 14
