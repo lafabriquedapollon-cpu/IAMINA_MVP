@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:crypto/crypto.dart';
+import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
 import '../../core/domain/d10_capture_candidate.dart';
@@ -64,6 +66,18 @@ final class D10SyntheticV13 extends AppDatabase {
       CREATE TABLE d10_suppression_v1 (
         motif TEXT PRIMARY KEY NOT NULL,
         generation INTEGER NOT NULL
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE d10_consent_fixture_v1 (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        owner INTEGER NOT NULL CHECK (owner IN (900001,900002)),
+        purpose TEXT NOT NULL,
+        version TEXT NOT NULL,
+        notice_hash TEXT NOT NULL,
+        locale TEXT NOT NULL,
+        generation INTEGER NOT NULL CHECK (generation >= 0),
+        receipt_id TEXT NOT NULL UNIQUE
       )
     ''');
     // Legacy edit invalidates all attestations; delete retires identity.
@@ -181,8 +195,29 @@ final class D10CaptureStore {
     required String operation, required String id, required int expected,
     required DateTime measuredAt, required double glucose,
     required List<D10CaptureCandidate> captures,
+  }) => _save(operation: operation, id: id, expected: expected,
+      measuredAt: measuredAt, glucose: glucose, captures: captures);
+
+  /// Explicit re-attestation of a previously captured synthetic row.
+  /// No adoption of legacy rows; no inferred carry-forward of anchors.
+  Future<void> correctFixture({
+    required String operation, required String id, required int expected,
+    required int expectedRowRevision, required DateTime measuredAt,
+    required double glucose, required List<D10CaptureCandidate> captures,
+  }) {
+    if (expectedRowRevision < 1) throw StateError('Invalid row revision');
+    return _save(operation: operation, id: id, expected: expected,
+        expectedRowRevision: expectedRowRevision, measuredAt: measuredAt,
+        glucose: glucose, captures: captures);
+  }
+
+  Future<void> _save({
+    required String operation, required String id, required int expected,
+    int? expectedRowRevision, required DateTime measuredAt,
+    required double glucose, required List<D10CaptureCandidate> captures,
   }) => db.transaction(() async {
     final state = await _state();
+    final targetRevision = (expectedRowRevision ?? 0) + 1;
     if (operation.trim().isEmpty || id.trim().isEmpty ||
         !measuredAt.isUtc || !glucose.isFinite) throw StateError('Invalid input');
     final kinds = <D10CaptureKind>{};
@@ -208,8 +243,9 @@ final class D10CaptureStore {
     final log = await _log(id);
     if (op != null) {
       if (op.read<String>('record_id') != id || prior == null ||
-          prior.read<int>('retired') != 0 || prior.read<int>('revision') != 1 ||
-          op.read<int>('revision') != 1 || log == null ||
+          prior.read<int>('retired') != 0 ||
+          prior.read<int>('revision') != targetRevision ||
+          op.read<int>('revision') != targetRevision || log == null ||
           log.bloodSugar != glucose || log.loggedAt?.toUtc() != measuredAt ||
           log.sleepQuality != sleep || log.source != 'manual' ||
           jsonEncode(await anchors(id)) != jsonEncode(values)) {
@@ -217,22 +253,45 @@ final class D10CaptureStore {
       }
       return;
     }
-    if (state.read<int>('revision') != expected || prior != null || log != null) {
-      throw StateError('Stale or existing identity');
+    if (state.read<int>('revision') != expected) throw StateError('Stale source revision');
+    if (expectedRowRevision == null) {
+      if (prior != null || log != null) throw StateError('Existing identity');
+      await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
+        clientUuid: id, createdAt: measuredAt, loggedAt: Value(measuredAt),
+        bloodSugar: glucose, source: const Value('manual'),
+        syncStatus: const Value('d10_candidate_local'),
+        sleepQuality: Value(sleep),
+      ));
+      await db.customStatement('INSERT INTO d10_capture_rows_v1 VALUES (?,1,0)', [id]);
+    } else {
+      if (prior == null || prior.read<int>('retired') != 0 ||
+          prior.read<int>('revision') != expectedRowRevision ||
+          log == null || log.syncStatus != 'd10_candidate_local' || log.source != 'manual') {
+        throw StateError('Stale or unclassified capture');
+      }
+      // Existing trigger invalidates anchors and increments both revisions.
+      final changed = await (db.update(db.logEntries)
+        ..where((r) => r.clientUuid.equals(id))).write(LogEntriesCompanion(
+          loggedAt: Value(measuredAt), bloodSugar: Value(glucose),
+          sleepQuality: Value(sleep),
+        ));
+      if (changed != 1 || (await _row(id))?.read<int>('revision') != targetRevision) {
+        throw StateError('Correction revision mismatch');
+      }
     }
-    await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
-      clientUuid: id, createdAt: measuredAt, loggedAt: Value(measuredAt),
-      bloodSugar: glucose, source: const Value('manual'),
-      syncStatus: const Value('d10_candidate_local'),
-      sleepQuality: Value(sleep),
-    ));
-    await db.customStatement('INSERT INTO d10_capture_rows_v1 VALUES (?,1,0)', [id]);
     for (final v in values) {
       await db.customStatement('INSERT INTO d10_capture_anchors_v1 VALUES (?,?,?,?,?,?)',
         [id, v['kind'], v['event_id'], v['civil_stamp'], v['instant_utc'], v['sleep_quality']]);
     }
-    await db.customStatement('INSERT INTO d10_capture_operations_v1 VALUES (?,?,1)', [operation,id]);
-    await db.customStatement('UPDATE d10_capture_state_v1 SET revision=revision+1');
+    await db.customStatement('INSERT INTO d10_capture_operations_v1 VALUES (?,?,?)',
+      [operation,id,targetRevision]);
+    if (expectedRowRevision == null) {
+      await db.customStatement('UPDATE d10_capture_state_v1 SET revision=revision+1');
+    }
+    if (await revision() != expected + 1 ||
+        jsonEncode(await anchors(id)) != jsonEncode(values)) {
+      throw StateError('Capture readback mismatch');
+    }
   });
 
   // No grant API: purpose-specific suppression is rehearsed synthetically only.
@@ -249,6 +308,109 @@ final class D10CaptureStore {
     final s = await _state();
     if (s.read<int>('generation') != expectedGeneration) throw StateError('Stale generation');
     await db.customStatement('DELETE FROM d10_suppression_v1');
+    await db.customStatement('DELETE FROM d10_consent_fixture_v1');
     await db.customStatement('UPDATE d10_capture_state_v1 SET generation=generation+1');
   });
+}
+
+/// In-memory ticket. A durable receipt is evidence, never permission after
+/// reload. Synthetic fixture ONLY; no reviewed notice or patient admission.
+final class D10ConsentTicket {
+  const D10ConsentTicket._(this._session, this._receipt, this.generation, this.revision);
+  final D10ConsentFixtureSession _session;
+  final String _receipt;
+  final int generation, revision;
+}
+
+final class D10ConsentFixtureSession {
+  D10ConsentFixtureSession(this._store);
+  final D10CaptureStore _store;
+  String? _receipt;
+  int? _generation, _pendingWithdrawal;
+  bool _busy = false;
+
+  bool get activeInMemory => _receipt != null && !_busy;
+  bool get withdrawalUnconfirmed => _pendingWithdrawal != null;
+
+  static String? noticeHash(String locale) {
+    final copy = D10HabitsNoticeCandidate.textFor(locale);
+    return copy == null ? null : sha256.convert(utf8.encode(copy)).toString();
+  }
+
+  Future<void> activateFixture({
+    required String purpose, required String version, required String locale,
+    required String hash, required bool explicitGesture, required int expectedGeneration,
+  }) async {
+    if (_busy || _pendingWithdrawal != null || _receipt != null ||
+        !explicitGesture || purpose != D10HabitsNoticeCandidate.purpose ||
+        version != D10HabitsNoticeCandidate.version || noticeHash(locale) != hash) {
+      throw StateError('Consent fixture refused');
+    }
+    _busy = true;
+    try {
+      final id = const Uuid().v4();
+      await _store.db.transaction(() async {
+        if (await _store.generation() != expectedGeneration) throw StateError('Stale consent generation');
+        await _store.db.customStatement('DELETE FROM d10_consent_fixture_v1');
+        await _store.db.customStatement(
+          'INSERT INTO d10_consent_fixture_v1 VALUES (1,?,?,?,?,?,?,?)',
+          [_store.db.owner,purpose,version,hash,locale,expectedGeneration,id]);
+        final row = await _store.db.customSelect('SELECT * FROM d10_consent_fixture_v1').getSingle();
+        if (row.read<String>('receipt_id') != id ||
+            row.read<int>('owner') != _store.db.owner ||
+            row.read<int>('generation') != expectedGeneration ||
+            row.read<String>('purpose') != purpose ||
+            row.read<String>('version') != version ||
+            row.read<String>('notice_hash') != hash ||
+            row.read<String>('locale') != locale) {
+          throw StateError('Consent receipt readback mismatch');
+        }
+      });
+      _receipt = id;
+      _generation = expectedGeneration;
+    } finally { _busy = false; }
+  }
+
+  Future<bool> _current() async {
+    final id = _receipt;
+    final gen = _generation;
+    if (!activeInMemory || id == null || gen == null || await _store.generation() != gen) return false;
+    final row = await _store.db.customSelect('SELECT * FROM d10_consent_fixture_v1').getSingleOrNull();
+    return row != null && row.read<int>('owner') == _store.db.owner &&
+      row.read<String>('receipt_id') == id && row.read<int>('generation') == gen &&
+      row.read<String>('purpose') == D10HabitsNoticeCandidate.purpose &&
+      row.read<String>('version') == D10HabitsNoticeCandidate.version &&
+      row.read<String>('notice_hash') == noticeHash(row.read<String>('locale')) &&
+      !_busy && _receipt == id;
+  }
+
+  Future<D10ConsentTicket?> ticketFixture() => _store.db.transaction(() async {
+    if (!await _current()) return null;
+    final revision = await _store.revision();
+    if (!await _current()) return null;
+    return D10ConsentTicket._(this,_receipt!,_generation!,revision);
+  });
+
+  // Check only: never a UI publication or a runtime admission decision.
+  Future<bool> validateFixture(D10ConsentTicket ticket) => _store.db.transaction(() async {
+    if (!identical(ticket._session,this) || ticket._receipt != _receipt ||
+        ticket.generation != _generation || !await _current()) return false;
+    if (await _store.revision() != ticket.revision) return false;
+    return await _current();
+  });
+
+  Future<void> withdrawFixture() async {
+    if (_busy) throw StateError('Consent operation already running');
+    final expected = _pendingWithdrawal ?? _generation;
+    // Synchronous local hide before storage. Pending failure is memory-only.
+    _receipt = null;
+    _generation = null;
+    if (expected == null) throw StateError('No fixture consent to withdraw');
+    _pendingWithdrawal = expected;
+    _busy = true;
+    try {
+      await _store.withdrawFixture(expected);
+      _pendingWithdrawal = null;
+    } finally { _busy = false; }
+  }
 }

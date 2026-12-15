@@ -21,6 +21,13 @@ Future<void> save(D10CaptureStore store,{String id='r1',String op='op1',int rev=
   store.insert(operation:op,id:id,expected:rev,measuredAt:at,glucose:glucose,
     captures:[measurement(id),meal(id)]);
 
+Future<void> activate(D10ConsentFixtureSession session,{int gen=0,
+    String locale='fr',bool gesture=true,String? hash,String? purpose}) =>
+  session.activateFixture(purpose:purpose??D10HabitsNoticeCandidate.purpose,
+    version:D10HabitsNoticeCandidate.version,locale:locale,
+    hash:hash??D10ConsentFixtureSession.noticeHash(locale)??'invalid',
+    explicitGesture:gesture,expectedGeneration:gen);
+
 void main(){
   late D10SyntheticV13 db;
   late D10CaptureStore store;
@@ -115,6 +122,104 @@ void main(){
     expect(await db.customSelect('SELECT * FROM d10_suppression_v1').get(),isEmpty);
     await expectLater(store.hideFixture('meal:09',0),throwsStateError);
     expect(await db.countLogs(),1);
+  });
+  test('correction atomically replaces anchors and invalidates stale tickets',() async {
+    await save(store);
+    final session=D10ConsentFixtureSession(store);await activate(session);
+    final ticket=(await session.ticketFixture())!;
+    Future<void> correct({double glucose=101,int rev=1}) => store.correctFixture(
+      operation:'edit1',id:'r1',expected:1,expectedRowRevision:rev,
+      measuredAt:at,glucose:glucose,captures:[measurement('r1')]);
+    await correct();await correct();
+    expect(await store.revision(),2);
+    expect(await store.anchors('r1'),hasLength(1));
+    expect((await db.select(db.logEntries).getSingle()).bloodSugar,101);
+    expect(await session.validateFixture(ticket),isFalse);
+    await expectLater(correct(glucose:102),throwsStateError);
+    await expectLater(save(store),throwsStateError);
+  });
+  test('failed correction rolls back invalidation and original row',() async {
+    await save(store);
+    await db.customStatement("CREATE TRIGGER fail_edit_capture BEFORE INSERT ON d10_capture_anchors_v1 BEGIN SELECT RAISE(ABORT,'fixture'); END");
+    await expectLater(store.correctFixture(operation:'edit1',id:'r1',expected:1,
+      expectedRowRevision:1,measuredAt:at,glucose:101,
+      captures:[measurement('r1')]),throwsA(anything));
+    expect(await store.revision(),1);
+    expect(await store.anchors('r1'),hasLength(2));
+    expect((await db.select(db.logEntries).getSingle()).bloodSugar,100);
+  });
+  test('dedicated receipt rejects implicit gesture, unknown locale, purpose and hash',() async {
+    final session=D10ConsentFixtureSession(store);
+    expect(await session.ticketFixture(),isNull);
+    await expectLater(activate(session,gesture:false),throwsStateError);
+    await expectLater(activate(session,locale:'ar-MA'),throwsStateError);
+    await expectLater(activate(session,purpose:'frequent-foods'),throwsStateError);
+    await expectLater(activate(session,hash:'wrong'),throwsStateError);
+    await activate(session,locale:'ar');
+    expect(await session.ticketFixture(),isNotNull);
+    final receipt=await db.customSelect('SELECT * FROM d10_consent_fixture_v1').getSingle();
+    expect(receipt.read<String>('locale'),'ar');
+    expect(receipt.read<String>('notice_hash'),D10ConsentFixtureSession.noticeHash('ar'));
+  });
+  test('receipt write failure refuses session activation',() async {
+    final session=D10ConsentFixtureSession(store);await store.generation();
+    await db.customStatement("CREATE TRIGGER fail_receipt BEFORE INSERT ON d10_consent_fixture_v1 BEGIN SELECT RAISE(IGNORE); END");
+    await expectLater(activate(session),throwsA(anything));
+    expect(session.activeInMemory,isFalse);
+    expect(await session.ticketFixture(),isNull);
+    await db.customStatement('DROP TRIGGER fail_receipt');
+    await activate(session);expect(await session.ticketFixture(),isNotNull);
+  });
+  test('new session OFF, fresh receipt invalidates old ticket, other owner denied',() async {
+    final first=D10ConsentFixtureSession(store);await activate(first);
+    final ticket=(await first.ticketFixture())!;
+    final second=D10ConsentFixtureSession(store);
+    expect(await second.ticketFixture(),isNull);
+    expect(await second.validateFixture(ticket),isFalse);
+    await activate(second,locale:'en');
+    expect(await first.validateFixture(ticket),isFalse);
+    final other=D10SyntheticV13(NativeDatabase.memory(),b);
+    try {
+      final session=D10ConsentFixtureSession(D10CaptureStore(other));await activate(session);
+      expect(await session.validateFixture((await second.ticketFixture())!),isFalse);
+    } finally {await other.close();}
+  });
+  test('withdraw hides immediately, failure blocks reactivation, retry purges receipt',() async {
+    final session=D10ConsentFixtureSession(store);await activate(session);
+    final ticket=(await session.ticketFixture())!;
+    await store.hideFixture('meal:09',0);
+    await db.customStatement("CREATE TRIGGER fail_generation BEFORE UPDATE OF generation ON d10_capture_state_v1 BEGIN SELECT RAISE(ABORT,'fixture'); END");
+    final stop=session.withdrawFixture();
+    expect(session.activeInMemory,isFalse);
+    await expectLater(stop,throwsA(anything));
+    expect(session.withdrawalUnconfirmed,isTrue);
+    expect(await session.validateFixture(ticket),isFalse);
+    await expectLater(activate(session),throwsStateError);
+    await db.customStatement('DROP TRIGGER fail_generation');
+    await session.withdrawFixture();
+    expect(session.withdrawalUnconfirmed,isFalse);
+    expect(await store.generation(),1);
+    expect(await db.customSelect('SELECT * FROM d10_consent_fixture_v1').get(),isEmpty);
+    expect(await db.customSelect('SELECT * FROM d10_suppression_v1').get(),isEmpty);
+    await expectLater(activate(session),throwsStateError);
+    await activate(session,gen:1);
+    expect(await session.validateFixture(ticket),isFalse);
+  });
+  test('durable receipt does not restore session after file restart',() async {
+    final dir=await Directory.systemTemp.createTemp('d10-consent-');
+    final file=File('${dir.path}/fixture.sqlite');
+    try {
+      var disk=D10SyntheticV13(NativeDatabase(file),a);
+      try {await activate(D10ConsentFixtureSession(D10CaptureStore(disk)));}
+      finally {await disk.close();}
+      disk=D10SyntheticV13(NativeDatabase(file),a);
+      try {
+        final session=D10ConsentFixtureSession(D10CaptureStore(disk));
+        expect(await disk.customSelect('SELECT * FROM d10_consent_fixture_v1').get(),hasLength(1));
+        expect(await session.ticketFixture(),isNull);
+        await activate(session);expect(await session.ticketFixture(),isNotNull);
+      } finally {await disk.close();}
+    } finally {await dir.delete(recursive:true);}
   });
   test('separate physical fixture B does not see A',() async {
     await save(store);
