@@ -1,0 +1,222 @@
+name: IAMINA PERF-01 exact R6 comparison - NO DEPLOY
+on:
+  push:
+    branches: [diagnostic/perf-01-r6-20261215]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: iamina-perf-01-r6
+  cancel-in-progress: false
+jobs:
+  webkit-perf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact baseline and disabled automatic deployments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code c34db6d367f0627f681dc2144e68e83c0ade3312 HEAD -- . ':!.github/workflows/perf-01-r6.yml'
+          python - <<'PY'
+          import json
+          for f in ['vercel.json','frontend/vercel.json','backend/vercel.json']:
+              assert json.load(open(f))['git']['deploymentEnabled'] is False
+          PY
+          repo=lafabriquedapollon-cpu/IAMINA_MVP
+          test "$(gh api repos/$repo/actions/runs/49426061682 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .workflow_run.head_sha)" = c34db6d367f0627f681dc2144e68e83c0ade3312
+          test "$(gh api repos/$repo/actions/artifacts/16827146843 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16827146843/zip > "$RUNNER_TEMP/r6.zip"
+          echo "2a7a1d2333956d3fdd4b28aeeab1295554d9a7a35df58ce7fc850163ea8d0081  $RUNNER_TEMP/r6.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/perf-proof"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing R6 browser tooling
+        run: |
+          set -euo pipefail
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps webkit
+      - name: Paired WebKit measurement - no external runtime requests
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, io, json, math, mimetypes, os, pathlib, re, statistics, tarfile, zipfile
+          from urllib.parse import urlsplit
+          from PIL import Image
+          from playwright.sync_api import sync_playwright
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          proof=root/"perf-proof"
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          origin="https://iamina-recette-complete-20261214.vercel.app"
+          prefix=".vercel/output/static/"
+          with zipfile.ZipFile(root/"r6.zip") as z:
+              assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
+              raw=z.read(z.namelist()[0])
+          assert sha(raw)=="96c384c285a2243cee0645a31ee7fa63e5cee2d1dd7efb0b7efa4c059192cdfc"
+          data={}
+          with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
+              for m in t:
+                  if m.isdir(): continue
+                  name=m.name.removeprefix("./")
+                  p=pathlib.PurePosixPath(name)
+                  assert m.isfile() and name not in data and not p.is_absolute() and ".." not in p.parts
+                  assert m.size<=40*1024*1024
+                  assert name in ("source.txt","build.sha256",".vercel/output/config.json") or name.startswith(prefix)
+                  if name.startswith(prefix):
+                      assert not any(q.startswith(".") or q.lower() in ("api","functions","backend","node_modules") for q in p.parts[3:])
+                      assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
+                  data[name]=t.extractfile(m).read()
+          assert data["source.txt"].decode().strip()=="SOURCE_SHA=c34db6d367f0627f681dc2144e68e83c0ade3312"
+          assets={k[len(prefix):]:v for k,v in data.items() if k.startswith(prefix)}
+          manifest={}
+          for line in data["build.sha256"].decode().splitlines():
+              digest,path=line.split("  ",1)
+              assert path.startswith("./") and path[2:] not in manifest and re.fullmatch("[a-f0-9]{64}",digest)
+              manifest[path[2:]]=digest
+          assert len(assets)==62 and {k:sha(v) for k,v in assets.items()}==manifest
+          headers=json.loads(data[".vercel/output/config.json"])["routes"][0]["headers"]
+          assert headers["cache-control"]=="no-store" and "worker-src 'none'" in headers["content-security-policy"]
+          boot=assets["flutter_bootstrap.js"]
+          assert sha(boot)=="3a6c1efd03ad3a86a4fb2159f63f10520c9123efd519e355477b7320687fb6fd"
+          marker=b"canvasKitForceCpuOnly: true,"
+          assert boot.count(marker)==1
+          alternative=boot.replace(marker,b"",1)
+          init="""(() => { const gaps=[]; let prev;
+          function frame(t){if(prev!==undefined)gaps.push([t,t-prev]);prev=t;
+          if(gaps.length>20000)gaps.shift();requestAnimationFrame(frame);}
+          requestAnimationFrame(frame);window.__perf01Gaps=gaps;})();"""
+          results=[]
+          def pct(values,p):
+              values=sorted(values)
+              return round(values[max(0,math.ceil(p*len(values))-1)],1) if values else None
+          def state(page):
+              return page.evaluate("JSON.parse(window.iaminaHostedState())")
+          def safe(s,lang,path,screen):
+              assert s["locale"]==lang and s["route"]==path and screen in s["screens"],s
+              assert s["syntheticDb"] and not any(s[k] for k in ("audit","remote","clinicalTransport","realUnlock","authRequests","errors")),s
+          def ready(page,screen):
+              page.wait_for_function("screen => typeof window.iaminaHostedState === 'function' && JSON.parse(window.iaminaHostedState()).screens.includes(screen)",arg=screen,polling=100,timeout=45000)
+              return page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now()))))")
+          def gaps(page,start,end):
+              g=page.evaluate("([a,b]) => window.__perf01Gaps.filter(x=>x[0]>=a && x[0]<=b).map(x=>x[1])",[start,end])
+              return {"samples":len(g),"p95_ms":pct(g,.95),"max_ms":round(max(g),1) if g else None,"over_50ms":sum(x>50 for x in g),"over_1000ms":sum(x>1000 for x in g)}
+          def visual(page,name,save):
+              b=page.screenshot(timeout=30000,animations="allow")
+              im=Image.open(io.BytesIO(b)).convert("RGB")
+              w,h=im.size
+              crop=im.crop((int(w*.08),int(h*.22),int(w*.92),int(h*.78))).resize((100,100))
+              colors=len(crop.getcolors(10001) or [])
+              if save or colors<12: (proof/(name+".png")).write_bytes(b)
+              assert colors>=12,("blank-content-proxy",name,colors)
+              return colors
+          def one(browser,mode,lang,rep):
+              rec={"mode":mode,"locale":lang,"rep":rep,"status":"FAIL","nav":[],"requests":[],"external":[],"missing":[],"errors":[],"font_errors":[],"visual":[]}
+              ctx=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=3,is_mobile=True,has_touch=True,locale=lang+"-MA",service_workers="allow")
+              ctx.add_init_script(init)
+              def guard(route):
+                  u=urlsplit(route.request.url)
+                  if u.scheme=="blob" and urlsplit(u.path).scheme+"://"+urlsplit(u.path).netloc==origin and route.request.method=="GET":
+                      route.continue_();return
+                  if u.scheme+"://"+u.netloc!=origin or route.request.method not in ("GET","HEAD") or u.path.startswith(("/api","/auth")):
+                      rec["external"].append(u.path);route.abort();return
+                  key=u.path.lstrip("/") or "index.html"
+                  if key not in assets:
+                      rec["missing"].append(key);route.fulfill(status=404,headers=headers,body="Not found");return
+                  b=alternative if mode=="default" and key=="flutter_bootstrap.js" else assets[key]
+                  rec["requests"].append({"path":key,"bytes":len(b)})
+                  mime="application/wasm" if key.endswith(".wasm") else mimetypes.guess_type(key)[0] or "application/octet-stream"
+                  route.fulfill(status=200,headers={**headers,"content-type":mime},body=b)
+              ctx.route("**/*",guard)
+              page=ctx.new_page()
+              page.on("pageerror",lambda exc:rec["errors"].append(str(exc)[:500]))
+              def console(msg):
+                  if "fonts.gstatic.com" in msg.text or "Failed to load font" in msg.text or ("engine-font-fallback/" in msg.text and msg.type=="error"):
+                      rec["font_errors"].append(msg.text[:500])
+              page.on("console",console)
+              tag=f"{mode}-{lang}-{rep}"
+              try:
+                  response=page.goto(origin+"/?recette=synthetic&lang="+lang+"#/dashboard",wait_until="domcontentloaded",timeout=30000)
+                  assert response and response.status==200
+                  rec["environment"]=page.evaluate("() => ({vendor:navigator.vendor,ua:navigator.userAgent,dpr:devicePixelRatio,width:innerWidth,height:innerHeight})")
+                  assert rec["environment"]["vendor"]=="Apple Computer, Inc." and "AppleWebKit/" in rec["environment"]["ua"],rec["environment"]
+                  rec["cold_ready_ms"]=round(ready(page,"dashboard"),1)
+                  safe(state(page),lang,"/dashboard","dashboard")
+                  rec["cold_requests"]=list(rec["requests"])
+                  rec["cold_frame_gaps"]=gaps(page,0,rec["cold_ready_ms"])
+                  page.wait_for_timeout(400)
+                  rec["visual"].append(visual(page,tag+"-dashboard",rep==0))
+                  for cycle in range(2):
+                      for path,screen in (("/journal","journal"),("/summary","reports"),("/settings","settings"),("/dashboard","dashboard")):
+                          x,y,w,h=state(page)["boxes"]["mobile-nav-"+path]
+                          before=page.evaluate("performance.now()")
+                          page.touchscreen.tap(x+w/2,y+h/2)
+                          page.wait_for_function("path => location.hash.split('?')[0] === '#'+path",arg=path,polling=50,timeout=15000)
+                          end=ready(page,screen)
+                          safe(state(page),lang,path,screen)
+                          page.wait_for_timeout(400)
+                          after=page.evaluate("performance.now()")
+                          rec["nav"].append({"path":path,"cycle":cycle,"ready_ms":round(end-before,1),"frame_gaps":gaps(page,before,after)})
+                          rec["visual"].append(visual(page,tag+f"-{cycle}-"+screen,rep==0 and cycle==0))
+                  for width,height,label in ((844,390,"landscape"),(390,844,"portrait")):
+                      page.set_viewport_size({"width":width,"height":height})
+                      ready(page,"dashboard")
+                      page.wait_for_timeout(500)
+                      rec["visual"].append(visual(page,tag+"-"+label,True))
+                  n=len(rec["requests"])
+                  page.reload(wait_until="domcontentloaded",timeout=30000)
+                  rec["reload_ready_ms"]=round(ready(page,"dashboard"),1)
+                  safe(state(page),lang,"/dashboard","dashboard")
+                  rec["reload_requests"]=rec["requests"][n:]
+                  page.wait_for_timeout(400)
+                  rec["visual"].append(visual(page,tag+"-reload",rep==0))
+                  assert page.evaluate("async () => JSON.parse(await window.iaminaHostedRows()).count")==63
+                  n=len(rec["requests"])
+                  page.goto(origin+"/",wait_until="domcontentloaded")
+                  assert page.locator("#recette-refusal-label").inner_text()=="RECETTE_REFUSEE"
+                  assert page.evaluate("typeof window.iaminaHostedState")=="undefined"
+                  assert not any(x["path"].endswith((".js",".wasm")) for x in rec["requests"][n:])
+                  assert not any(rec[k] for k in ("external","missing","errors","font_errors")),rec
+                  rec["status"]="PASS"
+              except Exception as exc:
+                  rec["failure"]=str(exc)[:2500]
+                  try: page.screenshot(path=str(proof/(tag+"-failure.png")),timeout=10000)
+                  except Exception: pass
+              finally:
+                  results.append(rec)
+                  (proof/"samples.json").write_text(json.dumps(results,indent=2))
+                  print("PERF01_SAMPLE",json.dumps({k:v for k,v in rec.items() if k not in ("requests","cold_requests","reload_requests")}),flush=True)
+                  ctx.close()
+          with sync_playwright() as p:
+              browser=p.webkit.launch(headless=True)
+              for rep in range(3):
+                  for lang in ("fr","ar"):
+                      for mode in (("cpu","default") if rep%2==0 else ("default","cpu")):
+                          one(browser,mode,lang,rep)
+              browser.close()
+          summary=[]
+          for mode in ("cpu","default"):
+              for lang in ("fr","ar"):
+                  group=[r for r in results if r["mode"]==mode and r["locale"]==lang]
+                  passed=[r for r in group if r["status"]=="PASS"]
+                  nav=[n for r in passed for n in r["nav"]]
+                  summary.append({"mode":mode,"locale":lang,"passed":len(passed),"attempted":len(group),"cold_median_ms":statistics.median([r["cold_ready_ms"] for r in passed]) if passed else None,"reload_median_ms":statistics.median([r["reload_ready_ms"] for r in passed]) if passed else None,"nav_count":len(nav),"nav_p50_ms":pct([n["ready_ms"] for n in nav],.5),"nav_p95_ms":pct([n["ready_ms"] for n in nav],.95),"max_frame_gap_ms":max((n["frame_gaps"]["max_ms"] or 0 for n in nav),default=None),"gaps_over_1000ms":sum(n["frame_gaps"]["over_1000ms"] for n in nav)})
+          receipt={"artifact":16827146843,"source":"c34db6d367f0627f681dc2144e68e83c0ade3312","baseline_bootstrap":sha(boot),"variant_bootstrap":sha(alternative),"summary":summary,"limits":"Linux WebKit headless, emulated viewport/touch/DPR, local fulfilled requests, no physical Safari, no network throttling, rAF/witness proxy not actual paint or Flutter raster profiler; variant not deployable."}
+          (proof/"summary.json").write_text(json.dumps(receipt,indent=2))
+          print("PERF01_SUMMARY",json.dumps(receipt),flush=True)
+          assert len(results)==12 and all(r["status"]=="PASS" for r in results), "Rendering/safety/navigation sample failed; inspect preserved evidence."
+          PY
+      - name: Preserve metrics and screenshots only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: perf-01-r6-evidence
+          path: ${{ runner.temp }}/perf-proof/
+          if-no-files-found: warn
+          retention-days: 14
