@@ -1281,12 +1281,13 @@ jobs:
           test "$wrong_project" -eq 64
           test "$wrong_env" -eq 64
           test "$missing_project" -eq 64
-      - name: Qualify D2 guest delta on protected DEV artifact
+      - name: Prepare and preflight D2 guest qualification
+        id: d2_prepare
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = 48f806605c3730f9a27d42fb3f3b4c772002e692
+          test "$(git hash-object lib/features/navigation/d2_guest_shell.dart)" = 817ff7f4c77f9bcf3482c4fb9f4d4772f749e783
           test "$(git hash-object lib/features/navigation/d2_guest_entry.dart)" = 32affdcc2216aecf702174b9e493775febeaf328
           test "$(git hash-object test/features/navigation/d2_guest_language_test.dart)" = 3ed6a01b7574d68a013d3b6d6edba154885d988f
           test "$(git hash-object test/features/navigation/d2_guest_guide_test.dart)" = 770dcf00cdf0ec2fe37c09df8a28eb6b497404e5
@@ -1298,7 +1299,6 @@ jobs:
           if [[ "$GITHUB_HEAD_REF" = integration/ux-convergence-20261215 ]]; then
             "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_preflight.py
           fi
-          "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_ui_fue.py
       - name: Compare guest startup and navigation against exact published D5
         if: ${{ github.head_ref == 'integration/ux-convergence-20261215' }}
         env:
@@ -1315,6 +1315,15 @@ jobs:
           export D2_BEFORE_WEB="$RUNNER_TEMP/d2-before"
           export D2_AFTER_WEB="$PWD/build/web"
           "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_visual_perf.py
+      - name: Qualify D2 guest delta on protected DEV artifact
+        if: ${{ !cancelled() && steps.d2_prepare.outcome == 'success' }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          export D2_AFTER_WEB="$PWD/build/web"
+          "$RUNNER_TEMP/d2-venv/bin/python" tool/d2_guest_ui_fue.py
       - name: Preserve D2 browser proof
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

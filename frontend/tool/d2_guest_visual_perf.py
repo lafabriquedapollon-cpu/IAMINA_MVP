@@ -48,10 +48,20 @@ def visit(browser, engine, lang, variant, trial):
             assert_direction(page, lang, 390)
             t = perf_counter()
             nav(page, profile, True)
+            profile_tap = perf_counter()
             text_visible(page, languages)
+            profile_ready = perf_counter()
             nav(page, home, True)
+            home_tap = perf_counter()
             text_visible(page, add)
-            row["roundtrip_ms"] = round((perf_counter()-t)*1000, 2)
+            home_ready = perf_counter()
+            row["roundtrip_ms"] = round((home_ready-t)*1000, 2)
+            # Segment diagnostics only. The same interaction sequence and
+            # original round-trip gate apply to BEFORE and AFTER.
+            row["profile_action_ms"] = round((profile_tap-t)*1000, 2)
+            row["profile_ready_ms"] = round((profile_ready-profile_tap)*1000, 2)
+            row["home_action_ms"] = round((home_tap-profile_ready)*1000, 2)
+            row["home_ready_ms"] = round((home_ready-home_tap)*1000, 2)
             assert not errors and not blocked
             row["result"] = "PASS"
         except Exception as err:

@@ -67,16 +67,11 @@ class _D2GuestShellState extends State<D2GuestShell> {
     void select(int index) => setState(() => _section = D2GuestSection.values[index]);
     final wide = MediaQuery.sizeOf(context).width >= 700;
     final expandedRail = MediaQuery.sizeOf(context).width >= 1100;
-    final content = SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1120),
-          child: ListView(
-            padding: EdgeInsets.all(wide ? 32 : 20),
-            children: [
-              _GuestHero(label: labels[selected]),
-              const SizedBox(height: 16),
+    final sectionList = ListView(
+      padding: EdgeInsets.all(wide ? 32 : 20),
+      children: [
+          _GuestHero(label: labels[selected]),
+          const SizedBox(height: 16),
           if (_section == D2GuestSection.profile && widget.onLocaleChanged != null) ...[
             Text(_copy(context, 'Langue de l’interface', 'لغة الواجهة', 'Interface language'),
                 style: Theme.of(context).textTheme.titleMedium),
@@ -152,10 +147,20 @@ class _D2GuestShellState extends State<D2GuestShell> {
                 onPressed: () => widget.onRequireIdentity(action.$1),
               ),
             ),
-            ],
-          ),
-        ),
-      ),
+      ],
+    );
+    // The phone already has a bounded viewport. Keep the original lightweight
+    // scroll layout there; constrain only wide screens.
+    final content = SafeArea(
+      child: wide
+          ? Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: sectionList,
+              ),
+            )
+          : sectionList,
     );
     // A stable widget order keeps all destinations reachable when section
     // content changes, including RTL and the wide navigation rail.
@@ -202,6 +207,8 @@ class _D2GuestShellState extends State<D2GuestShell> {
               ])
             : content,
         bottomNavigationBar: wide ? null : NavigationBar(
+          // Instant section feedback; avoid decorative transition frames.
+          animationDuration: Duration.zero,
           indicatorColor: AminaVisualLanguage.mintSurface,
           selectedIndex: selected,
           onDestinationSelected: select,
