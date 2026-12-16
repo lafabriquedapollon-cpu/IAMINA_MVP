@@ -47,6 +47,8 @@ import 'package:sqlite3/wasm.dart';
 external set _state(JSFunction callback);
 @JS('iaminaHostedRows')
 external set _rows(JSFunction callback);
+@JS('iaminaHostedBootMark')
+external void _bootMark(JSString stage);
 class _MemoryStorage implements FlutterSecureStorage {
   final Map<String, String> _values = {};
   @override
@@ -161,6 +163,7 @@ Future<void> main() async {
     _refuse();
     return;
   }
+  _bootMark('dart-entry'.toJS);
   WidgetsFlutterBinding.ensureInitialized();
   _semantics ??= SemanticsBinding.instance.ensureSemantics();
   final storage = _MemoryStorage();
@@ -176,12 +179,15 @@ Future<void> main() async {
       !scope.databaseName.startsWith('amina_vault_v1_device_')) {
     _refuse(); return;
   }
+  _bootMark('auth-ready'.toJS);
   final sqlite = await WasmSqlite3.loadFromUrl(Uri.base.resolve('sqlite3.wasm'));
+  _bootMark('sqlite-ready'.toJS);
   sqlite.registerVirtualFileSystem(InMemoryFileSystem(), makeDefault: true);
   final db = AppDatabase.testPatientVault(
     WasmDatabase(sqlite3: sqlite, path: '/iamina-hosted-synthetic.sqlite'), scope,
   );
   await _seed(db);
+  _bootMark('seed-ready'.toJS);
   final lock = AppLockService(authService: auth, storage: storage,
     authenticator: _RefuseAuthenticator(), protectedLocalStateProbe: () async => true);
   await lock.initialize();
@@ -210,6 +216,7 @@ Future<void> main() async {
     systemLocale: Locale(Uri.base.queryParameters['lang'] == 'ar' ? 'ar' : 'fr'));
   await locale.refresh();
   await locale.bindCountryScope(scope.databaseName);
+  _bootMark('services-ready'.toJS);
   final router = GoRouter(
     initialLocation: '/dashboard',
     refreshListenable: auth,
@@ -305,6 +312,7 @@ Future<void> main() async {
     }
     _rows = (() => readRows().toJS).toJS;
   }
+  _bootMark('run-app'.toJS);
   runApp(MultiProvider(
     key: root,
     providers: [
@@ -349,5 +357,8 @@ Future<void> main() async {
       ),
     ),
   ));
+  // Wait for Flutter's actual first rasterized frame, not script onload.
+  await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+  _bootMark('first-frame'.toJS);
   // The global handle keeps semantics enabled for the isolated page.
 }

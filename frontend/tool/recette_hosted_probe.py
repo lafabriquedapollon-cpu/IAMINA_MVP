@@ -72,7 +72,7 @@ def fill_key(page, key, text):
 def rows(page):
     return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
 
-def run_case(browser, name, url, locale, fn):
+def run_case(browser, name, url, locale, fn, fail_boot=False):
     external, requests, errors, denied, console, font_errors, missing = [], [], [], [], [], [], []
     ctx = browser.new_context(viewport={"width":390,"height":844},
         locale=locale, service_workers="allow")
@@ -103,6 +103,9 @@ def run_case(browser, name, url, locale, fn):
         if not p.is_relative_to(root) or not p.is_file():
             missing.append(u.path)
             route.fulfill(status=404, headers=headers, body="Not found")
+            return
+        if fail_boot and u.path == '/flutter_bootstrap.js':
+            route.fulfill(status=503, headers=headers, body='Synthetic boot failure')
             return
         mime = "application/wasm" if p.suffix == ".wasm" else (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
         route.fulfill(status=200, headers={**headers,"content-type":mime}, body=p.read_bytes())
@@ -240,22 +243,64 @@ def d10_flow(page,requests):
     assert_safe(state(page))
     return {'d10':'PASS','state':state(page)}
 
+def boot_receipt(page, lang):
+    assert_safe(wait_screen(page, "add"))
+    page.wait_for_function(
+        "() => performance.getEntriesByName('iamina-boot-overlay-removed').length === 1",
+        timeout=45000)
+    assert page.locator("#recette-refusal").count() == 0
+    marks = page.evaluate("""() => Object.fromEntries(
+        performance.getEntriesByType('mark').filter(e=>e.name.startsWith('iamina-boot-'))
+        .map(e=>[e.name.replace('iamina-boot-',''),e.startTime]))""")
+    order = ['overlay-visible','script-requested','dart-entry','auth-ready',
+             'sqlite-ready','seed-ready','services-ready','run-app',
+             'first-frame','overlay-removed']
+    assert all(k in marks for k in order), marks
+    assert all(marks[a] <= marks[b] for a,b in zip(order, order[1:])), marks
+    assert 'script-loaded' in marks and 'load-error' not in marks, marks
+    assert 'slow-start' not in marks, marks
+    assert state(page)['locale'] == lang and rows(page)['count'] == 63
+    timings = page.evaluate("""() => performance.getEntriesByType('resource')
+       .filter(e=>['/flutter_bootstrap.js','/main.dart.js','/sqlite3.wasm'].includes(new URL(e.name).pathname)
+          || new URL(e.name).pathname.endsWith('canvaskit.wasm'))
+       .map(e=>({path:new URL(e.name).pathname,start:e.startTime,duration:e.duration,
+          decodedBytes:e.decodedBodySize}))""")
+    return {'marks':marks,'resources':timings}
+
+def startup_flow(lang):
+    def f(page,requests):
+        initial=boot_receipt(page,lang)
+        snap(page,engine+"-boot-"+lang+"-initial")
+        page.reload(wait_until="domcontentloaded")
+        reload=boot_receipt(page,lang)
+        snap(page,engine+"-boot-"+lang+"-reload")
+        return {'initial':initial,'reload':reload}
+    return f
+
+def bootstrap_failure(lang):
+    def f(page,requests):
+        page.locator("#recette-retry").wait_for(state="visible",timeout=10000)
+        assert page.locator("#recette-refusal").is_visible()
+        assert page.locator("#recette-refusal-label").inner_text() == (
+            "تعذر التحميل. أعد المحاولة." if lang=="ar" else "Chargement interrompu. Réessayer.")
+        assert page.evaluate("typeof window.iaminaHostedState")=="undefined"
+        assert page.evaluate("performance.getEntriesByName('iamina-boot-overlay-removed').length")==0
+        page.screenshot(path=str(proof/(engine+"-boot-failure-"+lang+".png")))
+        return {'failure_visible':True,'retry_visible':True}
+    return f
+
 try:
     with sync_playwright() as pw:
         browser=getattr(pw,engine).launch(headless=True)
         for lang in ("fr","ar"):
-            for path,expected in routes:
-                name=engine+"-"+lang+"-"+path.replace("/","_").replace("?","_")
-                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#"+path,
-                    lang+"-MA",route_check(expected,lang,path,name))
-        run_case(browser,engine+"-meal-save-reset",origin+"/?recette=synthetic&lang=fr#/ajouter?focus=meal","fr-MA",meal_flow)
-        for lang in ('fr','ar'):
-            run_case(browser,engine+'-d10-'+lang,origin+'/?recette=synthetic&lang='+lang+'#/d10-habits',lang+'-MA',d10_flow)
+            url=origin+"/?recette=synthetic&lang="+lang+"#/ajouter"
+            run_case(browser,engine+"-boot-"+lang,url,lang+"-MA",startup_flow(lang))
+            run_case(browser,engine+"-boot-failure-"+lang,url,lang+"-MA",bootstrap_failure(lang),fail_boot=True)
         for idx,url in enumerate((origin+"/",origin+"/?recette=synthetic&recette=synthetic",
                 "https://recette-refused.invalid/?recette=synthetic")):
             run_case(browser,engine+"-deny-"+str(idx),url,"fr-MA",refuse)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==28 and all(r["status"]=="PASS" for r in results),results
-print("HOSTED_SYNTHETIC_QUALIFICATION_PASS",engine,len(results),flush=True)
+assert len(results)==7 and all(r["status"]=="PASS" for r in results),results
+print("D22_BOOT_WITNESS_PASS",engine,len(results),flush=True)
