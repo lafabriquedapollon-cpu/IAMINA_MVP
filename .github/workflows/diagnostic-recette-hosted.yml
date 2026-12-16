@@ -1,4 +1,4 @@
-name: IAMINA D22 optimized card candidate - NO DEPLOY
+name: IAMINA D22 boot qualified static package - NO DEPLOY
 on:
   push:
     branches: [qualification/d22-boot-witness-20261216]
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code f1da14c6bb4f81359f373b3e328a90328a7392c4 "$EXPECTED_SHA" -- . ':!.github/workflows/diagnostic-recette-hosted.yml'
+          git diff --exit-code 788834844e92f6abe7332703731a389c8d3ac5bb "$EXPECTED_SHA" -- . ':!.github/workflows/diagnostic-recette-hosted.yml'
           test "$(git rev-parse "$EXPECTED_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart")" = "$(git rev-parse '9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart')"
           python - <<'PY'
           import json
@@ -285,6 +285,31 @@ jobs:
           "$RUNNER_TEMP/recette-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
           "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps "$RECETTE_ENGINE"
           "$RUNNER_TEMP/recette-venv/bin/python" frontend/tool/recette_hosted_probe.py
+      - name: Package attested static candidate (artifact only)
+        if: success() && matrix.engine == 'chromium'
+        run: |
+          set -euo pipefail
+          (cd "$RECETTE_WEB" && sha256sum -c "$RECETTE_PROOF/build.sha256")
+          mkdir -p "$RUNNER_TEMP/recette-package/.vercel/output/static"
+          cp -a "$RECETTE_WEB/." "$RUNNER_TEMP/recette-package/.vercel/output/static/"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          headers=json.loads(Path(os.environ["RECETTE_HEADERS"]).read_text())
+          out=Path(os.environ["RUNNER_TEMP"])/"recette-package/.vercel/output/config.json"
+          out.write_text(json.dumps({"version":3,"routes":[{"src":"/.*","headers":headers,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}))
+          PY
+          cp "$RECETTE_PROOF/build.sha256" "$RUNNER_TEMP/recette-package/"
+          cp "$RECETTE_PROOF/source.txt" "$RUNNER_TEMP/recette-package/"
+          (cd "$RUNNER_TEMP/recette-package" && tar -czf "$RUNNER_TEMP/recette-hosted-candidate.tar.gz" .)
+          sha256sum "$RUNNER_TEMP/recette-hosted-candidate.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && matrix.engine == 'chromium'
+        with:
+          name: recette-hosted-static-${{ github.sha }}
+          path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve proof only - no deployment
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
