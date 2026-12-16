@@ -165,7 +165,7 @@ jobs:
                   if (u.origin !== location.origin || !assets.includes(u.pathname)) continue;
                   lines.push(u.pathname.split('/').pop() + ' ' + ms(r.startTime) + '→' + ms(r.responseEnd) + ' / ' + bytes(r.transferSize));
                 }
-                panel.textContent = lines.join('\n');
+                panel.textContent = lines.join(String.fromCharCode(10));
                 if (marks['overlay-removed'] !== undefined || marks['load-error'] !== undefined) clearInterval(timer);
               };
               const timer = setInterval(update, 500);
@@ -218,6 +218,16 @@ jobs:
           source = source.replace('<body>', '<body>\n' + gate, 1)
           source = source.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">', 1)
           p.write_text(source)
+          # Check the real generated scripts, not the template's source.
+          import re, subprocess, tempfile
+          scripts = re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", source, re.S | re.I)
+          assert any("iaminaHostedBootMark" in script for script in scripts)
+          with tempfile.TemporaryDirectory() as temp:
+              for i,script in enumerate(scripts):
+                  js_path = Path(temp)/f"inline-{i}.js"
+                  js_path.write_text(script)
+                  subprocess.run(["node","--check",str(js_path)],check=True)
+          print("D22_INLINE_JS_SYNTAX_PASS",len(scripts),flush=True)
           bootstrap = root / "flutter_bootstrap.js"
           js = bootstrap.read_text()
           marker = 'const IAMINA_HOSTED_REVIEW ='
