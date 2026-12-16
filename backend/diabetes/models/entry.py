@@ -1,6 +1,7 @@
 from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import Q
+from diabetes.fields.glucose import CanonicalGlucoseField
 
 
 class LogEntry(models.Model):
@@ -108,11 +109,14 @@ class LogEntry(models.Model):
     )
 
     # Core health data
-    blood_sugar = models.DecimalField(
+    blood_sugar = CanonicalGlucoseField(
         max_digits=5,
         decimal_places=2,
         help_text="Blood sugar level (mg/dL)"
     )
+
+    # Explicit v1 evidence only; NULL is unknown legacy provenance.
+    glucose_quantity_evidence = models.JSONField(null=True, blank=True, editable=False)
 
     meal_description = models.TextField(
         blank=True,

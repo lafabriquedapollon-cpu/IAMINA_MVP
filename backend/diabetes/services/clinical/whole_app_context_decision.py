@@ -6,6 +6,7 @@ LLM authority. It never diagnoses, recommends treatment, or infers missing data.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import timedelta
 from enum import StrEnum
 
@@ -291,16 +292,38 @@ def _reply_meal_history(patient_id: int, message: str) -> str:
     return f"Repas enregistrés le {target_date.isoformat()} : " + " ; ".join(chunks) + "."
 
 
-def _reply_exact_glucose(patient_id: int, message: str) -> str:
+# Narrow DEV integration: only explicit first-person FR/EN historical queries
+# already recognized by the existing classifier. Do not expand clinical routing.
+_D5_SELF_QUERY = re.compile(
+    r"(?:quelle était ma glycémie hier à|what was my glucose yesterday at)"
+    r"\s+(?:[01]?\d|2[0-3])\s*h\s*\??",
+    re.IGNORECASE,
+)
+
+
+def _d5_exact_unavailable(decision: AdviceDecision, language: str) -> AdviceResolution:
+    replies = {
+        "fr": "Je ne peux pas confirmer cette mesure exacte à partir des données enregistrées.",
+        "en": "I cannot confirm this exact reading from the recorded data.",
+        "ar": "لا يمكنني تأكيد هذا القياس بدقة من البيانات المسجلة.",
+    }
+    return AdviceResolution(
+        decision=replace(decision, evidence_refs=(), missing_facts=("verified_recorded_quantity",)),
+        reply=replies.get(language, replies["ar"] if language.startswith("ar") else replies["fr"]),
+    )
+
+
+def _resolve_exact_glucose(patient_id: int, message: str, language: str) -> AdviceResolution:
+    decision = _decision(WholeAppIntent.EXACT_GLUCOSE, language)
     hour_match = re.search(r"\b([01]?\d|2[0-3])\s*h\b", message, re.IGNORECASE)
     target_date = timezone.localdate() - timedelta(days=1) if re.search(
         r"\b(?:hier|yesterday)\b", message, re.IGNORECASE
     ) else timezone.localdate()
     if hour_match is None:
-        return (
+        return AdviceResolution(decision=decision, reply=(
             "Je peux relire une mesure précise si tu indiques une heure enregistrée, "
             "par exemple « hier à 20h »."
-        )
+        ))
     hour = int(hour_match.group(1))
     candidates = [
         row
@@ -309,19 +332,49 @@ def _reply_exact_glucose(patient_id: int, message: str) -> str:
         and timezone.localtime(_event_time(row)).hour == hour
     ]
     if not candidates:
-        return (
+        return AdviceResolution(decision=decision, reply=(
             f"Je ne trouve aucune glycémie enregistrée le {target_date.isoformat()} "
             f"entre {hour:02d}:00 et {hour:02d}:59."
+        ))
+    # The pre-existing internal domain caller supplies the owner; it is not an
+    # authentication or HTTP admission boundary. The public DEV bearer reader
+    # and D1 quarantine remain unchanged. Never round a versioned source into a
+    # claimed original value or select one of several ambiguous readings.
+    if any(row.glucose_quantity_evidence is not None for row in candidates):
+        if len(candidates) != 1 or not _D5_SELF_QUERY.fullmatch(message.strip()):
+            return _d5_exact_unavailable(decision, language)
+        row = candidates[0]
+        from diabetes.services.d5_dev_exact_read import _require_isolated_dev, _render_validated_row
+
+        try:
+            _require_isolated_dev()
+            exact = _render_validated_row(row, patient_id, language)
+        except (RuntimeError, ValueError, TypeError, ArithmeticError):
+            return _d5_exact_unavailable(decision, language)
+        at = timezone.localtime(_event_time(row)).strftime("%H:%M")
+        # ISO date/time is retained, with no conversion or additional inference.
+        reply = f"{target_date.isoformat()} {at} — {exact.resolution.reply}"
+        return AdviceResolution(
+            decision=replace(
+                decision,
+                evidence_refs=(exact.fact.provenance_ref,),
+                required_facts=("recorded_quantity",),
+                limitations=decision.limitations + ("synthetic_dev_only",),
+            ),
+            reply=reply,
         )
+
+    # Legacy rows retain the existing canonical presentation. No retroactive
+    # original unit or source provenance is inferred.
     row = min(
         candidates,
         key=lambda item: abs(timezone.localtime(_event_time(item)).minute),
     )
     at = timezone.localtime(_event_time(row)).strftime("%H:%M")
-    return (
+    return AdviceResolution(decision=decision, reply=(
         f"Le {target_date.isoformat()} à {at}, la glycémie enregistrée est "
         f"{_fmt_number(row.blood_sugar)} mg/dL."
-    )
+    ))
 
 
 def _reply_sleep(patient_id: int) -> str:
@@ -455,12 +508,14 @@ def resolve_whole_app_context(
     if intent is None:
         return None
 
+    if intent is WholeAppIntent.EXACT_GLUCOSE:
+        return _resolve_exact_glucose(patient_id, message, language)
+
     reply_by_intent = {
         WholeAppIntent.DIABETES_TYPE: lambda: _reply_diabetes_type(patient_id),
         WholeAppIntent.TREATMENT: lambda: _reply_treatment(patient_id),
         WholeAppIntent.TARGETS: lambda: _reply_targets(patient_id),
         WholeAppIntent.MEAL_HISTORY: lambda: _reply_meal_history(patient_id, message),
-        WholeAppIntent.EXACT_GLUCOSE: lambda: _reply_exact_glucose(patient_id, message),
         WholeAppIntent.SLEEP_HISTORY: lambda: _reply_sleep(patient_id),
         WholeAppIntent.STRESS_HISTORY: lambda: _reply_stress(patient_id),
         WholeAppIntent.LATEST_LAB: lambda: _reply_latest_lab(patient_id),
