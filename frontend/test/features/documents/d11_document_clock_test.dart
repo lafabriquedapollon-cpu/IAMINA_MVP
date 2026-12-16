@@ -49,7 +49,7 @@ void main() {
     final mixed = aggregateJson()..['lab_values'] = {'hba1c_pct':7.24};
     expect(PulperPreview.fromJson(mixed).canConfirm, isFalse);
     final unknown = aggregateJson();
-    ((unknown['reported_statistics'] as Map)['fields'] as Map)['unknown'] = {};
+    ((unknown['reported_statistics'] as Map)['fields'] as Map)['unknown'] = <String, Object>{};
     expect(PulperPreview.fromJson(unknown).canConfirm, isFalse);
     final blocked = aggregateJson()..['errors'] = ['blocked'];
     expect(PulperPreview.fromJson(blocked).canConfirm, isFalse);
