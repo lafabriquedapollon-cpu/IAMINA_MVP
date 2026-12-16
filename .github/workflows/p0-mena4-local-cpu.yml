@@ -18,7 +18,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = da1f1a196a4e61aceb409f38af65fb57e4719ea1
+          test "$(git rev-parse HEAD^)" = 97218b0ac22e42081fa1adda6d4242e243e3b16f
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -45,7 +45,7 @@ jobs:
         with:
           path: ~/.pub-cache/hosted/pub.dev
           key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
-      - name: Prepare candidate and build same-state before and after (runner only)
+      - name: Prepare updated candidate and build AFTER only (reuse CI12 baseline)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/p0-handoff-proof"
@@ -76,8 +76,8 @@ jobs:
                 const CompanionChatReply(reply: 'Synthetic untrusted suggestion: 118 mg/dL', conversationId: 'synthetic', replyLanguage: 'fr');
           }
           late ProbeDb first;""")
-          fixture=fixture.replace("'d4-dashboard', 'save-log-glass-bar',","'d4-dashboard', 'save-log-glass-bar', 'companion-chat-input', 'companion-record-glucose', 'handoff-unit-mg', 'handoff-unit-mmol', 'post-save-done',")
-          fixture=fixture.replace("if (widget is FilledButton) 'enabled': widget.onPressed != null,","if (widget is FilledButton) 'enabled': widget.onPressed != null,\n            if (widget is ChoiceChip) 'selected': widget.selected,\n            if (widget is TextButton) 'enabled': widget.onPressed != null,")
+          fixture=fixture.replace("'d4-dashboard', 'save-log-glass-bar',","'d4-dashboard', 'save-log-glass-bar', 'companion-chat-input', 'companion-chat-send', 'companion-record-glucose', 'handoff-unit-mg', 'handoff-unit-mmol', 'post-save-done',")
+          fixture=fixture.replace("if (widget is FilledButton) 'enabled': widget.onPressed != null,","if (widget is FilledButton) 'enabled': widget.onPressed != null,\n            if (widget is ChoiceChip) 'selected': widget.selected,\n            if (widget is TextButton) 'enabled': widget.onPressed != null,\n            if (widget is OutlinedButton) 'enabled': widget.onPressed != null,")
           fixture=fixture.replace("first.hold = Completer<void>();","first.hold = null;")
           fixture=fixture.replace("first.loseAck = ack;","first.loseAck = false;")
           start=fixture.index("  final router = GoRouter(")
@@ -106,12 +106,14 @@ jobs:
           edit("lib/features/companion/companion_conversation_screen.dart",[
           ("""                _Composer(
                             controller: _controller,""",
-          """                TextButton(
+          """                OutlinedButton.icon(
                             key: const Key('companion-record-glucose'),
                             onPressed: waitingForReply || _voiceState != _VoiceState.idle
                                 ? null
                                 : () => GoRouter.of(context).push('/ajouter?entry=companion'),
-                            child: Text(_chatText(context, 'Noter une glycémie', 'Record glucose', 'تسجيل قراءة السكر')),
+                            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                            icon: const Icon(Icons.add_rounded),
+                            label: Text(_chatText(context, 'Noter une glycémie', 'Record glucose', 'تسجيل قراءة السكر')),
                           ),
                           _Composer(
                             controller: _controller,""")])
@@ -132,12 +134,16 @@ jobs:
           ("""        AddLogGlucoseCard(
                     controller: _glucoseController,""",
           """        if (widget.requireExplicitUnit) ...[
-                    Text(_voiceCopy('Unité affichée par ton appareil', 'Unit shown by your meter', 'الوحدة الظاهرة على جهاز القياس')),
+                    Text(_voiceCopy('Unité affichée par ton appareil', 'Unit shown by your meter', 'الوحدة الظاهرة على جهاز القياس'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 8, children: [
                       for (final choice in ['mg/dL', 'mmol/L'])
                         ChoiceChip(
                           key: Key(choice == 'mg/dL' ? 'handoff-unit-mg' : 'handoff-unit-mmol'),
                           label: Text(choice, textDirection: TextDirection.ltr),
+                          labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          materialTapTargetSize: MaterialTapTargetSize.padded,
                           selected: _entryUnit == choice,
                           onSelected: (_) {
                             if (_entryUnit == choice || _saving || _pendingSave != null) return;
@@ -176,8 +182,7 @@ jobs:
           assert actual==expected,(actual,expected)
           print("RUNNER_ONLY_CANDIDATE_APPLIED",sorted(actual),flush=True)
           PY
-          PHASE=before python "$RUNNER_TEMP/prepare-handoff.py"
-          (cd frontend && flutter pub get --enforce-lockfile && git diff --exit-code -- pubspec.lock && flutter build web --release --no-pub --no-web-resources-cdn --target=tool/p0_handoff_browser_probe.dart --output="$RUNNER_TEMP/p0-handoff-before")
+          # CI12 baseline 8/8 and archive 16944234700 remain unchanged.
           PHASE=after python "$RUNNER_TEMP/prepare-handoff.py"
           git diff --check
           git diff -- frontend/lib > "$RUNNER_TEMP/p0-handoff-proof/candidate.patch"
@@ -204,7 +209,7 @@ jobs:
       - name: Reuse pinned QA font resources and install browser
         run: |
           set -euo pipefail
-          for phase in before after; do
+          for phase in after; do
             mv "$RUNNER_TEMP/p0-handoff-$phase" "$RUNNER_TEMP/d9-a-web"
             python frontend/tool/d9_b_prepare_fonts.py
             mv "$RUNNER_TEMP/d9-a-web" "$RUNNER_TEMP/p0-handoff-$phase"
@@ -232,8 +237,8 @@ jobs:
                   thread.start()
                   try: yield f"http://127.0.0.1:{server.server_port}"
                   finally: server.shutdown();thread.join()
-          def run(browser,origin,phase,lang,w,h,direct=False):
-              label=f"{phase}-{lang}-{w}x{h}"+("-hostile" if direct else "")
+          def run(browser,origin,phase,lang,w,h,direct=False,extended=False):
+              label=f"{phase}-{lang}-{w}x{h}"+("-hostile" if direct else "")+("-chat-mmol" if extended else "")
               ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,has_touch=w<1000,locale={"fr":"fr-FR","ar":"ar-MA"}[lang],service_workers="block")
               blocked=[];errors=[];http_errors=[];frames=[]
               def guard(route):
@@ -281,6 +286,12 @@ jobs:
                           stage="chat"
                           wait("companion-chat-input")
                           shot("chat")
+                          if extended:
+                              tap("companion-chat-input")
+                              page.keyboard.type("118 mg/dL")
+                              tap("companion-chat-send",True)
+                              page.wait_for_function("JSON.parse(d4Ui()).paragraphs.some(p=>p.text.includes('Synthetic untrusted suggestion: 118 mg/dL'))",timeout=20000)
+                              empty();shot("untrusted-reply")
                           tap("companion-record-glucose",True)
                       stage="empty-form"
                       wait("handoff-unit-mg");wait("handoff-unit-mmol");wait("save-log-button",False)
@@ -299,12 +310,18 @@ jobs:
                       tap("handoff-unit-mmol")
                       page.wait_for_function("JSON.parse(d4Ui())['glucose-input']?.text===''",timeout=10000)
                       wait("save-log-button",False);empty()
-                      tap("handoff-unit-mg")
-                      enter("137");wait("save-log-button",True)
+                      if extended:
+                          enter("7");wait("save-log-button",True)
+                      else:
+                          tap("handoff-unit-mg")
+                          enter("137");wait("save-log-button",True)
+                      empty();shot("final-entry")
                       stage="save"
                       tap("save-log-button",True)
                       wait("post-save-receipt")
-                      s=db();assert s["a"]["calls"]==1 and len(s["a"]["rows"])==1 and s["a"]["rows"][0]["value"]==137 and s["b"]["rows"]==[],s
+                      s=db();assert s["a"]["calls"]==1 and len(s["a"]["rows"])==1 and s["a"]["rows"][0]["value"]==(126 if extended else 137) and s["b"]["rows"]==[],s
+                      if extended:
+                          assert any("mmol/L" in p["text"] for p in ui()["paragraphs"]),ui()["paragraphs"]
                       shot("receipt")
                       stage="new-draft"
                       tap("post-save-add-another")
@@ -323,18 +340,20 @@ jobs:
           with sync_playwright() as pw:
               browser=pw.chromium.launch(args=["--disable-dev-shm-usage"])
               try:
-                  for phase in ("before","after"):
+                  for phase in ("after",):
                       with serve(root/f"p0-handoff-{phase}") as origin:
                           for lang in ("fr","ar"):
                               for w,h in ((390,844),(1280,900)):
                                   for direct in ((False,True) if phase=="before" else (False,)):
                                       results.append(run(browser,origin,phase,lang,w,h,direct))
-                              if phase=="after":results.append(run(browser,origin,phase,lang,390,844,True))
+                              if phase=="after":
+                                  results.append(run(browser,origin,phase,lang,390,844,True))
+                                  results.append(run(browser,origin,phase,lang,390,844,extended=True))
               finally:browser.close()
           (proof/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
           for row in results:print("HANDOFF_BROWSER_CASE "+json.dumps(row,ensure_ascii=False),flush=True)
-          assert len(results)==14 and all(r["status"]=="PASS" for r in results),"HANDOFF_BROWSER_NO_GO"
-          print("HANDOFF_BROWSER_PASS 14/14 (8 baseline observations, 6 candidate cases; synthetic Chromium only)",flush=True)
+          assert len(results)==8 and all(r["status"]=="PASS" for r in results),"HANDOFF_BROWSER_NO_GO"
+          print("HANDOFF_BROWSER_PASS 8/8 (6 affected candidate cases, 2 chat-mmol cases; synthetic Chromium only; CI12 baseline reused)",flush=True)
           PY
           "$RUNNER_TEMP/p0-venv/bin/python" "$RUNNER_TEMP/probe.py"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
