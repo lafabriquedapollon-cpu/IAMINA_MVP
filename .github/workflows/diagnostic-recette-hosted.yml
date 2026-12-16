@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2 "$EXPECTED_SHA" -- . ':!frontend/tool/recette_hosted_candidate.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml'
+          git diff --exit-code 0ee63b052dd2cd3667f2a88d0210f57ca80718aa "$EXPECTED_SHA" -- . ':!frontend/tool/recette_hosted_candidate.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml'
           test "$(git rev-parse "$EXPECTED_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart")" = "$(git rev-parse '9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart')"
           python - <<'PY'
           import json
@@ -131,7 +131,10 @@ jobs:
             label.textContent = ar ? 'جاري تحميل IAMINA…' : 'Chargement d’IAMINA…';
             retry.textContent = ar ? 'إعادة المحاولة' : 'Réessayer';
             retry.addEventListener('click', () => location.reload());
-            const mark = stage => performance.mark('iamina-boot-' + stage);
+            const mark = stage => {
+              const name = 'iamina-boot-' + stage;
+              if (!performance.getEntriesByName(name).length) performance.mark(name);
+            };
             mark('overlay-visible');
             let completed = false;
             const failure = () => {
@@ -149,7 +152,7 @@ jobs:
               mark('slow-start');
             }, 30000);
             window.iaminaHostedBootMark = stage => {
-              if (!['dart-entry','auth-ready','sqlite-ready','seed-ready','services-ready','run-app','first-frame'].includes(stage)) return;
+              if (!['dart-entry','auth-ready','sqlite-ready','seed-ready','services-ready','run-app','first-frame','post-frame','light-theme-start','light-theme-end','dark-theme-start','dark-theme-end'].includes(stage)) return;
               mark(stage);
               if (stage !== 'first-frame' || completed) return;
               completed = true;

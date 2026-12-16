@@ -157,6 +157,14 @@ class _Closed extends StatelessWidget {
 
 SemanticsHandle? _semantics;
 
+ThemeData _timedBootTheme({required bool dark}) {
+  final name = dark ? 'dark-theme' : 'light-theme';
+  _bootMark('$name-start'.toJS);
+  final theme = AminaVisualLanguage.harmonize(dark ? AminaTheme.dark : AminaTheme.light);
+  _bootMark('$name-end'.toJS);
+  return theme;
+}
+
 Future<void> main() async {
   if (!_eligible()) {
     WidgetsFlutterBinding.ensureInitialized();
@@ -313,6 +321,7 @@ Future<void> main() async {
     _rows = (() => readRows().toJS).toJS;
   }
   _bootMark('run-app'.toJS);
+  WidgetsBinding.instance.addPostFrameCallback((_) => _bootMark('post-frame'.toJS));
   runApp(MultiProvider(
     key: root,
     providers: [
@@ -332,8 +341,8 @@ Future<void> main() async {
     child: Consumer2<LocalePreferenceService, TweaksNotifier>(
       builder: (context, l, tweaks, _) => MaterialApp.router(
         title: 'IAMINA — RECETTE SYNTHETIQUE',
-        theme: AminaVisualLanguage.harmonize(AminaTheme.light),
-        darkTheme: AminaVisualLanguage.harmonize(AminaTheme.dark),
+        theme: _timedBootTheme(dark: false),
+        darkTheme: _timedBootTheme(dark: true),
         themeMode: tweaks.isDark ? ThemeMode.dark : ThemeMode.light,
         routerConfig: router, locale: l.locale,
         localizationsDelegates: const [AppLocalizations.delegate,

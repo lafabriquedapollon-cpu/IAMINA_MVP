@@ -259,12 +259,14 @@ def boot_receipt(page, lang):
     assert all(marks[a] <= marks[b] for a,b in zip(order, order[1:])), marks
     assert 'script-loaded' in marks and 'load-error' not in marks, marks
     assert 'slow-start' not in marks, marks
+    stages = ['light-theme-start','light-theme-end','dark-theme-start','dark-theme-end','post-frame']
+    assert all(k in marks for k in stages), marks
+    assert marks['run-app'] <= marks['light-theme-start'] <= marks['light-theme-end'] <= marks['dark-theme-start'] <= marks['dark-theme-end'] <= marks['post-frame'] <= marks['overlay-removed'], marks
     assert state(page)['locale'] == lang and rows(page)['count'] == 63
     timings = page.evaluate("""() => performance.getEntriesByType('resource')
-       .filter(e=>['/flutter_bootstrap.js','/main.dart.js','/sqlite3.wasm'].includes(new URL(e.name).pathname)
-          || new URL(e.name).pathname.endsWith('canvaskit.wasm'))
+       .filter(e=>new URL(e.name).origin===location.origin)
        .map(e=>({path:new URL(e.name).pathname,start:e.startTime,duration:e.duration,
-          decodedBytes:e.decodedBodySize}))""")
+          decodedBytes:e.decodedBodySize,transferBytes:e.transferSize}))""")
     return {'marks':marks,'resources':timings}
 
 def startup_flow(lang):
@@ -292,15 +294,12 @@ def bootstrap_failure(lang):
 try:
     with sync_playwright() as pw:
         browser=getattr(pw,engine).launch(headless=True)
-        for lang in ("fr","ar"):
-            url=origin+"/?recette=synthetic&lang="+lang+"#/ajouter"
-            run_case(browser,engine+"-boot-"+lang,url,lang+"-MA",startup_flow(lang))
-            run_case(browser,engine+"-boot-failure-"+lang,url,lang+"-MA",bootstrap_failure(lang),fail_boot=True)
-        for idx,url in enumerate((origin+"/",origin+"/?recette=synthetic&recette=synthetic",
-                "https://recette-refused.invalid/?recette=synthetic")):
-            run_case(browser,engine+"-deny-"+str(idx),url,"fr-MA",refuse)
+        for trial in range(1,4):
+            for lang in ("fr","ar"):
+                url=origin+"/?recette=synthetic&lang="+lang+"#/ajouter"
+                run_case(browser,engine+"-boot-"+lang+"-"+str(trial),url,lang+"-MA",startup_flow(lang))
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==7 and all(r["status"]=="PASS" for r in results),results
-print("D22_BOOT_WITNESS_PASS",engine,len(results),flush=True)
+assert len(results)==6 and all(r["status"]=="PASS" for r in results),results
+print("D22_BOOT_ATTRIBUTION_PASS",engine,len(results),flush=True)
