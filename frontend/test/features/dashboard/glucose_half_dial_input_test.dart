@@ -291,12 +291,18 @@ void main() {
         find.byKey(const Key('glucose-half-dial-static-layer')));
     final cursorBoundary = tester.renderObject<RenderRepaintBoundary>(
         find.byKey(const Key('glucose-half-dial-cursor-layer')));
-    int paints(RenderRepaintBoundary boundary) =>
-        boundary.debugSymmetricPaintCount + boundary.debugAsymmetricPaintCount;
+    // The boundary counters include parent-only painting. Inspect the
+    // actual recorded picture instead: retaining it means no re-recording.
+    Object recordedPicture(RenderRepaintBoundary boundary) {
+      final layer = boundary.debugLayer! as ContainerLayer;
+      final pictureLayer = layer.firstChild! as PictureLayer;
+      expect(pictureLayer.picture, isNotNull);
+      return pictureLayer.picture!;
+    }
     final oldTrackPainter = tester.widget<CustomPaint>(track).painter!;
     final oldCursorPainter = tester.widget<CustomPaint>(cursor).painter!;
-    final trackBefore = paints(trackBoundary);
-    final cursorBefore = paints(cursorBoundary);
+    final trackBefore = recordedPicture(trackBoundary);
+    var cursorBefore = recordedPicture(cursorBoundary);
     final bounds = tester.getRect(track);
     final center = Offset(bounds.center.dx, bounds.bottom - 18);
     final radius = math.min(bounds.width / 2 - 30, bounds.height - 35);
@@ -307,13 +313,19 @@ void main() {
       await tester.pump();
       expect(reading, d22DialMgdlForFraction(fraction).roundToDouble());
       expect(double.parse(controller.text), reading);
-      expect(paints(trackBoundary), trackBefore);
+      expect(recordedPicture(trackBoundary), same(trackBefore));
+      final cursorAfter = recordedPicture(cursorBoundary);
+      expect(cursorAfter, isNot(same(cursorBefore)));
+      cursorBefore = cursorAfter;
     }
     expect(tester.widget<CustomPaint>(track).painter!
         .shouldRepaint(oldTrackPainter), isFalse);
     expect(tester.widget<CustomPaint>(cursor).painter!
         .shouldRepaint(oldCursorPainter), isTrue);
-    expect(paints(cursorBoundary), greaterThan(cursorBefore));
+    // Positive control: a real paint must be detected by this oracle.
+    trackBoundary.markNeedsPaint();
+    await tester.pump();
+    expect(recordedPicture(trackBoundary), isNot(same(trackBefore)));
     expect(tester.takeException(), isNull);
   });
 

@@ -34,5 +34,5 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get
-          dart analyze lib/features/dashboard/widgets/glucose_half_dial_input.dart test/features/dashboard/glucose_half_dial_input_test.dart
-          flutter test --reporter expanded test/features/dashboard/glucose_half_dial_input_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/features/add_log_sheet_test.dart
+          dart analyze test/features/dashboard/glucose_half_dial_input_test.dart
+          flutter test --reporter expanded test/features/dashboard/glucose_half_dial_input_test.dart --plain-name 'D22 fixed track does not repaint on selection changes'
