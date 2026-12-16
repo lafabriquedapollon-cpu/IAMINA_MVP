@@ -74,11 +74,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Attest aggregate preview and confirmation delta and no deployment
+      - name: Attest exact aggregate test oracle correction and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '09803f37c07383349565c7eb31159614e5d0eee5'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/documents.py backend/diabetes/migrations/0036_labreport_reported_statistics_choice.py backend/diabetes/models/lab_report.py backend/diabetes/services/documents/extractors/pdf_evidence.py backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/services/documents/neutral_adapter.py backend/diabetes/services/documents/portability.py backend/diabetes/services/documents/pulper.py backend/diabetes/services/documents/schema.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '716caf39d9ea802d70466cebbc4d3d3419bf1b05'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -115,6 +115,6 @@ jobs:
           assert cache.delete('d11-ci-probe')
           print('POSTGRES16_REDIS_REAL_PASS')
           PY
-      - name: Reported statistics preview, confirmation and affected regressions
+      - name: Retest exact aggregate preview through persistence FR EN
         working-directory: backend
-        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics_integration.py diabetes/tests/test_d11_reported_statistics.py diabetes/tests/test_d11_pdf_corpus.py diabetes/tests/test_d11_pdf_http.py diabetes/tests/test_d11_pdf_evidence.py diabetes/tests/test_neutral_document_contract.py diabetes/tests/test_d11_xlsx_http.py diabetes/tests/test_document_confirmation_scope.py diabetes/tests/test_document_list_storage_contract.py diabetes/tests/test_document_portability.py --tb=short -rA
+        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics_integration.py::test_http_review_exact_storage_isolation_and_replay --tb=short -rA

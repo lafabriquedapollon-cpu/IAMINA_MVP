@@ -1,5 +1,6 @@
 """Native PDF -> Pulper -> reviewed document -> existing PostgreSQL storage."""
 import hashlib
+import json
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -117,8 +118,39 @@ def test_http_review_exact_storage_isolation_and_replay(owner_client,lines,raw,u
     assert stats["fields"]["gmi"]["value"]=="7.24"
     assert stats["fields"]["period_start"]["value"]=="2026-08-01"
     assert stats["fields"]["period_end"]["value"]=="2026-08-14"
-    assert len(stats["fields"])==17
+    # Independent fixture oracle: exact field identities, values, units and
+    # source literals (including locale-specific decimal separators).
+    french=unit=="mmol/L"
+    low,high=("3.9","10") if french else ("70","180")
+    expected={
+        "period_start":("2026-08-01",None,2),
+        "period_end":("2026-08-14",None,3),
+        "method":("AGP",None,4),
+        "mean_glucose":(raw.replace(",","."),unit,5),
+        "coverage":("92.50","%",6),
+        "gmi":("7.24","%",7),
+        "cv":("34.5","%",8),
+        "tir":("72.50","%",9),
+        "tir_lower":(low,unit,9),
+        "tir_upper":(high,unit,9),
+        "tbr":("2.25","%",10),
+        "tbr_threshold":(low,unit,10),
+        "tbr_comparator":("<",None,10),
+        "tar":("25.25","%",11),
+        "tar_threshold":(high,unit,11),
+        "tar_comparator":(">",None,11),
+    }
+    assert stats["fields"]=={
+        code: {"value":value, "raw_value":value.replace(".",",") if french else value,
+               "unit":expected_unit,"source_ref":f"text:L{line:04d}",
+               "evidence_verified":True}
+        for code,(value,expected_unit,line) in expected.items()
+    }
     review=stats["review_sha256"]
+    payload={key:value for key,value in stats.items() if key!="review_sha256"}
+    assert review==hashlib.sha256(json.dumps(
+        payload,sort_keys=True,ensure_ascii=False,separators=(",",":")
+    ).encode("utf-8")).hexdigest()
     no_writes()
     client.force_login(other)
     assert not confirm(client,p["batch_id"],review)["ok"]
