@@ -1,4 +1,4 @@
-name: IAMINA protected boot synthetic lab publication
+name: IAMINA protected boot diagnostic synthetic lab publication
 on:
   push:
     branches: [release/iamina-dev-static]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Verify exact D10 hosted qualification and package
+      - name: Verify exact D22 hosted qualification and diagnostic package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -31,11 +31,23 @@ jobs:
           test "$(gh api repos/$repo/actions/runs/49791622938 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .head_sha)" = 1c8f0010959a7f29d71d6007d43a9e9355490bb3
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
-          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.id)" = 49794531235
-          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16997489850/zip > "$RUNNER_TEMP/recette.zip"
-          echo "91e80b716243222d4f5fc6bd963112491bf9c843a1696cfa806e610a217ad8df  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+          test "$(gh api repos/$repo/actions/runs/49835846689 --jq .head_sha)" = 5908bb96640a59c8989724e0670f27931f13f13a
+          test "$(gh api repos/$repo/actions/jobs/153555920830 --jq .run_id)" = 49835846689
+          test "$(gh api repos/$repo/actions/jobs/153555920830 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153538164671 --jq .run_id)" = 49830864966
+          test "$(gh api repos/$repo/actions/jobs/153538164671 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49839542385 --jq .head_sha)" = dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71
+          test "$(gh api repos/$repo/actions/runs/49839542385 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49839542385 --jq .head_branch)" = qualification/d22-boot-witness-20261216
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq .run_id)" = 49839542385
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq '.steps[] | select(.name=="Verify and extract exact published artifact") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq '.steps[] | select(.name=="Package exact qualified HTML derivative") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/artifacts/17020086006 --jq .workflow_run.head_sha)" = dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71
+          test "$(gh api repos/$repo/actions/artifacts/17020086006 --jq .workflow_run.id)" = 49839542385
+          test "$(gh api repos/$repo/actions/artifacts/17020086006 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/17020086006/zip > "$RUNNER_TEMP/recette.zip"
+          echo "613fed01472a00c9df0bed24288f5556d6519260504c467674c01a23d4723ecc  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
@@ -46,7 +58,7 @@ jobs:
           with zipfile.ZipFile(root/"recette.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read("recette-hosted-candidate.tar.gz")
-          assert sha(raw)=="a6f15b65e09009d923ac2188151e0afc2df3cee460f09f723178b33808c91a7a"
+          assert sha(raw)=="99ec6f5f1eb656c88f7332e9885715271108e142f58525a952327e4220d0c55a"
           allowed={}
           prefix=".vercel/output/static/"
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
@@ -62,7 +74,7 @@ jobs:
                       assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
                   allowed[name]=t.extractfile(m).read()
           assert sum(map(len,allowed.values()))<100*1024*1024
-          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=a360ab92814ace53629565d8b8ec8cfb96bf6392"
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71"
           static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
           expected={}
           for line in allowed["build.sha256"].decode().splitlines():
@@ -75,6 +87,8 @@ jobs:
           for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
           assert sha(static["flutter_bootstrap.js"])=="09749568402f29865a7cb4be6ce74e9b86df5e1451eb6e1ce77d96e7ca441ee1"
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
+          assert sha(static["index.html"])=="41b0fd3a209214a3294d4b344e045dc4e2e639a7aa6037cb2a87b5b7695bd78b"
+          assert b"if (stage === 'first-frame') return; mark(stage);" not in static["index.html"]
           assert b"iaminaHostedBootMark" in static["index.html"] and b"first-frame" in static["index.html"] and b"recette-retry" in static["index.html"]
           h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
           assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
@@ -103,7 +117,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Verify exact D10 hosted qualification and package
+      - name: Verify exact D22 hosted qualification and diagnostic package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -121,11 +135,23 @@ jobs:
           test "$(gh api repos/$repo/actions/runs/49791622938 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .head_sha)" = 1c8f0010959a7f29d71d6007d43a9e9355490bb3
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
-          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.id)" = 49794531235
-          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16997489850/zip > "$RUNNER_TEMP/recette.zip"
-          echo "91e80b716243222d4f5fc6bd963112491bf9c843a1696cfa806e610a217ad8df  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+          test "$(gh api repos/$repo/actions/runs/49835846689 --jq .head_sha)" = 5908bb96640a59c8989724e0670f27931f13f13a
+          test "$(gh api repos/$repo/actions/jobs/153555920830 --jq .run_id)" = 49835846689
+          test "$(gh api repos/$repo/actions/jobs/153555920830 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153538164671 --jq .run_id)" = 49830864966
+          test "$(gh api repos/$repo/actions/jobs/153538164671 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49839542385 --jq .head_sha)" = dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71
+          test "$(gh api repos/$repo/actions/runs/49839542385 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49839542385 --jq .head_branch)" = qualification/d22-boot-witness-20261216
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq .run_id)" = 49839542385
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq '.steps[] | select(.name=="Verify and extract exact published artifact") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/jobs/153569112198 --jq '.steps[] | select(.name=="Package exact qualified HTML derivative") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/artifacts/17020086006 --jq .workflow_run.head_sha)" = dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71
+          test "$(gh api repos/$repo/actions/artifacts/17020086006 --jq .workflow_run.id)" = 49839542385
+          test "$(gh api repos/$repo/actions/artifacts/17020086006 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/17020086006/zip > "$RUNNER_TEMP/recette.zip"
+          echo "613fed01472a00c9df0bed24288f5556d6519260504c467674c01a23d4723ecc  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
@@ -136,7 +162,7 @@ jobs:
           with zipfile.ZipFile(root/"recette.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read("recette-hosted-candidate.tar.gz")
-          assert sha(raw)=="a6f15b65e09009d923ac2188151e0afc2df3cee460f09f723178b33808c91a7a"
+          assert sha(raw)=="99ec6f5f1eb656c88f7332e9885715271108e142f58525a952327e4220d0c55a"
           allowed={}
           prefix=".vercel/output/static/"
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
@@ -152,7 +178,7 @@ jobs:
                       assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
                   allowed[name]=t.extractfile(m).read()
           assert sum(map(len,allowed.values()))<100*1024*1024
-          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=a360ab92814ace53629565d8b8ec8cfb96bf6392"
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71"
           static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
           expected={}
           for line in allowed["build.sha256"].decode().splitlines():
@@ -165,6 +191,8 @@ jobs:
           for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
           assert sha(static["flutter_bootstrap.js"])=="09749568402f29865a7cb4be6ce74e9b86df5e1451eb6e1ce77d96e7ca441ee1"
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
+          assert sha(static["index.html"])=="41b0fd3a209214a3294d4b344e045dc4e2e639a7aa6037cb2a87b5b7695bd78b"
+          assert b"if (stage === 'first-frame') return; mark(stage);" not in static["index.html"]
           assert b"iaminaHostedBootMark" in static["index.html"] and b"first-frame" in static["index.html"] and b"recette-retry" in static["index.html"]
           h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
           assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
@@ -196,7 +224,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/release/iamina-dev-static
-          test "$RELEASE_ARMED" = RECETTE-BOOT-a360ab9
+          test "$RELEASE_ARMED" = RECETTE-BOOTDIAG-dea29fd
           test -n "$VERCEL_TOKEN"
           python - <<'PY'
           import hashlib,json,os,pathlib,re,subprocess,urllib.request,urllib.parse
@@ -226,14 +254,14 @@ jobs:
           actual={p.relative_to(release).as_posix():hashlib.sha1(p.read_bytes()).hexdigest() for p in (release/".vercel/output").rglob("*") if p.is_file()}
           assert actual==expected
           # Stage only the existing dedicated lab; do not replace its current domain yet.
-          previous="dpl_Ds7vQz8zMzjithNh7QxrrPZDEFga"
+          previous="dpl_A9KxMUL4hxEMHQCTto9NSvGiYcfo"
           def check_lab_alias(want):
               a=get("/v4/aliases/"+host)
               assert a["projectId"]==project and a["deploymentId"]==want and not a.get("protectionBypass")
           check_lab_alias(previous)
           old=get("/v13/deployments/"+previous)
           assert old["projectId"]==project and old["readyState"]=="READY" and old["target"]=="production"
-          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=a360ab92814ace53629565d8b8ec8cfb96bf6392","-m","iaminaSyntheticRecipe=D22-boot-no-card-blur"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
+          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=dea29fdc2f1ca73a387d87a4b1c5dec265ba2c71","-m","iaminaSyntheticRecipe=D22-boot-local-diagnostic"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
           url=result.stdout.strip()
           assert re.fullmatch(r"https://iamina-recette-complete-20261214-[a-z0-9-]+\.vercel\.app",url)
           d=get("/v13/deployments/"+urllib.parse.urlsplit(url).hostname)
@@ -273,5 +301,5 @@ jobs:
           check_baseline()
           anonymous_denied("https://"+host)
           anonymous_denied(url)
-          print("RECETTE_DIAL_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr#/dashboard","rollback",previous,flush=True)
+          print("RECETTE_BOOTDIAG_PUBLICATION_PASS",did,"https://"+host+"/?recette=synthetic&lang=fr&bootdiag=1#/ajouter","rollback",previous,flush=True)
           PY
