@@ -116,7 +116,19 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False):
         route.fulfill(status=200, headers={**headers,"content-type":mime}, body=body)
     ctx.route("**/*",guard)
     page = ctx.new_page()
-    page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
+    page.add_init_script("""(() => {
+      window.__bootLocalErrors=[];
+      const add=(kind,e) => {
+        const message=String(e?.message ?? e?.reason?.message ?? e?.reason ?? '');
+        const stack=String(e?.error?.stack ?? e?.reason?.stack ?? '');
+        if(window.__bootLocalErrors.length<12)
+          window.__bootLocalErrors.push({kind,message:message.slice(0,300),stack:stack.slice(0,800),
+             line:e?.lineno??null,column:e?.colno??null});
+      };
+      window.addEventListener('error',e=>add('error',e));
+      window.addEventListener('unhandledrejection',e=>add('rejection',e));
+    })()""")
+    page.on("pageerror",lambda exc:errors.append(repr(exc)[:500]))
     def capture_console(msg):
         text = msg.text
         if msg.type in ("error","warning") and len(console)<30:
@@ -131,6 +143,7 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False):
         response=page.goto(url,wait_until="domcontentloaded",timeout=30000)
         assert response and response.status == 200
         record["state"]=fn(page,requests,phase)
+        assert all(x["status"]=="PASS" for x in record["state"]), "One or more navigation attempts failed"
         assert not external and not errors and not denied and not font_errors and not missing,(external,errors,denied,font_errors,missing)
         record["status"]="PASS"
     except Exception as exc:
@@ -312,52 +325,75 @@ def diagnostic(page):
       screenWitness:typeof window.iaminaHostedState==='function',
       elapsed:performance.now(),
       visibility:document.visibilityState,
-      webgl2:typeof WebGL2RenderingContext!=='undefined'
+      webgl2:typeof WebGL2RenderingContext!=='undefined',
+      localErrors:window.__bootLocalErrors??[],
+      canvases:Array.from(document.querySelectorAll('canvas')).map(c=>({width:c.width,height:c.height})).slice(0,8)
     })""")
 
-def trial(lang,name,enabled):
+def pixels(data):
+    img=Image.open(io.BytesIO(data)).convert("RGB")
+    crop=img.crop((int(img.width*.03),int(img.height*.08),int(img.width*.97),int(img.height*.93))).resize((100,150))
+    colors=crop.getcolors(15001) or []
+    near_white=sum(n for n,(r,g,b) in colors if min(r,g,b)>245)/15000
+    return {"near_white":round(near_white,4),"colors":len(colors)}
+
+def trial(lang,name):
     def f(page,requests,phase):
-        result={}
-        for kind in ("initial","reload"):
+        result=[]
+        for i in range(4):
+            kind="initial" if i==0 else "reload-"+str(i)
             phase[0]=kind
-            if kind=="reload":
-                page.reload(wait_until="domcontentloaded",timeout=45000)
-            page.wait_for_function("() => performance.getEntriesByName('iamina-boot-overlay-removed').length===1",timeout=55000)
-            s=wait_screen(page,"add")
-            assert_safe(s)
-            assert s["locale"]==lang and rows(page)["count"]==63,s
-            panel=page.locator("#iamina-boot-diagnostic")
-            if enabled:
-                page.wait_for_function("() => document.getElementById('iamina-boot-diagnostic')?.textContent.includes('overlay-removed:')",timeout=5000)
-                receipt=panel.inner_text()
-                assert all(k in receipt for k in ("IAMINA BOOT / LOCAL","dart-entry:","first-frame:","main.dart.js","overlay-removed:")),receipt
-                assert "synthetic" not in receipt and "https://" not in receipt,receipt
-                result[kind]=receipt
-            else:
-                assert panel.count()==0
-            snap(page,name+"-"+kind)
+            record={"phase":kind,"status":"FAIL"}
+            try:
+                if i:
+                    page.reload(wait_until="domcontentloaded",timeout=35000)
+                page.wait_for_function("() => performance.getEntriesByName('iamina-boot-overlay-removed').length===1",timeout=35000)
+                s=wait_screen(page,"add")
+                assert_safe(s)
+                assert s["locale"]==lang and rows(page)["count"]==63,s
+                receipt=diagnostic(page)
+                assert not receipt["overlay"] and "first-frame" in receipt["marks"],receipt
+                data=page.screenshot(path=str(proof/(name+"-"+kind+".png")),timeout=8000)
+                record.update(status="PASS",diagnostic=receipt,pixels=pixels(data))
+            except Exception as exc:
+                record["error"]=str(exc)[:1200]
+                with contextlib.suppress(Exception):
+                    record["diagnostic"]=diagnostic(page)
+                    record["widgets"]=state(page)
+                with contextlib.suppress(Exception):
+                    data=page.screenshot(path=str(proof/(name+"-"+kind+"-failure.png")),timeout=8000)
+                    record["overlay_pixels"]=pixels(data)
+                # Inspect the existing compositor surface, ONLY in this local
+                # isolated test after timeout. Never remove the production gate.
+                overlay=page.locator("#recette-refusal")
+                with contextlib.suppress(Exception):
+                    if overlay.count()==1:
+                        old=overlay.evaluate("(e)=>e.style.opacity")
+                        try:
+                            overlay.evaluate("(e)=>e.style.opacity='0'")
+                            page.wait_for_timeout(500)
+                            data=page.screenshot(path=str(proof/(name+"-"+kind+"-under-overlay.png")),timeout=8000)
+                            record["under_overlay_pixels"]=pixels(data)
+                            record["after_probe"]=diagnostic(page)
+                        finally:
+                            overlay.evaluate("(e,v)=>e.style.opacity=v",old)
+            result.append(record)
+            print("D22_RASTER_ATTEMPT",name,json.dumps(record,ensure_ascii=False),flush=True)
         return result
     return f
 
-def refused(page,requests,phase):
-    r=refuse(page,requests)
-    assert page.locator("#iamina-boot-diagnostic").count()==0
-    return r
-
 try:
     with sync_playwright() as pw:
-        browser=getattr(pw,engine).launch(headless=True)
-        for lang in ("fr","ar"):
-            name=engine+"-diagnostic-"+lang
-            run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"&bootdiag=1#/ajouter",
-                     lang+"-MA",trial(lang,name,True))
-        name=engine+"-ordinary-fr"
-        run_case(browser,name,origin+"/?recette=synthetic&lang=fr#/ajouter","fr-MA",trial("fr",name,False))
-        for i,url in enumerate((origin+"/?bootdiag=1",origin+"/?recette=synthetic&recette=synthetic&bootdiag=1",
-                                "https://recette-refused.invalid/?recette=synthetic&bootdiag=1")):
-            run_case(browser,engine+"-refuse-"+str(i),url,"fr-MA",refused)
+        browser=pw.webkit.launch(headless=True)
+        for i in range(1,4):
+            lang="ar" if i==2 else "fr"
+            for cpu in ((False,True) if i!=2 else (True,False)):
+                name="webkit-stall-"+str(i)+"-"+lang+("-cpu" if cpu else "-exact")
+                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#/ajouter",
+                         lang+"-MA",trial(lang,name),cpu=cpu)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==6 and all(r["status"]=="PASS" for r in results),results
-print("D22_BOOT_DIAG_PASS",engine,len(results),flush=True)
+attempts=[a for r in results for a in r.get("state",[])]
+print("D22_RASTER_STALL_MATRIX",len(attempts),sum(a["status"]=="PASS" for a in attempts),flush=True)
+assert len(results)==6 and len(attempts)==24 and all(r["status"]=="PASS" for r in results), "Inspect individual failed navigation receipts"
