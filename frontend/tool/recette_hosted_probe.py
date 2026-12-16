@@ -315,7 +315,7 @@ def diagnostic(page):
       webgl2:typeof WebGL2RenderingContext!=='undefined'
     })""")
 
-def trial(lang,name):
+def trial(lang,name,enabled):
     def f(page,requests,phase):
         result={}
         for kind in ("initial","reload"):
@@ -326,26 +326,38 @@ def trial(lang,name):
             s=wait_screen(page,"add")
             assert_safe(s)
             assert s["locale"]==lang and rows(page)["count"]==63,s
-            receipt=diagnostic(page)
-            assert not receipt["overlay"] and "first-frame" in receipt["marks"],receipt
+            panel=page.locator("#iamina-boot-diagnostic")
+            if enabled:
+                page.wait_for_function("() => document.getElementById('iamina-boot-diagnostic')?.textContent.includes('overlay-removed:')",timeout=5000)
+                receipt=panel.inner_text()
+                assert all(k in receipt for k in ("IAMINA BOOT / LOCAL","dart-entry:","first-frame:","main.dart.js","overlay-removed:")),receipt
+                assert "synthetic" not in receipt and "https://" not in receipt,receipt
+                result[kind]=receipt
+            else:
+                assert panel.count()==0
             snap(page,name+"-"+kind)
-            result[kind]=receipt
-            print("D22_SAFARI_PHASE",name,kind,json.dumps(receipt,ensure_ascii=False),flush=True)
         return result
     return f
 
+def refused(page,requests,phase):
+    r=refuse(page,requests)
+    assert page.locator("#iamina-boot-diagnostic").count()==0
+    return r
+
 try:
     with sync_playwright() as pw:
-        browser=pw.webkit.launch(headless=True)
-        for i in range(1,5):
-            lang="fr" if i in (1,3) else "ar"
-            for cpu in ((False,True) if i in (1,4) else (True,False)):
-                name="webkit-"+str(i)+"-"+lang+("-cpu" if cpu else "-exact")
-                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#/ajouter",
-                         lang+"-MA",trial(lang,name),cpu=cpu)
+        browser=getattr(pw,engine).launch(headless=True)
+        for lang in ("fr","ar"):
+            name=engine+"-diagnostic-"+lang
+            run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"&bootdiag=1#/ajouter",
+                     lang+"-MA",trial(lang,name,True))
+        name=engine+"-ordinary-fr"
+        run_case(browser,name,origin+"/?recette=synthetic&lang=fr#/ajouter","fr-MA",trial("fr",name,False))
+        for i,url in enumerate((origin+"/?bootdiag=1",origin+"/?recette=synthetic&recette=synthetic&bootdiag=1",
+                                "https://recette-refused.invalid/?recette=synthetic&bootdiag=1")):
+            run_case(browser,engine+"-refuse-"+str(i),url,"fr-MA",refused)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==8,results
-print("D22_SAFARI_DIAGNOSTIC_COMPLETE",len(results),sum(r["status"]=="PASS" for r in results),flush=True)
-assert all(r["status"]=="PASS" for r in results), "One or more WebKit cases failed; inspect partial receipts"
+assert len(results)==6 and all(r["status"]=="PASS" for r in results),results
+print("D22_BOOT_DIAG_PASS",engine,len(results),flush=True)
