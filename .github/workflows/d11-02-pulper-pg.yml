@@ -3,6 +3,8 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths-ignore:
+      - '.github/workflows/d11-03-pdf-evidence.yml'
+      - 'backend/diabetes/tests/test_d11_pdf_evidence.py'
       - '.github/workflows/d11-03-xlsx-web.yml'
       - 'frontend/tool/d11_xlsx_browser_probe.py'
       - 'qualification/d11/xlsx_browser_seed.py'
