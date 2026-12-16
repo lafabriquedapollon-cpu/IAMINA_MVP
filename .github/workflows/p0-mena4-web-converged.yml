@@ -49,15 +49,16 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Attest qualification scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 8768913df0aeaf4bc7bcc87683f794b499aac9bf
-          test "$(git rev-parse HEAD^^)" = 7ca76686e65e620a33f2f3c27b7de6359ce52ca6
+          test "$(git rev-parse HEAD^)" = 9cb9b90cad429bbbb9be077979e78e98981b4bf7
+          test "$(git rev-parse HEAD^^)" = 8768913df0aeaf4bc7bcc87683f794b499aac9bf
+          test "$(git rev-parse HEAD^^^)" = 7ca76686e65e620a33f2f3c27b7de6359ce52ca6
           test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-web-converged.yml'
-          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-web-converged.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/clinical/whole_app_context_decision.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_snapshot.py scripts/p0_mena4_d5_engine_integration.py)"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-web-converged.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/clinical/whole_app_context_decision.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_snapshot.py scripts/p0_mena4_d5_engine_integration.py)"
           python - <<'PY'
           import json,os,pathlib
           assert json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']['private'] is False
@@ -95,25 +96,32 @@ jobs:
           python -m pytest -q core/tests/test_d1_http_quarantine.py --tb=short
   web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: frontend
     env:
       VERCEL_ENV: production
       VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
+      API_BASE_URL: https://stale-build-origin.invalid
+      IAMINA_REMOTE_ACCOUNT_ENROLLMENT: "true"
+      IAMINA_REMOTE_ACCOUNT_SIGN_IN: "true"
+      ENABLE_FIREBASE_MIGRATION: "true"
+      IAMINA_D1_SYNTHETIC_ENTRY: "true"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Compile the existing fail-closed guest Web target, no release
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '8768913df0aeaf4bc7bcc87683f794b499aac9bf'
-          test "$(git rev-parse HEAD^^)" = '7ca76686e65e620a33f2f3c27b7de6359ce52ca6'
-          git diff --exit-code HEAD^^ HEAD -- lib web pubspec.yaml pubspec.lock vercel_build.sh
+          test "$(git rev-parse HEAD^)" = '9cb9b90cad429bbbb9be077979e78e98981b4bf7'
+          test "$(git rev-parse HEAD^^)" = '8768913df0aeaf4bc7bcc87683f794b499aac9bf'
+          test "$(git rev-parse HEAD^^^)" = '7ca76686e65e620a33f2f3c27b7de6359ce52ca6'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-web-converged.yml'
+          git diff --exit-code HEAD^^^ HEAD -- lib web pubspec.yaml pubspec.lock vercel_build.sh tool
           test ! -e ../.env
           test ! -e .env
           bash vercel_build.sh
@@ -121,14 +129,59 @@ jobs:
           echo 'PASS: index.html nonempty'
           test -s build/web/main.dart.js || { echo 'FAIL: missing or empty main.dart.js'; exit 1; }
           echo 'PASS: main.dart.js nonempty'
-          if ! grep -Fq 'https://iamina-dev-unrouted.invalid' build/web/main.dart.js; then
-            echo 'FAIL: expected unrouted origin literal not present in main.dart.js'
-            find build/web -type f -name '*.js' -exec grep -Fl 'https://iamina-dev-unrouted.invalid' {} + || true
+          # The guest branch returns before constructing an API client; an
+          # unused positive URL literal is not a runtime security oracle.
+          # Retain the donor negative stale-origin check and require browser
+          # refusal/no attempted egress on the actual artifact below.
+          if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then
+            echo 'FAIL: inherited API origin leaked into bundle'
             exit 1
           fi
-          echo 'PASS: unrouted origin literal'
           git diff --exit-code -- pubspec.lock || { echo 'FAIL: pubspec.lock changed'; exit 1; }
           echo WEB_CONVERGED_GUEST_BUILD_PASS
+      - name: Run existing guest barrier oracle on the exact compiled artifact
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/d2-venv"
+          "$RUNNER_TEMP/d2-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
+          "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium webkit
+          export D2_AFTER_WEB="$PWD/build/web"
+          export EXPECTED_SHA="$GITHUB_SHA"
+          "$RUNNER_TEMP/d2-venv/bin/python" - <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("tool").resolve()))
+          from d2_guest_ui_fue import PROOF, serve, visit_remaining
+          from playwright.sync_api import sync_playwright
+          root = Path(os.environ["D2_AFTER_WEB"]).resolve()
+          digest = hashlib.sha256((root / "main.dart.js").read_bytes()).hexdigest()
+          PROOF.mkdir(parents=True, exist_ok=True)
+          results = []
+          with sync_playwright() as pw, serve(root) as origin:
+              for viewport in ((390,844),(768,1024),(1280,900)):
+                  for engine in ("chromium","webkit"):
+                      for lang in ("fr","ar"):
+                          browser = getattr(pw,engine).launch(headless=True)
+                          try:
+                              record = visit_remaining(browser,origin,"barriers",lang,viewport)
+                              record.update(source_sha=os.environ["EXPECTED_SHA"], build_sha256=digest, engine=engine, browser_version=browser.version)
+                              results.append(record)
+                              (PROOF/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
+                              print("D2_GUEST_BARRIER",engine,lang,viewport,record["result"],len(record["checks"]),record.get("error",""),flush=True)
+                          finally:
+                              browser.close()
+          assert hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()==digest
+          assert len(results)==12 and all(r["result"]=="PASS" and len(r["checks"])==11 and not r["blocked_requests"] and not r["page_errors"] for r in results), "Guest barrier qualification failed"
+          print("WEB_CONVERGED_GUEST_BARRIERS_PASS 12/12 contexts 132/132 refusals",flush=True)
+          PY
+      - name: Retain actual guest barrier evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iamina-converged-guest-barriers-${{ github.sha }}
+          path: ${{ runner.temp }}/d2-browser-proof/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iamina-converged-guest-web-${{ github.sha }}
