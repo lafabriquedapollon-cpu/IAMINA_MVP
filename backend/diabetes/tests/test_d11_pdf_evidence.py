@@ -53,3 +53,25 @@ class PdfEvidenceAdmissionTest(TestCase):
 
     def test_missing_evidence(self):
         self.reject(8.1,None)
+
+    def test_wrong_unit_refused(self):
+        self.pdf=_pdf("Synthetic laboratory report for qualification, no patient data.\nHbA1c: 7.2 mmol/mol")
+        self.reject(7.2,{"r":"L0002","v":"7.2"})
+
+    def test_conflicting_repeated_analyte_refused(self):
+        self.pdf=_pdf("Synthetic laboratory report for qualification, no patient data.\nHbA1c: 7.2 %\nHbA1c: 8.1 %")
+        self.reject(7.2,{"r":"L0002","v":"7.2 %"})
+
+    def test_partial_numeric_evidence_refused(self):
+        self.reject(7.2,{"r":"L0002","v":"2"})
+
+    def test_legacy_batch_and_tampered_staged_value_refused(self):
+        output,result=self.evaluate(7.2,{"r":"L0002","v":"7.2 %"})
+        self.assertTrue(result.ok)
+        LabReport.objects.all().delete()
+        output.extractor_version="2"
+        self.assertFalse(persist(output,self.patient,"legacy").ok)
+        output.extractor_version="3"
+        output.lab_values.hba1c_pct=8.1
+        self.assertFalse(persist(output,self.patient,"tampered").ok)
+        self.assertFalse(LabReport.objects.exists())

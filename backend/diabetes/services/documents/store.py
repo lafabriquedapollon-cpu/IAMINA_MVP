@@ -31,6 +31,7 @@ from diabetes.services.import_identity import (
 )
 
 from .extractors.spreadsheet import csv_commit_blocker
+from .extractors.pdf_evidence import pdf_commit_blocker
 from .neutral_adapter import provenance_snapshot
 from .schema import PulperOutput
 
@@ -54,7 +55,7 @@ def persist(output: PulperOutput, patient: User, import_batch_id: str) -> StoreR
     """Persist PulperOutput to database. Always returns StoreResult, never raises."""
     result = StoreResult()
     try:
-        blocker = csv_commit_blocker(output)
+        blocker = csv_commit_blocker(output) or pdf_commit_blocker(output)
         if blocker:
             result.errors.append(blocker)
             return result

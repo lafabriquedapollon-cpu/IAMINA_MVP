@@ -23,6 +23,7 @@ import re
 
 from core.ai_egress import TEXT, assert_ai_egress_allowed
 from diabetes.services.documents.extractors.spreadsheet import extract_spreadsheet
+from diabetes.services.documents.extractors.pdf_evidence import PDF_EVIDENCE_VERSION, pdf_commit_blocker
 from diabetes.services.documents.schema import (
     FieldEvidence,
     GlucoseReading,
@@ -134,11 +135,17 @@ def ingest(
         output.errors.append("Erreur d'ingestion du document.")
         output.confidence = 0.0
 
+    pdf_blocker = pdf_commit_blocker(output)
+    if pdf_blocker and not output.errors:
+        output.errors.append(pdf_blocker)
     extracted_count = len(output.glucose_readings)
     validated = PulperShield.validate(output)
     if validated.source_format in ("csv", "excel") and len(validated.glucose_readings) != extracted_count:
         validated.errors.append("csv_shield_rejected_readings")
     _prune_evidence(validated)
+    pdf_blocker = pdf_commit_blocker(validated)
+    if pdf_blocker and not validated.errors:
+        validated.errors.append(pdf_blocker)
     return validated
 
 
@@ -170,7 +177,7 @@ def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: s
     if kind == "pdf":
         raw_text, is_scanned = extract_pdf(file_bytes)
         output.extractor = "media.pdf.tesseract" if is_scanned else "media.pdf.pdfplumber"
-        output.extractor_version = _EXTRACTOR_VERSION
+        output.extractor_version = PDF_EVIDENCE_VERSION
         if is_scanned:
             output.extractor_model = "tesseract:fra+eng"
         output.source_format = "pdf_scanned" if is_scanned else "pdf"

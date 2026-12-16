@@ -3,6 +3,9 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths:
+      - 'backend/diabetes/services/documents/extractors/pdf_evidence.py'
+      - 'backend/diabetes/services/documents/pulper.py'
+      - 'backend/diabetes/services/documents/store.py'
       - '.github/workflows/d11-03-pdf-evidence.yml'
       - 'backend/diabetes/tests/test_d11_pdf_evidence.py'
 permissions:
@@ -59,11 +62,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Attest qualification-only delta and no deployment
+      - name: Attest focused PDF admission delta and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '60f5a62a16bed6ad395f272e561c501a3ffe296f'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/tests/test_d11_pdf_evidence.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '179a6cf192dc5d9424384db6c303c04515d9a36f'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/pdf_evidence.py backend/diabetes/services/documents/pulper.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_pdf_evidence.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -102,4 +105,4 @@ jobs:
           PY
       - name: PDF structured evidence, synthetic model only
         working-directory: backend
-        run: python -m pytest -q diabetes/tests/test_d11_pdf_evidence.py --tb=short -rA
+        run: python -m pytest -q diabetes/tests/test_d11_pdf_evidence.py diabetes/tests/test_pulper*.py diabetes/tests/test_d11_xlsx_http.py diabetes/tests/test_d11_confirmation_integration.py diabetes/tests/test_document_confirmation_scope.py diabetes/tests/test_document_upload_limits.py diabetes/tests/test_pending_document_erasure.py diabetes/tests/test_document_list_storage_contract.py diabetes/tests/test_document_portability.py --tb=short -rA
