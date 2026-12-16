@@ -3,6 +3,11 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths-ignore:
+      - '.github/workflows/d11-03-pdf-web.yml'
+      - 'frontend/tool/d11_pdf_browser_probe.py'
+      - 'qualification/d11/pdf_browser_seed.py'
+      - 'qualification/d11/pdf_browser_verify.py'
+      - 'qualification/d11/pdf_browser_server.py'
       - 'backend/diabetes/tests/test_d11_pdf_http.py'
       - 'backend/diabetes/tests/test_pulper_security.py'
       - 'backend/diabetes/services/documents/extractors/pdf_evidence.py'
