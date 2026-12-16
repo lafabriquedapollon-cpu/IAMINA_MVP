@@ -73,7 +73,7 @@ def fill_key(page, key, text):
 def rows(page):
     return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
 
-def run_case(browser, name, url, locale, fn, fail_boot=False, visual_witness=False):
+def run_case(browser, name, url, locale, fn, fail_boot=False, visual_witness=False, alternate_js=False):
     external, requests, errors, denied, console, font_errors, missing = [], [], [], [], [], [], []
     ctx = browser.new_context(viewport={"width":390,"height":844},
         locale=locale, service_workers="allow")
@@ -109,7 +109,8 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, visual_witness=Fal
             route.fulfill(status=503, headers=headers, body='Synthetic boot failure')
             return
         mime = "application/wasm" if p.suffix == ".wasm" else (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
-        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=p.read_bytes())
+        content = Path(os.environ["RECETTE_AB_JS"]) if alternate_js and u.path=="/main.dart.js" else p
+        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=content.read_bytes())
     ctx.route("**/*",guard)
     page = ctx.new_page()
     frames = []
@@ -343,13 +344,16 @@ def visible_route(lang, screen, name):
 try:
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True)
-        for trial in range(1,4):
-            for screen,path in (("add","/ajouter"),("dashboard","/dashboard")):
-                name=engine+"-visual-"+screen+"-"+str(trial)
-                run_case(browser,name,origin+"/?recette=synthetic&lang=fr#"+path,
-                         "fr-MA",visible_route("fr",screen,name),visual_witness=True)
+        for trial in range(1,5):
+            lang="fr" if trial in (1,3) else "ar"
+            variants=(False,True) if trial in (1,4) else (True,False)
+            for alt in variants:
+                label="no-card-blur" if alt else "baseline"
+                name=engine+"-ab-"+str(trial)+"-"+lang+"-"+label
+                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#/ajouter",
+                         lang+"-MA",visible_route(lang,"add",name),alternate_js=alt)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==6 and all(r["status"]=="PASS" for r in results),results
-print("D22_BOOT_VISUAL_WITNESS_PASS",engine,len(results),flush=True)
+assert len(results)==8 and all(r["status"]=="PASS" for r in results),results
+print("D22_BOOT_BLUR_AB_PASS",engine,len(results),flush=True)
