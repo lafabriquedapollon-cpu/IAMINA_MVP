@@ -72,10 +72,11 @@ def fill_key(page, key, text):
 def rows(page):
     return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
 
-def run_case(browser, name, url, locale, fn, fail_boot=False):
+def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False):
     external, requests, errors, denied, console, font_errors, missing = [], [], [], [], [], [], []
-    ctx = browser.new_context(viewport={"width":390,"height":844},
-        locale=locale, service_workers="allow")
+    ctx = browser.new_context(viewport={"width":390,"height":844}, device_scale_factor=3,
+        is_mobile=True, has_touch=True, locale=locale, service_workers="allow",
+        user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1")
     def guard(route):
         u = urlsplit(route.request.url)
         host_origin = u.scheme + "://" + u.netloc
@@ -108,7 +109,11 @@ def run_case(browser, name, url, locale, fn, fail_boot=False):
             route.fulfill(status=503, headers=headers, body='Synthetic boot failure')
             return
         mime = "application/wasm" if p.suffix == ".wasm" else (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
-        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=p.read_bytes())
+        body=p.read_bytes()
+        if cpu and u.path=="/flutter_bootstrap.js":
+            assert body.count(b"canvasKitForceCpuOnly: false")==1
+            body=body.replace(b"canvasKitForceCpuOnly: false",b"canvasKitForceCpuOnly: true")
+        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=body)
     ctx.route("**/*",guard)
     page = ctx.new_page()
     page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
@@ -120,15 +125,19 @@ def run_case(browser, name, url, locale, fn, fail_boot=False):
                 "engine-font-fallback/" in text and msg.type == "error"):
             font_errors.append(text[:700])
     page.on("console",capture_console)
-    record={"case":name,"status":"FAIL"}
+    record={"case":name,"status":"FAIL","cpu_only":cpu}
+    phase=["initial"]
     try:
         response=page.goto(url,wait_until="domcontentloaded",timeout=30000)
         assert response and response.status == 200
-        record["state"]=fn(page,requests)
+        record["state"]=fn(page,requests,phase)
         assert not external and not errors and not denied and not font_errors and not missing,(external,errors,denied,font_errors,missing)
         record["status"]="PASS"
     except Exception as exc:
         record["error"]=str(exc)[:1500]
+        with contextlib.suppress(Exception):
+            record["partial"]=diagnostic(page)
+        record["phase"]=phase[0]
         with contextlib.suppress(Exception):
             page.screenshot(path=str(proof/(name+"-failure.png")))
     finally:
@@ -291,19 +300,52 @@ def bootstrap_failure(lang):
         return {'failure_visible':True,'retry_visible':True}
     return f
 
+def diagnostic(page):
+    return page.evaluate("""() => ({
+      marks: Object.fromEntries(performance.getEntriesByType('mark')
+        .filter(e=>e.name.startsWith('iamina-boot-'))
+        .map(e=>[e.name.replace('iamina-boot-',''),e.startTime])),
+      resources:performance.getEntriesByType('resource').filter(e=>new URL(e.name).origin===location.origin)
+        .map(e=>({path:new URL(e.name).pathname,start:e.startTime,duration:e.duration,
+          decodedBytes:e.decodedBodySize,transferBytes:e.transferSize})),
+      overlay:!!document.getElementById('recette-refusal'),
+      screenWitness:typeof window.iaminaHostedState==='function',
+      elapsed:performance.now(),
+      visibility:document.visibilityState,
+      webgl2:typeof WebGL2RenderingContext!=='undefined'
+    })""")
+
+def trial(lang,name):
+    def f(page,requests,phase):
+        result={}
+        for kind in ("initial","reload"):
+            phase[0]=kind
+            if kind=="reload":
+                page.reload(wait_until="domcontentloaded",timeout=45000)
+            page.wait_for_function("() => performance.getEntriesByName('iamina-boot-overlay-removed').length===1",timeout=55000)
+            s=wait_screen(page,"add")
+            assert_safe(s)
+            assert s["locale"]==lang and rows(page)["count"]==63,s
+            receipt=diagnostic(page)
+            assert not receipt["overlay"] and "first-frame" in receipt["marks"],receipt
+            snap(page,name+"-"+kind)
+            result[kind]=receipt
+            print("D22_SAFARI_PHASE",name,kind,json.dumps(receipt,ensure_ascii=False),flush=True)
+        return result
+    return f
+
 try:
     with sync_playwright() as pw:
-        browser=getattr(pw,engine).launch(headless=True)
-        for lang in ("fr","ar"):
-            url=origin+"/?recette=synthetic&lang="+lang+"#/ajouter"
-            run_case(browser,engine+"-boot-"+lang,url,lang+"-MA",startup_flow(lang))
-            run_case(browser,engine+"-boot-failure-"+lang,url,lang+"-MA",bootstrap_failure(lang),fail_boot=True)
-        run_case(browser,engine+"-meal-save-reset",origin+"/?recette=synthetic&lang=fr#/ajouter?focus=meal","fr-MA",meal_flow)
-        for idx,url in enumerate((origin+"/",origin+"/?recette=synthetic&recette=synthetic",
-                "https://recette-refused.invalid/?recette=synthetic")):
-            run_case(browser,engine+"-deny-"+str(idx),url,"fr-MA",refuse)
+        browser=pw.webkit.launch(headless=True)
+        for i in range(1,5):
+            lang="fr" if i in (1,3) else "ar"
+            for cpu in ((False,True) if i in (1,4) else (True,False)):
+                name="webkit-"+str(i)+"-"+lang+("-cpu" if cpu else "-exact")
+                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#/ajouter",
+                         lang+"-MA",trial(lang,name),cpu=cpu)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
-assert len(results)==8 and all(r["status"]=="PASS" for r in results),results
-print("D22_OPTIMIZED_CARD_QUALIFICATION_PASS",engine,len(results),flush=True)
+assert len(results)==8,results
+print("D22_SAFARI_DIAGNOSTIC_COMPLETE",len(results),sum(r["status"]=="PASS" for r in results),flush=True)
+assert all(r["status"]=="PASS" for r in results), "One or more WebKit cases failed; inspect partial receipts"
