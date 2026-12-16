@@ -65,8 +65,8 @@ jobs:
       - name: Attest qualification-only delta and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '73d630d8e53318f89de59f0cf861674be96be543'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_pdf_browser_probe.py qualification/d11/pdf_browser_seed.py qualification/d11/pdf_browser_server.py qualification/d11/pdf_browser_verify.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '80418531a511f49acfb8bdcf5c5033af9917124a'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -147,17 +147,7 @@ jobs:
           cd ../frontend
           python tool/d11_pdf_browser_probe.py | tee "$RUNNER_TEMP/d11-browser-proof/browser.log"
           grep -x 'D11_PDF_BROWSER_REAL_HTTP_PASS 12/12' "$RUNNER_TEMP/d11-browser-proof/browser.log"
-          test "$(grep -c '^D11_PDF_SYNTHETIC_MODEL_CALL -c "exec(open('../qualification/d11/pdf_browser_verify.py').read())" | tee "$RUNNER_TEMP/d11-browser-proof/db-witness.log"
-          grep -x 'D11_PDF_BROWSER_DB_WITNESS_PASS 12/12' "$RUNNER_TEMP/d11-browser-proof/db-witness.log"
-      - name: Upload screenshots and metadata only
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: d11-pdf-browser-proof
-          path: ${{ runner.temp }}/d11-browser-proof/
-          if-no-files-found: warn
-          retention-days: 7
- "$RUNNER_TEMP/d11-server.log")" = 24
+          test "$(grep -c '^D11_PDF_SYNTHETIC_MODEL_CALL$' "$RUNNER_TEMP/d11-server.log")" = 24
           cd ../backend
           python manage.py shell -c "exec(open('../qualification/d11/pdf_browser_verify.py').read())" | tee "$RUNNER_TEMP/d11-browser-proof/db-witness.log"
           grep -x 'D11_PDF_BROWSER_DB_WITNESS_PASS 12/12' "$RUNNER_TEMP/d11-browser-proof/db-witness.log"
