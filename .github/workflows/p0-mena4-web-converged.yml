@@ -49,13 +49,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Attest qualification scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 7ca76686e65e620a33f2f3c27b7de6359ce52ca6
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-web-converged.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/clinical/whole_app_context_decision.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_snapshot.py scripts/p0_mena4_d5_engine_integration.py)"
+          test "$(git rev-parse HEAD^)" = 8768913df0aeaf4bc7bcc87683f794b499aac9bf
+          test "$(git rev-parse HEAD^^)" = 7ca76686e65e620a33f2f3c27b7de6359ce52ca6
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-web-converged.yml'
+          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-web-converged.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/clinical/whole_app_context_decision.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_snapshot.py scripts/p0_mena4_d5_engine_integration.py)"
           python - <<'PY'
           import json,os,pathlib
           assert json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']['private'] is False
@@ -104,20 +106,28 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Compile the existing fail-closed guest Web target, no release
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '7ca76686e65e620a33f2f3c27b7de6359ce52ca6'
-          git diff --exit-code HEAD^ HEAD -- lib web pubspec.yaml pubspec.lock vercel_build.sh
+          test "$(git rev-parse HEAD^)" = '8768913df0aeaf4bc7bcc87683f794b499aac9bf'
+          test "$(git rev-parse HEAD^^)" = '7ca76686e65e620a33f2f3c27b7de6359ce52ca6'
+          git diff --exit-code HEAD^^ HEAD -- lib web pubspec.yaml pubspec.lock vercel_build.sh
           test ! -e ../.env
           test ! -e .env
           bash vercel_build.sh
-          test -s build/web/index.html
-          test -s build/web/main.dart.js
-          grep -Fq 'https://iamina-dev-unrouted.invalid' build/web/main.dart.js
-          git diff --exit-code -- pubspec.lock
+          test -s build/web/index.html || { echo 'FAIL: missing or empty index.html'; exit 1; }
+          echo 'PASS: index.html nonempty'
+          test -s build/web/main.dart.js || { echo 'FAIL: missing or empty main.dart.js'; exit 1; }
+          echo 'PASS: main.dart.js nonempty'
+          if ! grep -Fq 'https://iamina-dev-unrouted.invalid' build/web/main.dart.js; then
+            echo 'FAIL: expected unrouted origin literal not present in main.dart.js'
+            find build/web -type f -name '*.js' -exec grep -Fl 'https://iamina-dev-unrouted.invalid' {} + || true
+            exit 1
+          fi
+          echo 'PASS: unrouted origin literal'
+          git diff --exit-code -- pubspec.lock || { echo 'FAIL: pubspec.lock changed'; exit 1; }
           echo WEB_CONVERGED_GUEST_BUILD_PASS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
