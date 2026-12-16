@@ -326,21 +326,29 @@ def diagnostic(page):
 def trial(lang,name,enabled):
     def f(page,requests,phase):
         result={}
-        for kind in ("initial","reload"):
+        for kind in ("initial","reload","reload-2","reload-3"):
             phase[0]=kind
-            if kind=="reload":
+            if kind!="initial":
                 page.reload(wait_until="domcontentloaded",timeout=45000)
             page.wait_for_function("() => performance.getEntriesByName('iamina-boot-overlay-removed').length===1",timeout=55000)
             s=wait_screen(page,"add")
             assert_safe(s)
             assert s["locale"]==lang and rows(page)["count"]==63,s
+            marks=diagnostic(page)["marks"]
+            kicks=[marks[k] for k in marks if k.startswith("raster-kick-")]
+            assert len(kicks)<=5 and all(marks["post-frame"] <= t <= marks["first-frame"] for t in kicks),marks
+            assert marks["post-frame"] <= marks["first-frame"] <= marks["overlay-removed"],marks
+            if "raster-finished" in marks:
+                assert marks["raster-finished"] <= marks["raster-report"] <= marks["first-frame"],marks
+            result[kind]={"marks":marks}
             panel=page.locator("#iamina-boot-diagnostic")
             if enabled:
                 page.wait_for_function("() => document.getElementById('iamina-boot-diagnostic')?.textContent.includes('overlay-removed:')",timeout=5000)
                 receipt=panel.inner_text()
                 assert all(k in receipt for k in ("IAMINA BOOT / LOCAL","dart-entry:","first-frame:","main.dart.js","overlay-removed:")),receipt
                 assert "synthetic" not in receipt and "https://" not in receipt,receipt
-                result[kind]=receipt
+                assert " / kicks " in receipt,receipt
+                result[kind]["receipt"]=receipt
             else:
                 assert panel.count()==0
             snap(page,name+"-"+kind)
@@ -397,4 +405,4 @@ try:
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
 assert len(results)==7 and all(r["status"]=="PASS" for r in results),results
-print("D22_BOOT_RELOAD_DIAG_PASS",engine,len(results),flush=True)
+print("D22_BOUNDED_RASTER_WAKEUP_PASS",engine,len(results),flush=True)

@@ -1,6 +1,9 @@
 // Dedicated synthetic hosted-review candidate. Not a product bootstrap,
 // not an audit admission, no real patient identity, credential or database.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show FrameTiming, FramePhase;
+import 'hosted_first_frame_wakeup.dart';
 import 'dart:js_interop';
 import 'd10_hosted_screen.dart';
 import 'package:amina/core/theme/app_theme.dart';
@@ -49,6 +52,8 @@ external set _state(JSFunction callback);
 external set _rows(JSFunction callback);
 @JS('iaminaHostedBootMark')
 external void _bootMark(JSString stage);
+@JS('iaminaHostedBootTiming')
+external void _bootTiming(JSNumber rasterFinishMs);
 class _MemoryStorage implements FlutterSecureStorage {
   final Map<String, String> _values = {};
   @override
@@ -321,7 +326,18 @@ Future<void> main() async {
     _rows = (() => readRows().toJS).toJS;
   }
   _bootMark('run-app'.toJS);
-  WidgetsBinding.instance.addPostFrameCallback((_) => _bootMark('post-frame'.toJS));
+  final binding = WidgetsBinding.instance;
+  final firstPostFrame = Completer<void>();
+  void observeRasterTiming(List<FrameTiming> timings) {
+    if (timings.isNotEmpty) {
+      _bootTiming((timings.first.timestampInMicroseconds(FramePhase.rasterFinish) / 1000).toJS);
+    }
+  }
+  binding.addPostFrameCallback((_) {
+    _bootMark('post-frame'.toJS);
+    binding.addTimingsCallback(observeRasterTiming);
+    firstPostFrame.complete();
+  });
   runApp(MultiProvider(
     key: root,
     providers: [
@@ -366,8 +382,23 @@ Future<void> main() async {
       ),
     ),
   ));
-  // Wait for Flutter's actual first rasterized frame, not script onload.
-  await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+  // The web engine reports buffered raster timings only on subsequent
+  // raster submissions. A quiet first screen can otherwise wait indefinitely.
+  // Keep the actual engine witness; request at most five additional frames.
+  await firstPostFrame.future;
+  try {
+    await awaitHostedFirstFrame(
+      rasterized: binding.waitUntilFirstFrameRasterized,
+      requestFrame: (attempt) {
+        if (!binding.firstFrameRasterized && binding.framesEnabled) {
+          _bootMark('raster-kick-$attempt'.toJS);
+          binding.scheduleFrame();
+        }
+      },
+    );
+  } finally {
+    binding.removeTimingsCallback(observeRasterTiming);
+  }
   _bootMark('first-frame'.toJS);
   // The global handle keeps semantics enabled for the isolated page.
 }
