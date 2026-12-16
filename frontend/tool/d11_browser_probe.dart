@@ -11,7 +11,6 @@ import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/services/api_client.dart';
 import 'package:amina/services/auth_service.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
