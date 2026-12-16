@@ -1,4 +1,4 @@
-name: IAMINA D22 reload diagnostic resilience - NO DEPLOY
+name: IAMINA D22 diagnostic attested package - NO DEPLOY
 on:
   push:
     branches: [qualification/d22-boot-witness-20261216]
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
-          git diff --exit-code a360ab92814ace53629565d8b8ec8cfb96bf6392 HEAD -- . ':!.github/workflows/diagnostic-recette-hosted.yml' ':!frontend/tool/recette_hosted_probe.py'
+          git diff --exit-code 5908bb96640a59c8989724e0670f27931f13f13a HEAD -- . ':!.github/workflows/diagnostic-recette-hosted.yml'
           test "$(gh api repos/$repo/actions/runs/49794531235 --jq .head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
           test "$(gh api repos/$repo/actions/runs/49794531235 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.id)" = 49794531235
@@ -102,13 +102,48 @@ jobs:
           (Path(os.environ["RECETTE_PROOF"])/"html-delta.json").write_text(json.dumps(receipt))
           print("D22_BOOT_DIAG_INDEX_ONLY",json.dumps(receipt),flush=True)
           PY
-      - name: Qualify opt-in local receipt and refusals
+      - name: Package exact qualified HTML derivative
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python -m venv "$RUNNER_TEMP/recette-venv"
-          "$RUNNER_TEMP/recette-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
-          "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps "$RECETTE_ENGINE"
-          "$RUNNER_TEMP/recette-venv/bin/python" frontend/tool/recette_hosted_probe.py
+          repo=lafabriquedapollon-cpu/IAMINA_MVP
+          test "$(gh api repos/$repo/actions/runs/49835846689 --jq .head_sha)" = 5908bb96640a59c8989724e0670f27931f13f13a
+          test "$(gh api repos/$repo/actions/jobs/153555920830 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153538164671 --jq .conclusion)" = success
+          python - <<'PY'
+          import hashlib, io, json, os, pathlib, tarfile, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          web=pathlib.Path(os.environ["RECETTE_WEB"])
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile(root/"recette.zip") as z:
+              raw=z.read("recette-hosted-candidate.tar.gz")
+          assert sha(raw)=="a6f15b65e09009d923ac2188151e0afc2df3cee460f09f723178b33808c91a7a"
+          with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
+              original={m.name.removeprefix("./"):t.extractfile(m).read() for m in t if m.isfile()}
+          prefix=".vercel/output/static/"
+          before={k[len(prefix):]:v for k,v in original.items() if k.startswith(prefix)}
+          after={str(p.relative_to(web)):p.read_bytes() for p in web.rglob("*") if p.is_file()}
+          assert before.keys()==after.keys() and len(after)==62
+          assert [k for k in before if before[k]!=after[k]]==["index.html"]
+          assert sha(after["index.html"])=="41b0fd3a209214a3294d4b344e045dc4e2e639a7aa6037cb2a87b5b7695bd78b"
+          assert b"if (stage === 'first-frame') return; mark(stage);" not in after["index.html"]
+          entries={prefix+k:v for k,v in after.items()}
+          entries[".vercel/output/config.json"]=original[".vercel/output/config.json"]
+          entries["build.sha256"]="".join(sha(v)+"  ./"+k+"\n" for k,v in sorted(after.items())).encode()
+          entries["source.txt"]=("SOURCE_SHA="+os.environ["GITHUB_SHA"]+"\n").encode()
+          out=root/"recette-hosted-candidate.tar.gz"
+          with tarfile.open(out,"w:gz") as t:
+              for k,v in sorted(entries.items()):
+                  m=tarfile.TarInfo(k);m.size=len(v);m.mode=0o644;t.addfile(m,io.BytesIO(v))
+          print("D22_BOOT_DIAG_PACKAGE_PASS",len(after),sha(out.read_bytes()),sum(map(len,after.values())),flush=True)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recette-hosted-static-${{ github.sha }}
+          path: ${{ runner.temp }}/recette-hosted-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve diagnostic proof only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
