@@ -359,16 +359,38 @@ class GlucoseHalfDialInput extends StatelessWidget {
                         decreasedValue: lower == null ? null : '${_display(lower)} $unit',
                         onIncrease: upper == null ? null : () => adjust(upper),
                         onDecrease: lower == null ? null : () => adjust(lower),
-                        child: CustomPaint(
-                          key: const Key('glucose-half-dial-arc'),
-                          painter: _PremiumGlucoseArcPainter(
-                            hitSize: size,
-                            fraction: d22DialFractionForMgdl(displayed),
-                            hasValue: selected != null,
-                            outline: colors.outlineVariant,
-                            accent: d22GlucoseDialAmbientColor(valueMgdl),
-                            dark: theme.brightness == Brightness.dark,
-                          ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // The ring owns the existing annular hit test.
+                            // Retain its layer while the cursor moves.
+                            RepaintBoundary(
+                              key: const Key('glucose-half-dial-static-layer'),
+                              child: CustomPaint(
+                                key: const Key('glucose-half-dial-arc'),
+                                painter: _GlucoseArcTrackPainter(
+                                  hitSize: size,
+                                  dark: theme.brightness == Brightness.dark,
+                                ),
+                              ),
+                            ),
+                            // Decorative cursor must never claim the gesture
+                            // arena or alter the ring's hit-test geometry.
+                            IgnorePointer(
+                              child: RepaintBoundary(
+                                key: const Key('glucose-half-dial-cursor-layer'),
+                                child: CustomPaint(
+                                  key: const Key('glucose-half-dial-cursor'),
+                                  painter: _GlucoseArcCursorPainter(
+                                    fraction: d22DialFractionForMgdl(displayed),
+                                    hasValue: selected != null,
+                                    accent: d22GlucoseDialAmbientColor(valueMgdl),
+                                    dark: theme.brightness == Brightness.dark,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -511,21 +533,13 @@ class _DialPointerSurfaceState extends State<_DialPointerSurface> {
   );
 }
 
-class _PremiumGlucoseArcPainter extends CustomPainter {
-  const _PremiumGlucoseArcPainter({
+class _GlucoseArcTrackPainter extends CustomPainter {
+  const _GlucoseArcTrackPainter({
     required this.hitSize,
-    required this.fraction,
-    required this.hasValue,
-    required this.outline,
-    required this.accent,
     required this.dark,
   });
 
   final Size hitSize;
-  final double fraction;
-  final bool hasValue;
-  final Color outline;
-  final Color accent;
   final bool dark;
 
   @override
@@ -603,7 +617,31 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
       );
     }
 
+  }
+
+  @override
+  bool shouldRepaint(covariant _GlucoseArcTrackPainter old) =>
+      hitSize != old.hitSize || dark != old.dark;
+}
+
+class _GlucoseArcCursorPainter extends CustomPainter {
+  const _GlucoseArcCursorPainter({
+    required this.fraction,
+    required this.hasValue,
+    required this.accent,
+    required this.dark,
+  });
+
+  final double fraction;
+  final bool hasValue;
+  final Color accent;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
     if (!hasValue) return;
+    final center = Offset(size.width / 2, size.height - 18);
+    final radius = math.min(size.width / 2 - 30, size.height - 35);
     final theta = math.pi + fraction * math.pi;
     final cursor = Offset(
       center.dx + radius * math.cos(theta),
@@ -621,7 +659,7 @@ class _PremiumGlucoseArcPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _PremiumGlucoseArcPainter old) =>
-      hitSize != old.hitSize || fraction != old.fraction || hasValue != old.hasValue ||
-      outline != old.outline || accent != old.accent || dark != old.dark;
+  bool shouldRepaint(covariant _GlucoseArcCursorPainter old) =>
+      fraction != old.fraction || hasValue != old.hasValue ||
+      accent != old.accent || dark != old.dark;
 }
