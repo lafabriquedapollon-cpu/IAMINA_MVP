@@ -15,7 +15,7 @@ from diabetes.services.documents.pulper import (
     _SYSTEM_PROMPT,
     ingest,
 )
-from diabetes.services.documents.schema import PulperOutput
+from diabetes.services.documents.schema import FieldEvidence, LabValues, PulperOutput
 from diabetes.services.documents.store import persist
 from media.documents.extractors.image import _runtime_ocr_capabilities, extract_image
 from media.documents.extractors.pdf import _try_pdfplumber, extract_pdf
@@ -303,6 +303,37 @@ class PulperRawRetentionSecurityTest(TestCase):
     def test_new_import_does_not_persist_full_extracted_text(self):
         patient = User.objects.create_user(username="pulper-security-patient")
         output = PulperOutput(
+            document_type="lab_report",
+            source_format="pdf",
+            confidence=0.9,
+            source_sha256="c" * 64,
+            extractor="media.pdf.pdfplumber",
+            extractor_version="3",
+            raw_text="PATIENT_SECRET_RAW_TEXT\nHbA1c: 7.2 %",
+            lab_values=LabValues(
+                hba1c_pct=7.2,
+                evidence={"hba1c_pct": FieldEvidence(
+                    raw_value="7.2 %",
+                    source_ref="text:L0002",
+                    verified=True,
+                )},
+            ),
+        )
+
+        result = persist(output, patient, "security-batch")
+        self.assertTrue(result.ok, result.errors)
+        report = patient.lab_reports.get(pk=result.lab_report_id)
+        self.assertEqual(report.raw_text, "")
+        self.assertEqual(float(report.hba1c_pct), 7.2)
+        self.assertEqual(report.extraction_provenance["fields"]["lab_values.hba1c_pct"]["source_ref"], "text:L0002")
+        self.assertNotIn(
+            "PATIENT_SECRET_RAW_TEXT",
+            str(report.extraction_provenance),
+        )
+
+    def test_legacy_unqualified_pdf_does_not_persist_raw_or_structured_data(self):
+        patient = User.objects.create_user(username="pulper-security-legacy-patient")
+        output = PulperOutput(
             document_type="medical_report",
             source_format="pdf",
             confidence=0.9,
@@ -310,12 +341,7 @@ class PulperRawRetentionSecurityTest(TestCase):
             raw_text="PATIENT_SECRET_RAW_TEXT",
             clinical_notes="verified structured note",
         )
-
-        result = persist(output, patient, "security-batch")
-        self.assertTrue(result.ok, result.errors)
-        report = patient.lab_reports.get(pk=result.lab_report_id)
-        self.assertEqual(report.raw_text, "")
-        self.assertNotIn(
-            "PATIENT_SECRET_RAW_TEXT",
-            str(report.extraction_provenance),
-        )
+        result = persist(output, patient, "legacy-security-batch")
+        self.assertFalse(result.ok)
+        self.assertIn("pdf_reimport_required", result.errors)
+        self.assertFalse(patient.lab_reports.exists())

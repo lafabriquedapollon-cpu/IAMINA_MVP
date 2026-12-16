@@ -3,6 +3,7 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths-ignore:
+      - 'backend/diabetes/tests/test_pulper_security.py'
       - 'backend/diabetes/services/documents/extractors/pdf_evidence.py'
       - 'backend/diabetes/services/documents/store.py'
       - '.github/workflows/d11-03-pdf-evidence.yml'
