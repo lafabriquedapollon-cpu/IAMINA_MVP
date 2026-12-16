@@ -3,6 +3,8 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths-ignore:
+      - 'backend/diabetes/services/documents/extractors/reported_statistics.py'
+      - 'backend/diabetes/tests/test_d11_reported_statistics.py'
       - 'backend/diabetes/tests/test_d11_pdf_corpus.py'
       - 'frontend/lib/features/documents/document_import_screen_presentation.dart'
       - '.github/workflows/d11-03-pdf-web.yml'

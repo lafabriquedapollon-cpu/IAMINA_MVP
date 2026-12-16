@@ -3,6 +3,8 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths:
+      - 'backend/diabetes/services/documents/extractors/reported_statistics.py'
+      - 'backend/diabetes/tests/test_d11_reported_statistics.py'
       - 'backend/diabetes/tests/test_d11_pdf_corpus.py'
       - 'backend/diabetes/tests/test_d11_pdf_http.py'
       - 'backend/diabetes/tests/test_pulper_security.py'
@@ -65,11 +67,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Attest PDF corpus test-only delta and no deployment
+      - name: Attest inactive reported statistics parser and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '9dbf9dcc809b775ae54781be21284d2eaa425fee'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/tests/test_d11_pdf_corpus.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = 'ba62c2c2375a56883384d46e7b38ec5d55c3ac76'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/tests/test_d11_reported_statistics.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -106,6 +108,6 @@ jobs:
           assert cache.delete('d11-ci-probe')
           print('POSTGRES16_REDIS_REAL_PASS')
           PY
-      - name: Digital PDF bilingual corpus, real HTTP and PostgreSQL
+      - name: Reported statistics native PDF contract, no external model
         working-directory: backend
-        run: python -m pytest -q diabetes/tests/test_d11_pdf_corpus.py --tb=short -rA
+        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics.py --tb=short -rA
