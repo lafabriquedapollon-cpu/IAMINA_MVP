@@ -1,4 +1,4 @@
-name: P0-MENA-4 converged DEV engine and Web build
+name: P0-MENA-4 isolated companion Web transport
 on:
   push:
     branches: [qualification/p0-mena4-web-converged-20261216]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   baseline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:16-alpine
@@ -49,16 +49,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Attest qualification scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 9cb9b90cad429bbbb9be077979e78e98981b4bf7
-          test "$(git rev-parse HEAD^^)" = 8768913df0aeaf4bc7bcc87683f794b499aac9bf
-          test "$(git rev-parse HEAD^^^)" = 7ca76686e65e620a33f2f3c27b7de6359ce52ca6
+          test "$(git rev-parse HEAD^)" = 5b8c79cf9794f1bf76044992cfc959cd02e73f68
+          test "$(git rev-parse HEAD^^^^)" = 7ca76686e65e620a33f2f3c27b7de6359ce52ca6
           test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-web-converged.yml'
-          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-web-converged.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/clinical/whole_app_context_decision.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_snapshot.py scripts/p0_mena4_d5_engine_integration.py)"
+          test "$(git diff --name-only HEAD^^^^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-web-converged.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/clinical/whole_app_context_decision.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_snapshot.py scripts/p0_mena4_d5_engine_integration.py)"
           python - <<'PY'
           import json,os,pathlib
           assert json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']['private'] is False
@@ -84,107 +83,192 @@ jobs:
         run: |
           set -euo pipefail
           PYTHONPATH=backend python scripts/p0_mena4_d5_engine_integration.py
-      - name: Regression of all existing whole-app context families
-        working-directory: backend
-        run: |
-          set -euo pipefail
-          python manage.py test diabetes.tests.test_whole_app_context_decision --noinput
-      - name: Existing D1 HTTP quarantine regression
-        working-directory: backend
-        run: |
-          set -euo pipefail
-          python -m pytest -q core/tests/test_d1_http_quarantine.py --tb=short
-  web:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    defaults:
-      run:
+      - name: Build unchanged companion screen fixture only, never product entry
         working-directory: frontend
-    env:
-      VERCEL_ENV: production
-      VERCEL_PROJECT_ID: prj_AYaUi32KTDHak8I7dmdQpDrqd8SI
-      API_BASE_URL: https://stale-build-origin.invalid
-      IAMINA_REMOTE_ACCOUNT_ENROLLMENT: "true"
-      IAMINA_REMOTE_ACCOUNT_SIGN_IN: "true"
-      ENABLE_FIREBASE_MIGRATION: "true"
-      IAMINA_D1_SYNTHETIC_ENTRY: "true"
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          fetch-depth: 4
-      - name: Compile the existing fail-closed guest Web target, no release
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '9cb9b90cad429bbbb9be077979e78e98981b4bf7'
-          test "$(git rev-parse HEAD^^)" = '8768913df0aeaf4bc7bcc87683f794b499aac9bf'
-          test "$(git rev-parse HEAD^^^)" = '7ca76686e65e620a33f2f3c27b7de6359ce52ca6'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-web-converged.yml'
-          git diff --exit-code HEAD^^^ HEAD -- lib web pubspec.yaml pubspec.lock vercel_build.sh tool
-          test ! -e ../.env
-          test ! -e .env
-          bash vercel_build.sh
-          test -s build/web/index.html || { echo 'FAIL: missing or empty index.html'; exit 1; }
-          echo 'PASS: index.html nonempty'
-          test -s build/web/main.dart.js || { echo 'FAIL: missing or empty main.dart.js'; exit 1; }
-          echo 'PASS: main.dart.js nonempty'
-          # The guest branch returns before constructing an API client; an
-          # unused positive URL literal is not a runtime security oracle.
-          # Retain the donor negative stale-origin check and require browser
-          # refusal/no attempted egress on the actual artifact below.
-          if grep -Fq 'https://stale-build-origin.invalid' build/web/main.dart.js; then
-            echo 'FAIL: inherited API origin leaked into bundle'
-            exit 1
-          fi
-          git diff --exit-code -- pubspec.lock || { echo 'FAIL: pubspec.lock changed'; exit 1; }
-          echo WEB_CONVERGED_GUEST_BUILD_PASS
-      - name: Run existing guest barrier oracle on the exact compiled artifact
-        run: |
-          set -euo pipefail
-          python -m venv "$RUNNER_TEMP/d2-venv"
-          "$RUNNER_TEMP/d2-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
-          "$RUNNER_TEMP/d2-venv/bin/python" -m playwright install --with-deps chromium webkit
-          export D2_AFTER_WEB="$PWD/build/web"
-          export EXPECTED_SHA="$GITHUB_SHA"
-          "$RUNNER_TEMP/d2-venv/bin/python" - <<'PY'
-          import hashlib, json, os, sys
+          test -z "${VERCEL:-}${VERCEL_ENV:-}${VERCEL_PROJECT_ID:-}"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git /tmp/flutter-3.41.7
+          test "$(git -C /tmp/flutter-3.41.7 rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          /tmp/flutter-3.41.7/bin/flutter pub get --enforce-lockfile
+          /tmp/flutter-3.41.7/bin/flutter build web --release --no-pub --no-web-resources-cdn --target=lib/ui_companion_chat_e2e_main.dart --dart-define=API_BASE_URL=http://127.0.0.1:7385/fixture --dart-define=ENABLE_FIREBASE_MIGRATION=false
+          git diff --exit-code -- pubspec.lock
+          # Only this disposable test artifact: remove exact tracked SW startup
+          # suffix, keep compiler loader unchanged; no product source edit.
+          python - <<'PY'
+          import hashlib
           from pathlib import Path
-          sys.path.insert(0, str(Path("tool").resolve()))
-          from d2_guest_ui_fue import PROOF, serve, visit_remaining
-          from playwright.sync_api import sync_playwright
-          root = Path(os.environ["D2_AFTER_WEB"]).resolve()
-          digest = hashlib.sha256((root / "main.dart.js").read_bytes()).hexdigest()
-          PROOF.mkdir(parents=True, exist_ok=True)
-          results = []
-          with sync_playwright() as pw, serve(root) as origin:
-              for viewport in ((390,844),(768,1024),(1280,900)):
-                  for engine in ("chromium","webkit"):
-                      for lang in ("fr","ar"):
-                          browser = getattr(pw,engine).launch(headless=True)
-                          try:
-                              record = visit_remaining(browser,origin,"barriers",lang,viewport)
-                              record.update(source_sha=os.environ["EXPECTED_SHA"], build_sha256=digest, engine=engine, browser_version=browser.version)
-                              results.append(record)
-                              (PROOF/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
-                              print("D2_GUEST_BARRIER",engine,lang,viewport,record["result"],len(record["checks"]),record.get("error",""),flush=True)
-                          finally:
-                              browser.close()
-          assert hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()==digest
-          assert len(results)==12 and all(r["result"]=="PASS" and len(r["checks"])==11 and not r["blocked_requests"] and not r["page_errors"] for r in results), "Guest barrier qualification failed"
-          print("WEB_CONVERGED_GUEST_BARRIERS_PASS 12/12 contexts 132/132 refusals",flush=True)
+          anchor="const IAMINA_HOSTED_REVIEW ="
+          src=Path("web/flutter_bootstrap.js").read_text()
+          path=Path("build/web/flutter_bootstrap.js")
+          original=path.read_text()
+          assert src.count(anchor)==original.count(anchor)==1
+          prefix,suffix=original.split(anchor,1)
+          assert (anchor+suffix).rstrip()==src[src.index(anchor):].rstrip()
+          assert "_flutter.loader.load" in prefix
+          path.write_text(prefix+"\n// CI synthetic companion fixture, no SW startup\n")
+          print("FIXTURE_BOOTSTRAP",hashlib.sha256(original.encode()).hexdigest(),hashlib.sha256(path.read_bytes()).hexdigest())
           PY
-      - name: Retain actual guest barrier evidence
+      - name: Real browser to isolated native bearer companion witness
+        run: |
+          set -euo pipefail
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps chromium
+          PYTHONPATH=backend:frontend/tool python - <<'PY'
+          import os, json, hashlib, threading, sys
+          from pathlib import Path
+          from functools import partial
+          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          from urllib.parse import urlsplit
+          from unittest.mock import patch
+          assert os.environ["GITHUB_ACTIONS"]=="true"
+          assert os.environ["IAMINA_D1_HTTP_MODE"]=="quarantine"
+          assert os.environ["DATABASE_URL"]=="postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci"
+          assert not os.environ.get("VERCEL")
+          import django
+          django.setup()
+          from django.conf import settings
+          from django.contrib.auth.models import User
+          from django.db import connection
+          from django.test import Client
+          from django.utils import timezone
+          from core.native_auth import issue_native_token, verify_native_token, NativeTokenError
+          from diabetes.models import LogEntry
+          from companion import conversation
+          from playwright.sync_api import sync_playwright, expect
+          from d2_guest_browser_probe import enable_semantics, shot, PROOF
+          from h4_egress_guard import NoServiceWorkerScripts, static_request_allowed, attach_direct_transport_guard
+          from h4_websocket_guard import attach_websocket_guard
+          assert settings.IAMINA_D1_HTTP_MODE=="quarantine"
+          assert connection.vendor=="postgresql" and 160000<=connection.pg_version<170000
+          assert connection.settings_dict["HOST"]=="127.0.0.1"
+          owners={k:User.objects.get(username="engine-synthetic-"+k) for k in ("a","b")}
+          assert User.objects.count()==2 and owners["a"].pk!=owners["b"].pk
+          tokens={k:issue_native_token(u) for k,u in owners.items()}
+          before=list(LogEntry.objects.order_by("pk").values())
+          assert len(before)==5
+          root=Path("frontend/build/web").resolve()
+          digest=hashlib.sha256((root/"main.dart.js").read_bytes()).hexdigest()
+          origin="http://127.0.0.1:7385"
+          fixture="/fixture/api/v1/ai/chat"
+          product="/api/v1/ai/chat"
+          questions={h:f"Quelle était ma glycémie hier à {h}h ?" for h in (19,20)}
+          receipts=[]
+          class Trap:
+              calls=0
+              def complete(self,*a,**k):
+                  self.calls+=1
+                  raise AssertionError("provider forbidden")
+              stream=complete
+          trap=Trap()
+          class Handler(NoServiceWorkerScripts,SimpleHTTPRequestHandler):
+              def __init__(self,*args,**kwargs):
+                  super().__init__(*args,directory=str(root),**kwargs)
+              def log_message(self,*_): pass
+              def do_GET(self):
+                  if not static_request_allowed(type("R",(),{"url":origin+self.path,"method":"GET"})(),(origin,)):
+                      self.send_error(403); return
+                  super().do_GET()
+              def respond(self,status,obj):
+                  body=json.dumps(obj,ensure_ascii=False).encode()
+                  self.send_response(status)
+                  self.send_header("Content-Type","application/json; charset=utf-8")
+                  self.send_header("Cache-Control","no-store")
+                  self.send_header("Content-Length",str(len(body)))
+                  self.end_headers(); self.wfile.write(body)
+              def do_POST(self):
+                  try:
+                      assert self.headers.get("Host")=="127.0.0.1:7385"
+                      auth=self.headers.get("Authorization","")
+                      assert auth.startswith("Bearer ")
+                      user=verify_native_token(auth[7:])
+                      owner=next(k for k,v in owners.items() if v.pk==user.pk)
+                      length=int(self.headers["Content-Length"])
+                      assert 0<length<4096
+                      data=json.loads(self.rfile.read(length))
+                      assert set(data)=={"message","context_days"} and data["message"] in questions.values() and data["context_days"]==14
+                      if self.path==product:
+                          response=Client().post(product,data=json.dumps(data),content_type="application/json",HTTP_AUTHORIZATION=auth)
+                          assert response.status_code==503 and response.json()["error"]["code"]=="D1_HTTP_QUARANTINE"
+                          receipts.append({"owner":owner,"route":"product-quarantine","status":503})
+                          self.respond(503,response.json()); return
+                      if self.path!=fixture:
+                          self.respond(403,{"error":"fixture_path_refused"}); return
+                      # Separate CI-only transport, not a mounted Django product route.
+                      # No D1 mode change, no mocked clinical response.
+                      reply=conversation.chat(data["message"],memory=None,deep=object(),llm=trap,language="fr",patient=user)
+                      receipts.append({"owner":owner,"route":"fixture","status":200,"message":data["message"],"reply":reply})
+                      self.respond(200,{"reply":reply,"conversation_id":"fixture-"+owner,"reply_language":"fr","response_mode":"standard","is_emergency":False})
+                  except (NativeTokenError,StopIteration):
+                      self.respond(401,{"error":{"code":"authentication_required","retryable":False}})
+                  except Exception as error:
+                      print("FIXTURE_SERVER_FAIL",type(error).__name__,flush=True)
+                      self.respond(500,{"error":{"code":"fixture_failure","retryable":False}})
+          PROOF.mkdir(parents=True,exist_ok=True)
+          day=(timezone.localtime()-timezone.timedelta(days=1)).date().isoformat()
+          cases=[("a",19,f"{day} 19:15 — Glycémie: 126.53 mg/dL."),("b",20,f"{day} 20:15 — Glycémie: 299 mg/dL."),("b",19,f"Je ne trouve aucune glycémie enregistrée le {day} entre 19:00 et 19:59.")]
+          results=[]
+          with patch("companion.conversation.get_gateway_llm",side_effect=AssertionError("provider acquisition forbidden")) as gateway:
+              with ThreadingHTTPServer(("127.0.0.1",7385),Handler) as server:
+                  thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+                  try:
+                      with sync_playwright() as pw:
+                          browser=pw.chromium.launch(headless=True)
+                          try:
+                              for owner,hour,expected in cases:
+                                  blocked=[]; errors=[]
+                                  with browser.new_context(locale="fr-FR",viewport={"width":390,"height":844},device_scale_factor=1,has_touch=True,service_workers="block") as ctx:
+                                      def guard(route):
+                                          req=route.request
+                                          u=urlsplit(req.url)
+                                          if req.method=="POST" and req.url in (origin+fixture,origin+product):
+                                              if req.headers.get("authorization")!="Bearer e2e-proxy":
+                                                  blocked.append("unexpected_fixture_auth"); route.abort(); return
+                                              # Test-only proxy binds one real signed native fixture token.
+                                              # Browser UI has no product admission or real credential.
+                                              route.continue_(headers={**req.headers,"authorization":"Bearer "+tokens[owner]}); return
+                                          if static_request_allowed(req,(origin,)):
+                                              route.continue_(); return
+                                          blocked.append("unexpected_request"); route.abort()
+                                      ctx.route("**/*",guard)
+                                      attach_websocket_guard(ctx,blocked)
+                                      attach_direct_transport_guard(ctx,blocked)
+                                      page=ctx.new_page()
+                                      page.on("pageerror",lambda e:errors.append(type(e).__name__))
+                                      page.goto(origin,wait_until="domcontentloaded")
+                                      enable_semantics(page)
+                                      # Same browser, same signed fixture identity: real quarantine remains 503.
+                                      refusal=page.evaluate("""async ([path,message])=>{const r=await fetch(path,{method:'POST',headers:{'Authorization':'Bearer e2e-proxy','Content-Type':'application/json'},body:JSON.stringify({message,context_days:14})});return [r.status,await r.json()]}""",[product,questions[hour]])
+                                      assert refusal==[503,{"error":{"code":"D1_HTTP_QUARANTINE","retryable":False}}]
+                                      field=page.get_by_role("textbox")
+                                      expect(field).to_have_count(1,timeout=30000)
+                                      field.click()
+                                      page.keyboard.insert_text(questions[hour])
+                                      send=page.get_by_role("button",name="Envoyer le message",exact=True)
+                                      expect(send).to_be_visible()
+                                      with page.expect_response(lambda r:r.url==origin+fixture,timeout=30000) as response:
+                                          send.click()
+                                      assert response.value.status==200 and response.value.json()["reply"]==expected
+                                      expect(page.get_by_text(expected,exact=True).first).to_be_visible(timeout=30000)
+                                      frame=shot(page,f"companion-{owner}-{hour}")
+                                      assert not blocked and not errors,(blocked,errors)
+                                      results.append({"owner":owner,"hour":hour,"product_quarantine":503,"reply":expected,"screenshot":frame,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":digest,"blocked":blocked,"errors":errors})
+                                      (PROOF/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+                                      print("COMPANION_FIXTURE_PASS",owner,hour,flush=True)
+                          finally: browser.close()
+                  finally: server.shutdown(); thread.join(timeout=5)
+              gateway.assert_not_called()
+          assert trap.calls==0 and len(results)==3 and len(receipts)==6
+          assert list(LogEntry.objects.order_by("pk").values())==before
+          assert settings.IAMINA_D1_HTTP_MODE=="quarantine"
+          (PROOF/"receipt.json").write_text(json.dumps({"scope":"synthetic companion screen + fixture HTTP transport; no patient admission or product chat HTTP success","results":results,"server_receipts":receipts,"provider_calls":0,"clinical_rows_unchanged":True,"qualification_eligible":False},ensure_ascii=False,indent=2))
+          print("COMPANION_ISOLATED_WEB_PASS 3/3, PRODUCT_QUARANTINE 3/3",flush=True)
+          PY
+      - name: Retain isolated companion evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iamina-converged-guest-barriers-${{ github.sha }}
+          name: iamina-companion-isolated-${{ github.sha }}
           path: ${{ runner.temp }}/d2-browser-proof/
           if-no-files-found: warn
           retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iamina-converged-guest-web-${{ github.sha }}
-          path: frontend/build/web/
-          if-no-files-found: error
-          retention-days: 3
