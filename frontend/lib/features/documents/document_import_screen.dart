@@ -274,6 +274,9 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
     final p = _preview!;
     final l10n = AppLocalizations.of(context)!;
     final warnings = l10n.localizedImportWarnings(p.warnings);
+    final hideUnverifiedPdf =
+        (p.sourceFormat == 'pdf' || p.sourceFormat == 'pdf_scanned') &&
+        !p.canConfirm;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -291,7 +294,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
                     : l10n.importBlockedBody),
             const SizedBox(height: 16),
           ],
-          if (p.glucoseReadings.isNotEmpty) ...[
+          if (!hideUnverifiedPdf && p.glucoseReadings.isNotEmpty) ...[
             _SectionHeader(
               title: l10n.glucoseReadings,
               count: p.glucoseReadings.length,
@@ -300,13 +303,13 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             _GlucoseReadingsList(readings: p.glucoseReadings),
             const SizedBox(height: 16),
           ],
-          if (!p.labValues.isEmpty) ...[
+          if (!hideUnverifiedPdf && !p.labValues.isEmpty) ...[
             _SectionHeader(title: l10n.labResults),
             const SizedBox(height: 8),
             _LabValuesCard(values: p.labValues),
             const SizedBox(height: 16),
           ],
-          if (p.medications.isNotEmpty) ...[
+          if (!hideUnverifiedPdf && p.medications.isNotEmpty) ...[
             _SectionHeader(
               title: l10n.medicines,
               count: p.medications.length,
@@ -315,7 +318,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             ...p.medications.map((m) => _MedicationTile(med: m)),
             const SizedBox(height: 16),
           ],
-          if (p.clinicalNotes.isNotEmpty) ...[
+          if (!hideUnverifiedPdf && p.clinicalNotes.isNotEmpty) ...[
             _SectionHeader(title: l10n.clinicalNotes),
             const SizedBox(height: 8),
             _NotesCard(notes: p.clinicalNotes),
@@ -329,7 +332,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             const _EmptyCard(),
             const SizedBox(height: 16),
           ],
-          if (p.hasUsefulData) ...[
+          if (!hideUnverifiedPdf && p.hasUsefulData) ...[
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(

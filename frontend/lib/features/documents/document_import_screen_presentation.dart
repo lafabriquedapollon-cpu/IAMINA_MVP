@@ -291,6 +291,12 @@ class _GlucoseRow extends StatelessWidget {
   }
 }
 
+// Display the numeric API value without introducing a new rounding rule.
+String _labDisplayValue(double value) {
+  final text = value.toString();
+  return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+}
+
 class _LabValuesCard extends StatelessWidget {
   final LabValuesPreview values;
   const _LabValuesCard({required this.values});
@@ -310,37 +316,37 @@ class _LabValuesCard extends StatelessWidget {
           if (values.hba1cPct != null)
             _LabRow(
               label: 'HbA1c',
-              value: '${values.hba1cPct!.toStringAsFixed(1)} %',
+              value: '${_labDisplayValue(values.hba1cPct!)} %',
             ),
           if (values.fastingGlucoseMgdl != null)
             _LabRow(
               label: l10n.fastingGlucose,
-              value: '${values.fastingGlucoseMgdl!.toStringAsFixed(0)} mg/dL',
+              value: '${_labDisplayValue(values.fastingGlucoseMgdl!)} mg/dL',
             ),
           if (values.totalCholesterolMgdl != null)
             _LabRow(
               label: l10n.totalCholesterol,
-              value: '${values.totalCholesterolMgdl!.toStringAsFixed(0)} mg/dL',
+              value: '${_labDisplayValue(values.totalCholesterolMgdl!)} mg/dL',
             ),
           if (values.hdlMgdl != null)
             _LabRow(
               label: 'HDL',
-              value: '${values.hdlMgdl!.toStringAsFixed(0)} mg/dL',
+              value: '${_labDisplayValue(values.hdlMgdl!)} mg/dL',
             ),
           if (values.ldlMgdl != null)
             _LabRow(
               label: 'LDL',
-              value: '${values.ldlMgdl!.toStringAsFixed(0)} mg/dL',
+              value: '${_labDisplayValue(values.ldlMgdl!)} mg/dL',
             ),
           if (values.triglyceridesMgdl != null)
             _LabRow(
               label: l10n.triglycerides,
-              value: '${values.triglyceridesMgdl!.toStringAsFixed(0)} mg/dL',
+              value: '${_labDisplayValue(values.triglyceridesMgdl!)} mg/dL',
             ),
           if (values.creatinineUmol != null)
             _LabRow(
               label: l10n.creatinine,
-              value: '${values.creatinineUmol!.toStringAsFixed(0)} µmol/L',
+              value: '${_labDisplayValue(values.creatinineUmol!)} µmol/L',
             ),
           if (values.reportDate != null)
             _LabRow(label: l10n.reportDate, value: values.reportDate!),

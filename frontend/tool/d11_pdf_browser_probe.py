@@ -24,12 +24,12 @@ def pdf(value):
     stream=io.BytesIO()
     doc=canvas.Canvas(stream)
     for y,line in zip((790,766,742),("Synthetic laboratory report for qualification, no patient data.",
-            f"HbA1c: {value} %","Fasting glucose: 126 mg/dL")):
+            f"HbA1c: {value} %","Fasting glucose: 126.5 mg/dL")):
         doc.drawString(72,y,line)
     doc.save()
     return stream.getvalue()
 
-valid=pdf("7.2")
+valid=pdf("7.24")
 invalid=pdf("8.1")
 cases = [(engine, lang, w, h) for engine in ("chromium", "webkit")
          for lang in ("fr", "ar") for w, h in ((390, 844), (768, 1024), (1280, 900))]
@@ -152,12 +152,12 @@ def exercise(browser, origin, engine, lang, w, h):
         preview=choose(valid)
         assert preview['source_format']=='pdf'
         assert not preview["errors"] and not preview["glucose_readings"], preview["errors"]
-        assert preview["lab_values"]["hba1c_pct"]==7.2
-        assert preview["lab_values"]["fasting_glucose_mgdl"]==126
+        assert preview["lab_values"]["hba1c_pct"]==7.24
+        assert preview["lab_values"]["fasting_glucose_mgdl"]==126.5
         control("d11-confirm-import",True)
         assert reports()==[]
         control("d11-review-ready")
-        assert "7.2 %" in ui()["texts"] and "126 mg/dL" in ui()["texts"]
+        assert "7.24 %" in ui()["texts"] and "126.5 mg/dL" in ui()["texts"]
         assert not any("extracted=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
         shot("preview")
         with page.expect_response(lambda r: "/api/v1/documents/confirm/" in r.url
@@ -170,7 +170,7 @@ def exercise(browser, origin, engine, lang, w, h):
         assert ui()["d11-import-result"]["text"]==expected
         shot("saved")
         assert len(reports())==1
-        assert reports()[0]["hba1c_pct"]==7.2 and reports()[0]["fasting_glucose_mgdl"]==126
+        assert reports()[0]["hba1c_pct"]==7.24 and reports()[0]["fasting_glucose_mgdl"]==126.5
         tap("d11-import-another",True)
         preview=choose(invalid)
         assert preview['errors'] and preview['needs_review']
@@ -179,6 +179,8 @@ def exercise(browser, origin, engine, lang, w, h):
         assert button is None or button['enabled'] is False
         control("d11-review-blocked")
         assert "d11-review-ready" not in ui()
+        assert not any(x in ui()["texts"] for x in ("HbA1c", "7.24 %", "126.5 mg/dL"))
+        assert "d11-confirm-import" not in ui()
         assert not any("csv_review_required" in x or "timestamp_requires_review=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
         shot("blocked")
         assert len(reports())==1
