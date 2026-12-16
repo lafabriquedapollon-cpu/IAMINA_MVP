@@ -1,4 +1,4 @@
-"""Staging only: native PDF -> Pulper -> neutral record, no admission yet."""
+"""Native PDF -> Pulper -> reviewed document -> existing PostgreSQL storage."""
 import hashlib
 from dataclasses import replace
 from unittest.mock import patch
@@ -7,17 +7,19 @@ import pytest
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
-
 from diabetes.api.v1.documents import _pending_key
 from diabetes.evals.pulper_qualification import _pdf
 from diabetes.models import LabReport, LogEntry
 from diabetes.services.documents.neutral_adapter import from_neutral, to_neutral
+from diabetes.services.documents.extractors.reported_statistics import statistics_snapshot
+from diabetes.services.documents.portability import build_document_portability_export
 from diabetes.services.documents.pulper import ingest
 from diabetes.services.documents.store import persist
 from diabetes.tests.test_api import create_patient
 from diabetes.tests.test_d11_reported_statistics import EN, FR
 
-BLOCKED="reported_statistics_pending_qualification"
+TYPE="reported_glucose_statistics"
+BLOCKED="reported_statistics_review_required"
 
 
 @pytest.fixture
@@ -37,35 +39,52 @@ def parse(lines):
         output=ingest(data,"synthetic.pdf","application/pdf")
         factory.assert_not_called()
     assert output.source_sha256==hashlib.sha256(data).hexdigest()
-    assert output.document_type=="reported_glucose_statistics"
+    assert output.document_type==TYPE
     assert not output.glucose_readings and not output.medications and not output.clinical_notes
     assert output.lab_values.hba1c_pct is None and output.lab_values.fasting_glucose_mgdl is None
-    assert not output.is_usable
     return output
 
 
+def confirm(client,batch,review=None):
+    suffix="" if review is None else "?reported_statistics_review_sha256="+review
+    response=client.post("/api/v1/documents/confirm/"+batch+suffix,data={},content_type="application/json")
+    assert response.status_code==200
+    return response.json()
+
+
+def preview(client,data,query="confirm=false"):
+    with patch("llm.factory.get_llm",side_effect=AssertionError("No model allowed")) as factory:
+        resp=client.post("/api/v1/documents/ingest?"+query,
+            {"file":SimpleUploadedFile("synthetic.pdf",data,content_type="application/pdf")})
+        factory.assert_not_called()
+    return resp
+
+
+def no_writes():
+    assert not LabReport.objects.exists() and not LogEntry.objects.exists()
+
+
 @pytest.mark.parametrize("lines",[EN,FR],ids=["en","fr"])
-def test_native_profile_neutral_roundtrip_and_independent_store_blocker(owner_client,lines):
+def test_native_roundtrip_exact_record_and_review_gate(owner_client,lines):
     owner,_,_=owner_client
     out=parse(lines)
-    assert out.errors==[BLOCKED]
+    assert not out.errors and out.is_usable and out.needs_review
     assert out.reported_statistics is not None
     neutral=to_neutral(out)
     assert not neutral.fields
     assert neutral.records==(out.reported_statistics,)
-    restored=from_neutral(replace(neutral,errors=()))
+    restored=from_neutral(neutral)
     assert restored.reported_statistics==out.reported_statistics
     assert restored.source_sha256==out.source_sha256
-    assert BLOCKED in restored.errors
+    assert not restored.errors
     assert to_neutral(restored).records==neutral.records
     for candidate in (out,restored):
-        candidate.errors.clear()
         assert persist(candidate,owner,"aggregate-stage").errors==[BLOCKED]
-    # Source format and classification alone must not bypass the record guard.
+    digest=statistics_snapshot(out.reported_statistics)["review_sha256"]
     out.source_format="docx"
     out.document_type="medical_report"
-    assert persist(out,owner,"aggregate-stage").errors==[BLOCKED]
-    assert not LabReport.objects.exists() and not LogEntry.objects.exists()
+    assert not persist(out,owner,"aggregate-stage",reported_statistics_review_sha256=digest).ok
+    no_writes()
 
 
 @pytest.mark.parametrize("lines",[
@@ -76,42 +95,94 @@ def test_native_profile_neutral_roundtrip_and_independent_store_blocker(owner_cl
 def test_recognized_invalid_profile_never_falls_back_to_model(lines):
     out=parse(lines)
     assert out.errors==["reported_statistics_profile_invalid"]
-    assert out.reported_statistics is None
+    assert out.reported_statistics is None and not out.is_usable
 
 
-def confirm(client,batch):
-    response=client.post("/api/v1/documents/confirm/"+batch,data={},content_type="application/json")
-    assert response.status_code==200
-    return response.json()
-
-
-@pytest.mark.parametrize("lines,valid",[(EN,True),(FR,True),([EN[0],*EN[4:]],False)],ids=["en","fr","invalid"])
-def test_http_staging_and_confirmation_remain_blocked(owner_client,lines,valid):
+@pytest.mark.parametrize("lines,raw,unit",[(EN,"154.50","mg/dL"),(FR,"8,50","mmol/L")],ids=["en","fr"])
+def test_http_review_exact_storage_isolation_and_replay(owner_client,lines,raw,unit):
     owner,other,client=owner_client
     data=_pdf("\n".join(lines))
-    with patch("llm.factory.get_llm",side_effect=AssertionError("No model allowed")) as factory:
-        resp=client.post("/api/v1/documents/ingest?confirm=false",
-            {"file":SimpleUploadedFile("synthetic.pdf",data,content_type="application/pdf")})
-        factory.assert_not_called()
-    assert resp.status_code==200
-    p=resp.json()
-    assert p["errors"] and p["needs_review"]
-    assert p["document_type"]=="reported_glucose_statistics"
+    response=preview(client,data)
+    assert response.status_code==200
+    p=response.json()
+    assert not p["errors"] and p["needs_review"] and p["document_type"]==TYPE
     assert not p["glucose_readings"] and not p["medications"] and not p["clinical_notes"]
     assert all(value is None for value in p["lab_values"].values())
+    stats=p["reported_statistics"]
+    assert stats["status"]=="reported_by_document"
+    assert stats["source_sha256"]==hashlib.sha256(data).hexdigest()
+    assert stats["schema_version"]=="reported-statistics-v2"
+    assert stats["fields"]["mean_glucose"]=={"value":raw.replace(",","."),
+        "raw_value":raw,"unit":unit,"source_ref":"text:L0005","evidence_verified":True}
+    assert stats["fields"]["gmi"]["value"]=="7.24"
+    assert stats["fields"]["period_start"]["value"]=="2026-08-01"
+    assert stats["fields"]["period_end"]["value"]=="2026-08-14"
+    assert len(stats["fields"])==17
+    review=stats["review_sha256"]
+    no_writes()
+    client.force_login(other)
+    assert not confirm(client,p["batch_id"],review)["ok"]
+    no_writes()
+    client.force_login(owner)
+    result=confirm(client,p["batch_id"],review)
+    assert result["ok"] and result["glucose_readings_saved"]==0
+    assert not confirm(client,p["batch_id"],review)["ok"]
+    report=LabReport.objects.get(patient=owner)
+    assert report.document_type==TYPE and report.source_sha256==stats["source_sha256"]
+    assert report.hba1c_pct is None and report.fasting_glucose_mgdl is None
+    assert report.report_date is None and not report.raw_text and not LogEntry.objects.exists()
+    assert report.extraction_provenance["reported_statistics"]==stats
+    assert client.get("/api/v1/documents/").json()[0]["reported_statistics"]==stats
+    assert build_document_portability_export(owner)["reports"][0]["reported_statistics"]==stats
+    client.force_login(other)
+    assert client.get("/api/v1/documents/").json()==[]
+    assert build_document_portability_export(other)["reports"]==[]
+    client.force_login(owner)
+    again=preview(client,data).json()
+    assert confirm(client,again["batch_id"],again["reported_statistics"]["review_sha256"])["ok"]
+    assert LabReport.objects.count()==1
+
+
+@pytest.mark.parametrize("mutation",["missing-review","wrong-review","legacy","changed-value","changed-source","mixed-facts"],ids=str)
+def test_http_rejects_unreviewed_legacy_or_altered_aggregate(owner_client,mutation):
+    owner,_,client=owner_client
+    p=preview(client,_pdf("\n".join(EN))).json()
+    review=p["reported_statistics"]["review_sha256"]
     key=_pending_key(owner.pk,p["batch_id"])
     staged=cache.get(key)
     assert staged is not None
-    assert (staged.reported_statistics is not None)==valid
+    if mutation=="missing-review": review=None
+    if mutation=="wrong-review": review="0"*64
+    if mutation=="legacy": staged.extractor_version="1"
+    if mutation=="changed-value":
+        record=staged.reported_statistics
+        staged.reported_statistics=replace(record,fields=tuple(
+            replace(f,value="8.1") if f.code=="gmi" else f for f in record.fields))
+    if mutation=="changed-source": staged.raw_text=staged.raw_text.replace("7.24","8.1")
+    if mutation=="mixed-facts": staged.lab_values.hba1c_pct=7.24
+    cache.set(key,staged,timeout=60)
+    assert not confirm(client,p["batch_id"],review)["ok"]
+    assert not confirm(client,p["batch_id"],review)["ok"]
+    no_writes()
+
+
+def test_invalid_http_and_direct_confirmation_fail_closed(owner_client):
+    owner,other,client=owner_client
+    data=_pdf("\n".join([EN[0],*EN[4:]]))
+    p=preview(client,data).json()
+    assert p["errors"] and p["needs_review"] and p["document_type"]==TYPE
+    assert p["reported_statistics"] is None
+    key=_pending_key(owner.pk,p["batch_id"])
+    staged=cache.get(key)
+    assert staged is not None and staged.reported_statistics is None
     client.force_login(other)
-    assert not confirm(client,p["batch_id"])["ok"]
+    assert not confirm(client,p["batch_id"],"0"*64)["ok"]
     client.force_login(owner)
-    # Deliberate alteration of cached error flags must not admit this profile.
     staged.errors.clear()
     cache.set(key,staged,timeout=60)
-    assert not confirm(client,p["batch_id"])["ok"]
-    assert not confirm(client,p["batch_id"])["ok"]
-    assert not LabReport.objects.exists() and not LogEntry.objects.exists()
+    assert not confirm(client,p["batch_id"],"0"*64)["ok"]
+    assert preview(client,data,"confirm=true").status_code==422
+    no_writes()
 
 
 def test_short_pdf_remains_rejected_before_profile_routing(owner_client):
@@ -123,13 +194,10 @@ def test_short_pdf_remains_rejected_before_profile_routing(owner_client):
         assert any("pdf_scanned_ocr_unqualified" in error for error in out.errors)
         assert out.reported_statistics is None and not out.is_usable
         assert not persist(out,owner,"short-pdf").ok
-        response=client.post("/api/v1/documents/ingest?confirm=false",
-            {"file":SimpleUploadedFile("short.pdf",data,content_type="application/pdf")})
         factory.assert_not_called()
-    assert response.status_code==200
-    p=response.json()
-    assert p["document_type"]=="unknown"
+    p=preview(client,data).json()
+    assert p["document_type"]=="unknown" and p["reported_statistics"] is None
     assert any("pdf_scanned_ocr_unqualified" in error for error in p["errors"])
     assert p["needs_review"]
     assert not confirm(client,p["batch_id"])["ok"]
-    assert not LabReport.objects.exists() and not LogEntry.objects.exists()
+    no_writes()

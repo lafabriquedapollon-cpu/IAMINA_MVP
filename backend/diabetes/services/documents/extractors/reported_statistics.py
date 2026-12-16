@@ -1,17 +1,21 @@
-"""D11-04: narrow, inactive generic documentary-statistics extraction.
+"""D11-04: narrow generic documentary-statistics extraction.
 
 This is a condition-owned helper for the existing Pulper, not a vendor adapter,
-new pipeline, clinical calculation, or runtime admission path. The explicit
+new pipeline or clinical calculation. The explicit
 generic layout is used by synthetic fixtures only until integration qualified.
 Numeric values are decimal strings; source thresholds are descriptive only.
 """
 from datetime import date
+import hashlib
+import json
 from decimal import Decimal
 import re
 
 from core.contracts.document_extraction import ExtractedField, ExtractedRecord, FieldProvenance
 
-_VERSION = "1"
+REPORTED_STATISTICS_VERSION = "2"
+REPORTED_STATISTICS_SCHEMA = "reported-statistics-v2"
+REPORTED_STATISTICS_TYPE = "reported_glucose_statistics"
 _NUM = r"[0-9]+(?:[.,][0-9]+)?"
 _UNIT = r"(?:mg/dL|mmol/L)"
 _HEADERS = {"Reported glucose statistics", "Statistiques glycémiques rapportées"}
@@ -57,8 +61,8 @@ def extract_reported_statistics(raw_text: str, source_sha256: str) -> ExtractedR
             source_ref=ref,
             provenance=FieldProvenance(
                 source_sha256=source_sha256, source_ref=ref,
-                extractor="diabetes.reported_statistics", extractor_version=_VERSION,
-                schema_version="reported-statistics-v1", evidence_verified=True,
+                extractor="diabetes.reported_statistics", extractor_version=REPORTED_STATISTICS_VERSION,
+                schema_version=REPORTED_STATISTICS_SCHEMA, evidence_verified=True,
             ),
         )
 
@@ -128,7 +132,8 @@ def extract_reported_statistics(raw_text: str, source_sha256: str) -> ExtractedR
 
     if not {"period_start", "period_end"} <= fields.keys():
         raise ValueError("reported_statistics_period_missing")
-    if fields["period_start"].value > fields["period_end"].value:
+    if (fields["period_start"].value > fields["period_end"].value
+            or date.fromisoformat(fields["period_end"].value) > date.today()):
         raise ValueError("reported_statistics_period_invalid")
     if not (_METRICS & fields.keys()):
         raise ValueError("reported_statistics_metrics_missing")
@@ -141,3 +146,64 @@ def extract_reported_statistics(raw_text: str, source_sha256: str) -> ExtractedR
     # percentages, infer missing values, or create time series.
     return ExtractedRecord(record_type="reported_glucose_statistics",
                            source_ref="text:L0001", fields=tuple(fields.values()))
+
+
+def is_reported_statistics_output(output) -> bool:
+    return (output.reported_statistics is not None
+            or output.document_type == REPORTED_STATISTICS_TYPE)
+
+
+def reported_statistics_blocker(output):
+    """Re-extract from staged original text; do not trust cached evidence flags."""
+    if not is_reported_statistics_output(output):
+        return None
+    if (output.document_type != REPORTED_STATISTICS_TYPE or output.source_format != "pdf"
+            or output.extractor != "diabetes.reported_statistics"
+            or output.extractor_version != REPORTED_STATISTICS_VERSION
+            or output.schema_version != REPORTED_STATISTICS_SCHEMA):
+        return "reported_statistics_reimport_required"
+    if output.errors:
+        return "reported_statistics_review_required"
+    if (output.glucose_readings or output.medications or output.clinical_notes
+            or output.lab_values.evidence
+            or any(value is not None for key, value in vars(output.lab_values).items()
+                   if key != "evidence")):
+        return "reported_statistics_mixed_facts"
+    try:
+        expected = extract_reported_statistics(output.raw_text, output.source_sha256)
+    except (ValueError, TypeError, AttributeError):
+        return "reported_statistics_source_invalid"
+    if output.reported_statistics != expected:
+        return "reported_statistics_evidence_mismatch"
+    return None
+
+
+def statistics_snapshot(record):
+    """Bounded JSON contract: decimal strings and original source references."""
+    provenance = record.fields[0].provenance
+    payload = {
+        "status": "reported_by_document",
+        "schema_version": REPORTED_STATISTICS_SCHEMA,
+        "source_sha256": provenance.source_sha256,
+        "fields": {
+            f.code: {"value": f.value, "raw_value": f.raw_value,
+                     "unit": f.unit, "source_ref": f.source_ref,
+                     "evidence_verified": f.provenance.evidence_verified}
+            for f in record.fields
+        },
+    }
+    payload["review_sha256"] = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+    return payload
+
+
+def stored_statistics_snapshot(report):
+    if report.document_type != REPORTED_STATISTICS_TYPE or report.source_format != "pdf":
+        return None
+    proof = report.extraction_provenance or {}
+    data = proof.get("reported_statistics")
+    if (not isinstance(data, dict) or data.get("schema_version") != REPORTED_STATISTICS_SCHEMA
+            or data.get("source_sha256") != report.source_sha256):
+        return None
+    return data

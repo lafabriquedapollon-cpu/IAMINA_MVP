@@ -24,6 +24,7 @@ class LabReport(models.Model):
     DOC_TYPE_CHOICES = [
         ('lab_report',    'Bilan biologique'),
         ('cgm_export',    'Export CGM'),
+        ('reported_glucose_statistics', 'Statistiques glycémiques rapportées'),
         ('glucose_log',   'Carnet glycémique'),
         ('prescription',  'Ordonnance'),
         ('medical_report','Compte-rendu médical'),

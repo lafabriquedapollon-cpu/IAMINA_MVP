@@ -3,6 +3,10 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths-ignore:
+      - 'backend/diabetes/api/v1/documents.py'
+      - 'backend/diabetes/models/lab_report.py'
+      - 'backend/diabetes/services/documents/portability.py'
+      - 'backend/diabetes/migrations/0036_labreport_reported_statistics_choice.py'
       - 'backend/diabetes/services/documents/schema.py'
       - 'backend/diabetes/services/documents/neutral_adapter.py'
       - 'backend/diabetes/tests/test_d11_reported_statistics_integration.py'

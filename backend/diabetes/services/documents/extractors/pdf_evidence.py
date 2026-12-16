@@ -5,6 +5,7 @@ Unqualified layouts, ambiguous labels, non-lab facts and legacy batches fail clo
 The model proposes fields; the original extracted text independently validates them.
 """
 import re
+from .reported_statistics import is_reported_statistics_output, reported_statistics_blocker
 from decimal import Decimal, InvalidOperation
 
 PDF_EVIDENCE_VERSION = "3"
@@ -37,6 +38,8 @@ def _equal(name, value, literal):
 
 def pdf_commit_blocker(output):
     """Revalidate from trusted staged source text, not an LLM evidence flag."""
+    if is_reported_statistics_output(output):
+        return reported_statistics_blocker(output)
     if output.source_format not in ("pdf", "pdf_scanned"):
         return None
     if (output.source_format != "pdf" or output.extractor != "media.pdf.pdfplumber"

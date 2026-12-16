@@ -35,6 +35,9 @@ from ninja.responses import Status
 from core.ai_egress import IMAGE, TEXT, patient_ai_egress_scope
 from diabetes.models import LabReport
 from diabetes.services.documents.pulper import ingest
+from diabetes.services.documents.extractors.reported_statistics import (
+    statistics_snapshot, stored_statistics_snapshot, reported_statistics_blocker,
+)
 from diabetes.services.documents.store import persist
 from llm.usage_telemetry import record_media_bytes
 from media.documents.retention import PENDING_EXTRACTION_POLICY
@@ -73,6 +76,22 @@ class MedicationOut(Schema):
     drug_type: Optional[str] = None
 
 
+class ReportedStatisticFieldOut(Schema):
+    value: str
+    raw_value: str
+    unit: Optional[str] = None
+    source_ref: str
+    evidence_verified: bool
+
+
+class ReportedStatisticsOut(Schema):
+    status: str
+    schema_version: str
+    source_sha256: str
+    fields: dict[str, ReportedStatisticFieldOut]
+    review_sha256: str
+
+
 class PulperPreviewResponse(Schema):
     """Returned on confirm=False — nothing persisted yet."""
     batch_id:         str
@@ -86,6 +105,7 @@ class PulperPreviewResponse(Schema):
     clinical_notes:   str
     warnings:         List[str]
     errors:           List[str]
+    reported_statistics: Optional[ReportedStatisticsOut] = None
 
 
 class PulperConfirmResponse(Schema):
@@ -113,6 +133,7 @@ class LabReportOut(Schema):
     confidence:               float
     clinical_notes:           str
     created_at:               str
+    reported_statistics: Optional[ReportedStatisticsOut] = None
 
 
 # ── Pending batch store (Django cache / Redis) ────────────────────────────────
@@ -215,6 +236,8 @@ def ingest_document(
         clinical_notes=output.clinical_notes,
         warnings=output.warnings,
         errors=output.errors,
+        reported_statistics=(statistics_snapshot(output.reported_statistics)
+            if output.reported_statistics is not None and not reported_statistics_blocker(output) else None),
     )
 
     logger.info(
@@ -226,7 +249,7 @@ def ingest_document(
 
 
 @router.post("/documents/confirm/{batch_id}", response=PulperConfirmResponse)
-def confirm_import(request: HttpRequest, batch_id: str):
+def confirm_import(request: HttpRequest, batch_id: str, reported_statistics_review_sha256: Optional[str] = None):
     """Consume a patient-scoped staged preview under the patient DB row lock."""
     patient = request.auth
     key = _pending_key(patient.pk, batch_id)
@@ -237,7 +260,7 @@ def confirm_import(request: HttpRequest, batch_id: str):
             User.objects.select_for_update().get(pk=patient.pk)
             output = cache.get(key)
             if output is not None and cache.delete(key):
-                return _do_persist(output, patient, batch_id)
+                return _do_persist(output, patient, batch_id, reported_statistics_review_sha256)
     except Exception as exc:
         logger.error("documents.confirm failed error_class=%s", type(exc).__name__)
     # A consumed or unavailable preview cannot be retried silently. Re-import.
@@ -272,6 +295,7 @@ def list_lab_reports(request: HttpRequest, limit: int = 20):
             confidence=r.confidence,
             clinical_notes=r.clinical_notes,
             created_at=r.created_at.isoformat(),
+            reported_statistics=stored_statistics_snapshot(r),
         )
         for r in reports
     ]
@@ -279,8 +303,12 @@ def list_lab_reports(request: HttpRequest, limit: int = 20):
 
 # ── Helper ────────────────────────────────────────────────────────────────────
 
-def _do_persist(output, patient, batch_id: str) -> PulperConfirmResponse:
-    store_result = persist(output, patient, batch_id)
+def _do_persist(output, patient, batch_id: str, reported_statistics_review_sha256=None) -> PulperConfirmResponse:
+    if reported_statistics_review_sha256 is None:
+        store_result = persist(output, patient, batch_id)
+    else:
+        store_result = persist(output, patient, batch_id,
+            reported_statistics_review_sha256=reported_statistics_review_sha256)
     logger.info(
         "documents.confirm patient=%s batch=%s saved=%d dups=%d",
         getattr(patient, 'id', '?'), batch_id,

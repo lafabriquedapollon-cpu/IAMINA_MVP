@@ -32,6 +32,7 @@ from diabetes.services.import_identity import (
 
 from .extractors.spreadsheet import csv_commit_blocker
 from .extractors.pdf_evidence import pdf_commit_blocker
+from .extractors.reported_statistics import is_reported_statistics_output, statistics_snapshot
 from .neutral_adapter import provenance_snapshot
 from .schema import PulperOutput
 
@@ -51,15 +52,10 @@ class StoreResult:
         return not self.errors and self.lab_report_id is not None
 
 
-def persist(output: PulperOutput, patient: User, import_batch_id: str) -> StoreResult:
+def persist(output: PulperOutput, patient: User, import_batch_id: str, *, reported_statistics_review_sha256: str | None = None) -> StoreResult:
     """Persist PulperOutput to database. Always returns StoreResult, never raises."""
     result = StoreResult()
     try:
-        # Staging is not admission. Guard independently of mutable error flags
-        # and source format, including neutral adapter round trips.
-        if (output.reported_statistics is not None
-                or output.document_type == "reported_glucose_statistics"):
-            return StoreResult(errors=["reported_statistics_pending_qualification"])
         blocker = csv_commit_blocker(output) or pdf_commit_blocker(output)
         if blocker:
             result.errors.append(blocker)
@@ -67,6 +63,10 @@ def persist(output: PulperOutput, patient: User, import_batch_id: str) -> StoreR
         if output.errors:
             result.errors.append("document_review_required")
             return result
+        if is_reported_statistics_output(output):
+            expected_review = statistics_snapshot(output.reported_statistics)["review_sha256"]
+            if reported_statistics_review_sha256 != expected_review:
+                return StoreResult(errors=["reported_statistics_review_required"])
         with transaction.atomic():
             _persist(output, patient, import_batch_id, result)
             if result.errors:
@@ -131,6 +131,10 @@ def _persist(
             source_sha256=None,
             **report_defaults,
         )
+    if is_reported_statistics_output(output) and (report.document_type != output.document_type
+            or report.extraction_provenance.get("reported_statistics") != report_defaults["extraction_provenance"]["reported_statistics"]):
+        result.errors.append("reported_statistics_existing_conflict")
+        return
     result.lab_report_id = report.pk
 
     for reading in output.glucose_readings:

@@ -11,6 +11,9 @@ from core.contracts.document_extraction import (
     ExtractedRecord,
     FieldProvenance,
 )
+from diabetes.services.documents.extractors.reported_statistics import (
+    statistics_snapshot, reported_statistics_blocker,
+)
 from diabetes.services.documents.schema import (
     FieldEvidence,
     GlucoseReading,
@@ -192,13 +195,10 @@ def from_neutral(extraction: DocumentExtraction) -> PulperOutput:
     provenance = _first_provenance(extraction)
     aggregate_records = extraction.records_of_type("reported_glucose_statistics")
     errors = list(extraction.errors)
-    if aggregate_records or extraction.document_type == "reported_glucose_statistics":
-        if "reported_statistics_pending_qualification" not in errors:
-            errors.append("reported_statistics_pending_qualification")
     if len(aggregate_records) > 1:
         errors.append("reported_statistics_multiple_records")
 
-    return PulperOutput(
+    output = PulperOutput(
         document_type=extraction.document_type,
         source_format=extraction.source_format,
         confidence=extraction.confidence,
@@ -218,6 +218,10 @@ def from_neutral(extraction: DocumentExtraction) -> PulperOutput:
         errors=errors,
         reported_statistics=aggregate_records[0] if len(aggregate_records) == 1 else None,
     )
+    blocker = reported_statistics_blocker(output)
+    if blocker and not output.errors:
+        output.errors.append(blocker)
+    return output
 
 
 def provenance_snapshot(output: PulperOutput) -> dict:
@@ -275,6 +279,8 @@ def provenance_snapshot(output: PulperOutput) -> dict:
         "prompt_version": output.prompt_version,
         "fields": fields,
         "records": records,
+        **({"reported_statistics": statistics_snapshot(output.reported_statistics)}
+           if output.reported_statistics is not None else {}),
     }
 
 

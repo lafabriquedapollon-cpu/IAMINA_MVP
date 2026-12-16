@@ -81,12 +81,14 @@ class PulperOutput:
     warnings:   List[str]  = field(default_factory=list)
     errors:     List[str]  = field(default_factory=list)
 
-    # Staged documentary aggregate; intentionally not eligible for persistence yet.
+    # Documentary aggregate, distinct from readings and clinical lab values.
     reported_statistics: Optional[ExtractedRecord] = None
 
     @property
     def is_usable(self) -> bool:
         """True when there is at least something to persist and confidence is acceptable."""
+        if self.document_type == 'reported_glucose_statistics':
+            return self.reported_statistics is not None and not self.errors and self.confidence >= 0.3
         has_data = (
             bool(self.glucose_readings)
             or self.lab_values.hba1c_pct is not None
@@ -99,4 +101,4 @@ class PulperOutput:
     @property
     def needs_review(self) -> bool:
         """True when data is present but confidence is low — show UI warning."""
-        return self.is_usable and self.confidence < 0.7
+        return self.document_type == 'reported_glucose_statistics' or (self.is_usable and self.confidence < 0.7)

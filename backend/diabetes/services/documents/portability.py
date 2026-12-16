@@ -7,6 +7,7 @@ from typing import Any
 from django.contrib.auth.models import User
 
 from diabetes.models import LabReport
+from diabetes.services.documents.extractors.reported_statistics import stored_statistics_snapshot
 
 SCHEMA_VERSION = "diabetes.documents.v1"
 
@@ -23,7 +24,9 @@ def build_document_portability_export(patient: User) -> dict[str, Any]:
 
 
 def _serialize_report(report: LabReport) -> dict[str, Any]:
+    statistics = stored_statistics_snapshot(report)
     return {
+        **({"reported_statistics": statistics} if statistics is not None else {}),
         "id": report.pk,
         "document_type": report.document_type,
         "source_format": report.source_format,

@@ -26,6 +26,7 @@ from diabetes.services.documents.extractors.spreadsheet import extract_spreadshe
 from diabetes.services.documents.extractors.pdf_evidence import PDF_EVIDENCE_VERSION, pdf_commit_blocker
 from diabetes.services.documents.extractors.reported_statistics import (
     extract_reported_statistics, is_reported_statistics_profile,
+    REPORTED_STATISTICS_VERSION, REPORTED_STATISTICS_SCHEMA,
 )
 from diabetes.services.documents.schema import (
     FieldEvidence,
@@ -198,10 +199,10 @@ def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: s
             except ValueError:
                 output.errors.append("reported_statistics_profile_invalid")
                 return
+            output.extractor = "diabetes.reported_statistics"
+            output.extractor_version = REPORTED_STATISTICS_VERSION
+            output.schema_version = REPORTED_STATISTICS_SCHEMA
             output.confidence = 1.0
-            # Keep the existing HTTP confirmation and store fail-closed until
-            # a dedicated presentation/persistence contract is qualified.
-            output.errors.append("reported_statistics_pending_qualification")
         elif raw_text:
             _parse_with_llm(output, raw_text)
         else:
