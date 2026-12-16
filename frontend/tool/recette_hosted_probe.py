@@ -5,6 +5,9 @@ import io
 import json
 import mimetypes
 import os
+import re
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -81,11 +84,19 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False, stall_r
     baseline_html=(root/"index.html").read_bytes()
     stall_html=None
     if stall_reload:
-        anchor=b"mark(stage);\n              if (stage !== 'first-frame' || completed) return;"
-        assert baseline_html.count(anchor)==1, "Unique first-frame gate missing"
-        stall_html=baseline_html.replace(anchor,b"if (stage === 'first-frame') return; "+anchor,1)
-        assert stall_html!=baseline_html
-        assert stall_html.count(b"if (stage === 'first-frame') return;")==1
+        anchor=b"window.iaminaHostedBootMark = stage => {"
+        assert baseline_html.count(anchor)==1, "Unique boot callback missing"
+        guard=b"if (stage === 'first-frame') return;"
+        assert guard not in baseline_html
+        stall_html=baseline_html.replace(anchor,anchor+guard,1)
+        assert stall_html.replace(anchor+guard,anchor,1)==baseline_html
+        with tempfile.TemporaryDirectory() as temp:
+            scripts=re.findall(rb"<script(?:\s[^>]*)?>(.*?)</script>",stall_html,re.S|re.I)
+            assert sum(guard in script for script in scripts)==1
+            for i,script in enumerate(scripts):
+                js=Path(temp)/f"fault-{i}.js"
+                js.write_bytes(script)
+                subprocess.run(["node","--check",str(js)],check=True)
         print("D22_STALL_INJECTION_PREFLIGHT_PASS",flush=True)
     def guard(route):
         u = urlsplit(route.request.url)
@@ -135,9 +146,26 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False, stall_r
         route.fulfill(status=200, headers={**headers,"content-type":mime}, body=body)
     ctx.route("**/*",guard)
     page = ctx.new_page()
-    page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
+    live_marks=[]
+    page.add_init_script("""(() => {
+      if (!globalThis.PerformanceObserver) return;
+      const origin=performance.timeOrigin;
+      console.log('D22_LOCAL_DOCUMENT '+JSON.stringify({origin,visibility:document.visibilityState}));
+      const observer=new PerformanceObserver(list=>{
+        for(const e of list.getEntries()){
+          if(e.name.startsWith('iamina-boot-'))
+            console.log('D22_LOCAL_MARK '+JSON.stringify({origin,name:e.name,start:e.startTime,seen:performance.now()}));
+        }
+      });
+      observer.observe({type:'mark',buffered:true});
+    })()""")
+    page.on("pageerror",lambda exc:errors.append(repr(exc)[:500]))
     def capture_console(msg):
         text = msg.text
+        if text.startswith(("D22_LOCAL_MARK ","D22_LOCAL_DOCUMENT ")):
+            live_marks.append(text)
+            print("D22_LIVE",name,text,flush=True)
+            return
         if msg.type in ("error","warning") and len(console)<30:
             console.append(text[:500])
         if ("fonts.gstatic.com" in text or "Failed to load font" in text or
@@ -158,9 +186,9 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False, stall_r
             record["partial"]=diagnostic(page)
         record["phase"]=phase[0]
         with contextlib.suppress(Exception):
-            page.screenshot(path=str(proof/(name+"-failure.png")))
+            page.screenshot(path=str(proof/(name+"-failure.png")),timeout=5000)
     finally:
-        record.update(external=external,errors=errors,requests=requests,denied=denied,console=console,font_errors=font_errors,missing=missing)
+        record.update(external=external,errors=errors,requests=requests,denied=denied,console=console,font_errors=font_errors,missing=missing,live_marks=live_marks)
         results.append(record)
         ctx.close()
         print(name,record["status"],json.dumps(record,ensure_ascii=False),flush=True)
@@ -363,6 +391,7 @@ def trial(lang,name,enabled):
             else:
                 assert panel.count()==0
             snap(page,name+"-"+kind)
+            print("D22_NAVIGATION_PASS",name,kind,json.dumps(marks),flush=True)
         return result
     return f
 
@@ -401,14 +430,14 @@ def stalled_reload(page,requests,phase):
 try:
     with sync_playwright() as pw:
         browser=getattr(pw,engine).launch(headless=True)
+        run_case(browser,engine+"-controlled-reload-stall",origin+"/?recette=synthetic&lang=fr&bootdiag=1#/ajouter",
+                 "fr-MA",stalled_reload,stall_reload=True)
         for lang in ("fr","ar"):
             name=engine+"-diagnostic-"+lang
             run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"&bootdiag=1#/ajouter",
                      lang+"-MA",trial(lang,name,True))
         name=engine+"-ordinary-fr"
         run_case(browser,name,origin+"/?recette=synthetic&lang=fr#/ajouter","fr-MA",trial("fr",name,False))
-        run_case(browser,engine+"-controlled-reload-stall",origin+"/?recette=synthetic&lang=fr&bootdiag=1#/ajouter",
-                 "fr-MA",stalled_reload,stall_reload=True)
         for i,url in enumerate((origin+"/?bootdiag=1",origin+"/?recette=synthetic&recette=synthetic&bootdiag=1",
                                 "https://recette-refused.invalid/?recette=synthetic&bootdiag=1")):
             run_case(browser,engine+"-refuse-"+str(i),url,"fr-MA",refused)
