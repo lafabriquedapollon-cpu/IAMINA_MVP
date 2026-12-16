@@ -69,7 +69,7 @@ def test_native_profile_neutral_roundtrip_and_independent_store_blocker(owner_cl
 
 
 @pytest.mark.parametrize("lines",[
-    EN[:1],
+    [EN[0],*EN[4:]],
     [*EN[:4],"GMI: 7.24 %","HbA1c: 7.24 %"],
     [*EN,"GMI: 8.1 %"],
 ],ids=["missing-period","mixed-lab","duplicate"])
@@ -85,7 +85,7 @@ def confirm(client,batch):
     return response.json()
 
 
-@pytest.mark.parametrize("lines,valid",[(EN,True),(FR,True),(EN[:1],False)],ids=["en","fr","invalid"])
+@pytest.mark.parametrize("lines,valid",[(EN,True),(FR,True),([EN[0],*EN[4:]],False)],ids=["en","fr","invalid"])
 def test_http_staging_and_confirmation_remain_blocked(owner_client,lines,valid):
     owner,other,client=owner_client
     data=_pdf("\n".join(lines))
@@ -110,5 +110,26 @@ def test_http_staging_and_confirmation_remain_blocked(owner_client,lines,valid):
     staged.errors.clear()
     cache.set(key,staged,timeout=60)
     assert not confirm(client,p["batch_id"])["ok"]
+    assert not confirm(client,p["batch_id"])["ok"]
+    assert not LabReport.objects.exists() and not LogEntry.objects.exists()
+
+
+def test_short_pdf_remains_rejected_before_profile_routing(owner_client):
+    owner,_,client=owner_client
+    data=_pdf(EN[0])
+    with patch("llm.factory.get_llm",side_effect=AssertionError("No model allowed")) as factory:
+        out=ingest(data,"short.pdf","application/pdf")
+        assert out.document_type=="unknown"
+        assert any("pdf_scanned_ocr_unqualified" in error for error in out.errors)
+        assert out.reported_statistics is None and not out.is_usable
+        assert not persist(out,owner,"short-pdf").ok
+        response=client.post("/api/v1/documents/ingest?confirm=false",
+            {"file":SimpleUploadedFile("short.pdf",data,content_type="application/pdf")})
+        factory.assert_not_called()
+    assert response.status_code==200
+    p=response.json()
+    assert p["document_type"]=="unknown"
+    assert any("pdf_scanned_ocr_unqualified" in error for error in p["errors"])
+    assert p["needs_review"]
     assert not confirm(client,p["batch_id"])["ok"]
     assert not LabReport.objects.exists() and not LogEntry.objects.exists()
