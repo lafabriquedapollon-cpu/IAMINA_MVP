@@ -78,6 +78,15 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False, stall_r
         is_mobile=True, has_touch=True, locale=locale, service_workers="allow",
         user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1")
     document_count=[0]
+    baseline_html=(root/"index.html").read_bytes()
+    stall_html=None
+    if stall_reload:
+        anchor=b"mark(stage);\n              if (stage !== 'first-frame' || completed) return;"
+        assert baseline_html.count(anchor)==1, "Unique first-frame gate missing"
+        stall_html=baseline_html.replace(anchor,b"if (stage === 'first-frame') return; "+anchor,1)
+        assert stall_html!=baseline_html
+        assert stall_html.count(b"if (stage === 'first-frame') return;")==1
+        print("D22_STALL_INJECTION_PREFLIGHT_PASS",flush=True)
     def guard(route):
         u = urlsplit(route.request.url)
         host_origin = u.scheme + "://" + u.netloc
@@ -115,9 +124,11 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, cpu=False, stall_r
             document_count[0]+=1
             if stall_reload and document_count[0]==2:
                 # Fault injection only in intercepted second HTML response.
-                anchor=b"mark(stage);"
-                assert body.count(anchor)==1
-                body=body.replace(anchor,b"if (stage === 'first-frame') return; mark(stage);",1)
+                if body != baseline_html:
+                    errors.append("Controlled reload response is not the exact baseline HTML")
+                    route.abort()
+                    return
+                body=stall_html
         if cpu and u.path=="/flutter_bootstrap.js":
             assert body.count(b"canvasKitForceCpuOnly: false")==1
             body=body.replace(b"canvasKitForceCpuOnly: false",b"canvasKitForceCpuOnly: true")
