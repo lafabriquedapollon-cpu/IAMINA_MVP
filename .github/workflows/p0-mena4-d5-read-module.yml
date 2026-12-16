@@ -1,4 +1,4 @@
-name: P0-MENA-4 D5 exact read module qualification
+name: P0-MENA-4 D5 exact read HTTP and revocation qualification
 on:
   push:
     branches: [qualification/p0-mena4-d5-read-module-20261216]
@@ -54,8 +54,8 @@ jobs:
       - name: Attest qualification scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 70acad0fb12b83d4563a101311c4d04cbfeee89a
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-d5-read-module.yml backend/diabetes/services/d5_dev_exact_read.py scripts/p0_mena4_d5_read_module.py)"
+          test "$(git rev-parse HEAD^)" = 47c0334eb9127b22d83227e30e25795f652eb887
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-d5-read-module.yml scripts/p0_mena4_d5_read_http.py)"
           python - <<'PY'
           import json,os,pathlib
           assert json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']['private'] is False
@@ -77,7 +77,7 @@ jobs:
           python manage.py check
           python manage.py migrate --noinput
           python manage.py migrate --check
-      - name: Exercise imported module and exact PG16 regressions
+      - name: Exercise real loopback HTTP and revocation boundary
         run: |
           set -euo pipefail
-          PYTHONPATH=backend python scripts/p0_mena4_d5_read_module.py
+          PYTHONPATH=backend python scripts/p0_mena4_d5_read_http.py
