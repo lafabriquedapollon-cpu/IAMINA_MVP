@@ -294,7 +294,7 @@ void main() {
     // The boundary counters include parent-only painting. Inspect the
     // actual recorded picture instead: retaining it means no re-recording.
     Object recordedPicture(RenderRepaintBoundary boundary) {
-      final layer = boundary.debugLayer! as ContainerLayer;
+      final layer = boundary.debugLayer!;
       final pictureLayer = layer.firstChild! as PictureLayer;
       expect(pictureLayer.picture, isNotNull);
       return pictureLayer.picture!;
