@@ -18,7 +18,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = dce40b12e67baeb35aaf12346cc21611be9e10f7
+          test "$(git rev-parse HEAD^)" = fd8433db4f7ae8255ea5feae644dd2bbd6faafe5
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -64,6 +64,8 @@ jobs:
           # Test-only copy of the existing read-only Web observer and in-memory Drift harness.
           p=root/"tool/d4_ac_browser_probe.dart"
           fixture=p.read_text()
+          assert fixture.count("import 'package:flutter/semantics.dart';\n")==1
+          fixture=fixture.replace("import 'package:flutter/semantics.dart';\n","")
           fixture=fixture.replace("import 'package:amina/features/journal/add_log_screen.dart';","""import 'package:amina/features/journal/add_log_screen.dart';
           import 'package:amina/features/companion/companion_conversation_screen.dart';
           import 'package:amina/services/companion_service.dart';
@@ -162,6 +164,13 @@ jobs:
           ("          onToggleUnit: () => _changeEntryUnit(unit),","          onToggleUnit: widget.requireExplicitUnit ? null : () => _changeEntryUnit(unit),"),
           ("      if (_pendingSave == null) {\n        final dev", "      if (_pendingSave == null) {\n        if (widget.requireExplicitUnit && (_entryUnit == null || _entryUnit != unit)) return;\n        final dev"),
           ("    _draftUuid = const Uuid().v4();\n    _glucoseController.clear();","    _draftUuid = const Uuid().v4();\n    if (widget.requireExplicitUnit) _entryUnit = null;\n    _glucoseController.clear();")])
+          # Resolve inherited const lints without touching tracked product sources.
+          edit("lib/features/companion/companion_conversation_screen.dart",[
+          ("case _VoiceState.processing:\\n        child = SizedBox(".replace("\\n","\n"),
+           "case _VoiceState.processing:\\n        child = const SizedBox(".replace("\\n","\n"))])
+          edit("lib/features/dashboard/widgets/add_log_sheet.dart",[
+          ("      final factor = GlucoseConversionContract.mgDlPerMmolL;",
+           "      const factor = GlucoseConversionContract.mgDlPerMmolL;")])
           expected={"frontend/lib/features/companion/companion_conversation_screen.dart","frontend/lib/modules/diabetes_module.dart","frontend/lib/features/journal/add_log_screen.dart","frontend/lib/features/dashboard/widgets/add_log_sheet.dart"}
           actual=set(subprocess.check_output(["git","diff","--name-only"],text=True).splitlines())
           assert actual==expected,(actual,expected)
@@ -173,8 +182,23 @@ jobs:
           git diff --check
           git diff -- frontend/lib > "$RUNNER_TEMP/p0-handoff-proof/candidate.patch"
           sha256sum "$RUNNER_TEMP/p0-handoff-proof/candidate.patch"
+          # Declare the already-locked sqlite3 dependency only for this runner fixture.
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("frontend/pubspec.yaml"); s=p.read_text()
+          assert s.count("dev_dependencies:\n")==1
+          p.write_text(s.replace("dev_dependencies:\n","dev_dependencies:\n  sqlite3: 2.9.4\n"))
+          p=Path("frontend/pubspec.lock"); s=p.read_text()
+          old="  sqlite3:\n    dependency: transitive\n"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'  sqlite3:\n    dependency: "direct dev"\n'))
+          PY
+          cp frontend/pubspec.lock "$RUNNER_TEMP/p0-handoff-qa.lock"
+          (cd frontend && flutter pub get --enforce-lockfile)
+          cmp frontend/pubspec.lock "$RUNNER_TEMP/p0-handoff-qa.lock"
+          git diff -- frontend/pubspec.yaml frontend/pubspec.lock
           (cd frontend && flutter analyze --no-pub lib/features/companion/companion_conversation_screen.dart lib/modules/diabetes_module.dart lib/features/journal/add_log_screen.dart lib/features/dashboard/widgets/add_log_sheet.dart tool/p0_handoff_browser_probe.dart && flutter test --no-pub --reporter expanded test/features/add_log_sheet_test.dart test/features/d4_a_save_once_test.dart && flutter build web --release --no-pub --no-web-resources-cdn --target=tool/p0_handoff_browser_probe.dart --output="$RUNNER_TEMP/p0-handoff-after")
-          git restore --source=HEAD -- frontend/lib
+          git restore --source=HEAD -- frontend/lib frontend/pubspec.yaml frontend/pubspec.lock
           rm frontend/tool/p0_handoff_browser_probe.dart
           git diff --exit-code
       - name: Reuse pinned QA font resources and install browser
