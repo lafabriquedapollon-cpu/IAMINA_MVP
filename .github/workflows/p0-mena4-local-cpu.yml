@@ -1,4 +1,4 @@
-name: P0-MENA-4 parameterized provenance and protected narration (QA only)
+name: P0-MENA-4 actual D5 source read-only binding (isolated QA)
 on:
   push:
     branches: [qualification/p0-mena4-local-cpu-20261215]
@@ -7,167 +7,192 @@ permissions:
 jobs:
   baseline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d5_12_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d5_12_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-d5-12-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci
+      IAMINA_D1_HTTP_MODE: quarantine
+      ENABLE_FIREBASE_MIGRATION: "False"
+      D3_FEATURE_INTENTS_API_ENABLED: "false"
+      FIREBASE_CREDENTIALS_PATH: ""
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Attest free public scope
+      - name: Attest qualification scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d15c3d931993c9bd728590b48bc57146ec222120
+          test "$(git rev-parse HEAD^)" = d0c8f83f2c8c0269f6354208df311b080a1b1d9b
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
-          import json
-          from pathlib import Path
-          e=json.loads(Path(__import__('os').environ['GITHUB_EVENT_PATH']).read_text())
-          assert e['repository']['private'] is False
+          import json,os,pathlib
+          assert json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']['private'] is False
           for p in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
-              assert json.loads(Path(p).read_text())['git']['deploymentEnabled'] is False
-          print('PUBLIC_FREE_STANDARD_RUNNER_SCOPE_PASS')
+              assert json.loads(pathlib.Path(p).read_text())['git']['deploymentEnabled'] is False
           PY
-      - name: Validate new parameterized corpus with existing protected narration
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 70acad0fb12b83d4563a101311c4d04cbfeee89a
+          path: donor
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Actual donor schema on ephemeral PG16
+        working-directory: donor/backend
         run: |
           set -euo pipefail
-          python --version
-          python - <<'PY'
-          import json, re, pathlib, sys, hashlib
-          from dataclasses import dataclass, replace
+          test "$(git rev-parse HEAD)" = 70acad0fb12b83d4563a101311c4d04cbfeee89a
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci'
+          test ! -e ../.env
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python manage.py check
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+      - name: Actual native identity and exact PostgreSQL readback into existing narration contracts
+        working-directory: donor
+        run: |
+          set -euo pipefail
+          PYTHONPATH=backend python - <<'PY'
+          import os, sys, json, hashlib, pathlib
           from decimal import Decimal
-          from types import MappingProxyType
-          root=pathlib.Path.cwd()
-          sys.path.insert(0,str(root/'backend'))
+          from uuid import uuid4
+          from copy import deepcopy
+          assert os.environ.get('GITHUB_ACTIONS')=='true'
+          assert os.environ.get('DATABASE_URL')=='postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci'
+          assert os.environ.get('IAMINA_D1_HTTP_MODE')=='quarantine' and not os.environ.get('VERCEL')
+          assert not pathlib.Path('.env').exists()
+          import django
+          django.setup()
+          from django.contrib.auth.models import User
+          from django.db import connection, transaction
+          from django.utils import timezone
+          from django.test import Client
+          from core.native_auth import issue_native_token, verify_native_token, revoke_native_tokens, NativeTokenError
+          from diabetes.models import LogEntry
+          from diabetes.services.d5_dev_snapshot import save_dev_snapshot, decode_snapshot
+          from diabetes.services.clinical.whole_app_context_decision import resolve_whole_app_context
           from core.contracts.advice_decision import AdviceDecision, AdviceAuthorityLevel, AdviceDisposition
           from core.contracts.advice_resolution import AdviceResolution
           from core.contracts.capabilities import Capability
           from core.contracts.narration_envelope import NarrationFact, FactEgressPolicy
-          from companion.narration_envelope import (build_shadow_envelope, verify_and_reinject_narration,
-              verify_and_reinject_protected_narration, NarrationVerificationError)
-          # This is a synthetic immutable source registry, never an auth or database adapter.
-          @dataclass(frozen=True)
-          class Evidence:
-              owner: str
-              record: str
-              revision: int
-              source: str
-              value: str
-              unit: str
-              def digest(self):
-                  return hashlib.sha256(json.dumps([self.owner,self.record,self.revision,self.source,self.value,self.unit],
-                      ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
-          # Independent fixture values and expected lexical surfaces; no arithmetic or clinical range.
-          gold=[
-              ('r-a','manual','126.50','mg/dL','126.50 mg/dL'),
-              ('r-b','manual','91','mg/dL','91 mg/dL'),
-              ('r-c','manual','7.20','mmol/L','7.20 mmol/L'),
-              ('r-d','manual','5.4','mmol/L','5.4 mmol/L'),
-              ('r-e','document','1.340','g/L','1.340 g/L'),
-              ('r-f','document','0.98','g/L','0.98 g/L'),
-          ]
-          records={key:Evidence('fixture-A',key,2,source,value,unit) for key,source,value,unit,_ in gold}
-          records['r-other']=Evidence('fixture-B','r-other',2,'manual','154','mg/dL')
-          registry=MappingProxyType(records)
-          labels={lang:json.loads((root/'frontend/lib/l10n'/('app_'+lang+'.arb')).read_text(encoding='utf-8'))['glucose'] for lang in ('fr','en','ar')}
-          labels.update({'ar-MA':'السكر فالدّم','ar-MA-Latn':'Sokkar f dem','mixed':'Glycémie'})
-          # Fixture routing labels map to the existing locale/script envelope.
-          def locale_args(locale):
-              if locale not in labels: raise ValueError('locale')
-              if locale=='ar-MA-Latn': return 'ar-MA',True
-              return ('ar-MA',False) if locale=='mixed' else (locale,False)
-          def reference(e):
-              return {'record':e.record,'revision':e.revision,'digest':e.digest()}
-          def resolve(owner,ref,source_registry):
-              if type(owner) is not str or owner not in ('fixture-A','fixture-B') or type(ref) is not dict or set(ref)!={'record','revision','digest'}:
-                  raise ValueError('scope or reference')
-              if type(ref['record']) is not str or type(ref['revision']) is not int or type(ref['digest']) is not str:
-                  raise ValueError('reference type')
-              e=source_registry.get(ref['record'])
-              if type(e) is not Evidence or e.owner!=owner or e.record!=ref['record'] or e.revision!=ref['revision'] or e.digest()!=ref['digest']:
-                  raise ValueError('missing, foreign, stale or altered evidence')
-              if type(e.revision) is not int or e.revision<1 or e.source not in ('manual','document'):
-                  raise ValueError('invalid source')
-              if type(e.value) is not str or not re.fullmatch(r'(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,6})?',e.value) or Decimal(e.value)<=0:
-                  raise ValueError('invalid lexical quantity')
-              if e.unit not in ('mg/dL','mmol/L','g/L') or (e.unit=='g/L' and e.source!='document'):
-                  raise ValueError('unqualified unit/source')
-              return e
-          def render(owner,locale,ref,source_registry=registry):
-              lang,latin=locale_args(locale)
-              e=resolve(owner,ref,source_registry)
-              literal=e.value+' '+e.unit
-              # No conversion, rounding, inference, or interpretation. Source provenance stays local.
-              provenance='fixture:'+e.record+':'+str(e.revision)+':'+e.digest()
-              decision=AdviceDecision(intent='synthetic_record_restatement',
+          from companion.narration_envelope import build_shadow_envelope, verify_and_reinject_protected_narration
+          assert connection.vendor=='postgresql' and connection.settings_dict['HOST']=='127.0.0.1'
+          assert connection.settings_dict['NAME']=='iamina_d5_12_ci' and 160000<=connection.pg_version<170000
+          assert not User.objects.exists() and not LogEntry.objects.exists()
+          a,b=User.objects.create_user(username='synthetic-a'),User.objects.create_user(username='synthetic-b')
+          ta,tb=issue_native_token(a),issue_native_token(b)
+          def payload(value,unit,hour):
+              when=(timezone.localtime()-timezone.timedelta(days=1)).replace(hour=hour,minute=15,second=0,microsecond=0)
+              return {'envelope':{'version':'v1','client_uuid':str(uuid4()),'original_value':value,'original_unit':unit,
+                  'provenance':'user_entered','conversion_policy':'glucose-molar-mass-v1'},
+                  'context':{'logged_at':when.isoformat(),'glycemic_context':'','meal_type':'','meal_description':'','meal_items':[],'meal_portions':[]}}
+          fixtures=[(a,payload('7.83','mmol/L',20),'141.0620697'),(a,payload('126.53','mg/dL',19),'126.53'),(b,payload('299','mg/dL',20),'299')]
+          for user,p,expected in fixtures:
+              result,created=save_dev_snapshot(user,p)
+              assert created and Decimal(result['canonical_exact'])==Decimal(expected)
+          legacy=LogEntry.objects.create(patient=a,blood_sugar=Decimal('100'))
+          ids=[p['envelope']['client_uuid'] for _,p,_ in fixtures]
+          labels={lang:json.loads(pathlib.Path('frontend/lib/l10n/app_'+lang+'.arb').read_text(encoding='utf-8'))['glucose'] for lang in ('fr','en','ar')}
+          # Isolated candidate seam, not mounted as a product endpoint.
+          # Reuse the existing authoritative DEV decoder, not a duplicate conversion policy.
+          def read_resolution(token,uid,lang):
+              user=verify_native_token(token)
+              if lang not in labels: raise ValueError('locale')
+              row=LogEntry.objects.filter(patient_id=user.pk,client_uuid=uid,source='manual').first()
+              if row is None or row.glucose_quantity_evidence is None: raise ValueError('unavailable')
+              e=row.glucose_quantity_evidence
+              ctx={k:getattr(row,k) for k in ('glycemic_context','meal_type','meal_description','meal_items','meal_portions','is_sick','stressed','exercised','sleep_quality','fatigue_level')}
+              ctx['logged_at']=row.logged_at
+              decoded_uid,decoded_e,values,_=decode_snapshot({'envelope':e,'context':ctx})
+              if decoded_uid!=row.client_uuid or decoded_e!=e or values['blood_sugar']!=row.blood_sugar:
+                  raise ValueError('evidence mismatch')
+              digest=hashlib.sha256(json.dumps(e,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+              provenance='d5-v1:'+str(row.client_uuid)+':'+digest
+              literal=e['original_value']+' '+e['original_unit']
+              decision=AdviceDecision(intent='qa_read_exact_record',
                   authority_level=AdviceAuthorityLevel.L1_EDUCATION,decision=AdviceDisposition.CONSTRAIN,
-                  rule_id='qa.narration.synthetic',rule_version='1',language=lang,
+                  rule_id='qa.d5.exact.read',rule_version='1',language=lang,
                   allowed_actions=(Capability.EXPLAIN_APPROVED_DATA.value,),
                   forbidden_actions=(Capability.DIAGNOSE.value,Capability.PRESCRIBE.value,Capability.CALCULATE_DOSE.value,Capability.CHANGE_TREATMENT.value),
                   evidence_refs=(provenance,),required_facts=('recorded_quantity',))
-              phrase=labels[locale]+': '+literal+'.'
-              resolution=AdviceResolution(decision,phrase)
-              fact=NarrationFact(key='FACT_GLUCOSE',semantic_type='recorded_quantity',rendered_value=literal,
-                  egress_policy=FactEgressPolicy.LOCAL_ONLY,provenance_ref=provenance)
-              fact_env=build_shadow_envelope(resolution,language=lang,prefer_latin_script=latin,facts=(fact,))
-              # Inspect a local serialization only; nothing is sent to a provider.
-              view=fact_env.provider_view()
-              assert literal not in repr(view) and provenance not in repr(view)
-              assert 'rendered_value' not in view['facts'][0] and 'provenance_ref' not in view['facts'][0]
-              assert view['facts'][0]['provider_hint'] is None
-              assert fact_env.facts[0].provenance_ref==provenance
-              assert verify_and_reinject_narration(labels[locale]+': '+fact_env.fact_token(fact.key)+'.',fact_env)==phrase
-              # Use the existing protected BODY path for the entire deterministic phrase, not an LLM wrapper.
-              body_env=build_shadow_envelope(resolution,language=lang,prefer_latin_script=latin)
-              assert phrase not in repr(body_env.provider_view()) and provenance not in repr(body_env.provider_view())
-              rendered=verify_and_reinject_protected_narration(body_env.protected_body_token,body_env)
-              return rendered,provenance,body_env,fact_env
-          rows=[]
-          for locale in labels:
-              for key,source,value,unit,expected in gold:
-                  ref=reference(registry[key])
-                  rendered,provenance,body_env,fact_env=render('fixture-A',locale,ref)
-                  assert rendered==labels[locale]+': '+expected+'.'
-                  assert body_env.decision.evidence_refs==(provenance,)
-                  assert body_env.fallback_reply==rendered
-                  rows.append((locale,key))
-                  print('PROVENANCE_CASE '+json.dumps({'locale':locale,'record':key,'expected':expected,'text':rendered,
-                      'provenance_bound':True,'provider_view_minimized':True,'protected_body_exact':True},ensure_ascii=True),flush=True)
-          assert len(rows)==36 and len(set(rows))==36
-          e=registry['r-a']; ref=reference(e)
-          bad=[
-              ('fixture-B','fr',ref,registry),
-              ('fixture-A','fr',reference(registry['r-other']),registry),
-              ('fixture-A','xx',ref,registry),
-              ('fixture-A','fr',{**ref,'record':'missing'},registry),
-              ('fixture-A','fr',{**ref,'revision':1},registry),
-              ('fixture-A','fr',{**ref,'revision':True},registry),
-              ('fixture-A','fr',{**ref,'digest':'0'*64},registry),
-              ('fixture-A','fr',{**ref,'value':'154'},registry),
-              ('fixture-A','fr',{},registry),
-              ('fixture-A','fr',None,registry),
-              ('fixture-A','fr',ref,MappingProxyType({**records,'r-a':replace(e,value='154')})),
-              ('fixture-A','fr',ref,MappingProxyType({**records,'r-a':replace(e,unit='mmol/L')})),
-          ]
-          for i,(value,unit,source) in enumerate([
-              ('0','mg/dL','manual'),('-1','mg/dL','manual'),('NaN','mg/dL','manual'),
-              ('1e2','mg/dL','manual'),('1,20','g/L','document'),('137\n154','mg/dL','manual'),
-              ('1','unknown','manual'),('1','g/L','manual'),('1','mg/dL','untrusted'),
-              ('01','mg/dL','manual'),('1.1234567','mg/dL','manual')
-          ]):
-              invalid=Evidence('fixture-A','r-bad',2,source,value,unit)
-              bad.append(('fixture-A','fr',reference(invalid),MappingProxyType({'r-bad':invalid})))
-          for owner,locale,ref_arg,reg in bad:
-              try: render(owner,locale,ref_arg,reg)
-              except ValueError: pass
-              else: raise AssertionError('invalid fixture admitted')
-          _,_,first,_=render('fixture-A','fr',ref)
-          _,_,second,_=render('fixture-A','fr',ref)
-          token=first.protected_body_token
-          bad_bodies=['untrusted',token+' '+token,second.protected_body_token,first.fallback_reply+' '+token,'154 mg/dL '+token]
-          for candidate in bad_bodies:
-              try: verify_and_reinject_protected_narration(candidate,first)
-              except NarrationVerificationError: pass
-              else: raise AssertionError('invalid body accepted')
-          print('PROVENANCE_SUMMARY '+json.dumps({'positive':len(rows),'negative_rejected':len(bad),'body_rejected':len(bad_bodies),
-              'native_review':'PENDING','qualification_eligible':False,'inference_api_spend_usd':0}),flush=True)
+              resolution=AdviceResolution(decision,labels[lang]+': '+literal+'.')
+              fact=NarrationFact(key='FACT_GLUCOSE',semantic_type='recorded_quantity',rendered_value=literal,egress_policy=FactEgressPolicy.LOCAL_ONLY,provenance_ref=provenance)
+              env=build_shadow_envelope(resolution,language=lang,facts=(fact,))
+              assert literal not in repr(env.provider_view()) and provenance not in repr(env.provider_view())
+              body=build_shadow_envelope(resolution,language=lang)
+              assert provenance not in repr(body.provider_view()) and resolution.reply not in repr(body.provider_view())
+              return verify_and_reinject_protected_narration(body.protected_body_token,body),resolution
+          def snapshot():
+              return list(LogEntry.objects.order_by('pk').values('pk','patient_id','blood_sugar','client_uuid','glucose_quantity_evidence','source'))
+          before=snapshot()
+          positives=0
+          for token,uid,value,unit in [(ta,ids[0],'7.83','mmol/L'),(ta,ids[1],'126.53','mg/dL'),(tb,ids[2],'299','mg/dL')]:
+              for lang in labels:
+                  text,res=read_resolution(token,uid,lang)
+                  assert text==labels[lang]+': '+value+' '+unit+'.'
+                  assert res.decision.evidence_refs[0].startswith('d5-v1:'+uid+':')
+                  positives+=1
+                  print('D5_READ_CASE '+json.dumps({'locale':lang,'text':text,'protected':True,'owner_bound':True},ensure_ascii=True))
+          def rejected(fn):
+              try: fn()
+              except (ValueError,NativeTokenError): return
+              raise AssertionError('invalid read admitted')
+          rejected(lambda: read_resolution(tb,ids[0],'fr'))
+          rejected(lambda: read_resolution(ta,ids[2],'fr'))
+          rejected(lambda: read_resolution(ta,str(uuid4()),'fr'))
+          rejected(lambda: read_resolution(ta,ids[0],'unknown'))
+          rejected(lambda: read_resolution('bad-token',ids[0],'fr'))
+          # Legacy row with a UUID cannot acquire original provenance by inference.
+          legacy.client_uuid=uuid4();legacy.save(update_fields=['client_uuid'])
+          rejected(lambda: read_resolution(ta,str(legacy.client_uuid),'fr'))
+          # Mutate only synthetic records under a rollback to exercise consistency.
+          for field,value in [('blood_sugar',Decimal('155')),('glucose_quantity_evidence',None)]:
+              with transaction.atomic():
+                  LogEntry.objects.filter(client_uuid=ids[0]).update(**{field:value})
+                  rejected(lambda: read_resolution(ta,ids[0],'fr'))
+                  transaction.set_rollback(True)
+          # Baseline route is already deterministic, but renders canonical rounded data, not the v1 source.
+          old=resolve_whole_app_context(a.pk,'Quelle était ma glycémie hier à 20h ?',language='fr')
+          assert old is not None and '141.1 mg/dL' in old.reply and '7.83 mmol/L' not in old.reply
+          assert old.decision.evidence_refs==('product.patient-owned-persisted-data.v1',)
+          assert snapshot()[:3]==before[:3]
+          revoke_native_tokens(a)
+          rejected(lambda: read_resolution(ta,ids[0],'fr'))
+          assert Client().post('/api/v1/logs',data='{}',content_type='application/json').status_code==503
+          assert len(snapshot())==4
+          print('D5_READ_SUMMARY '+json.dumps({'positive':positives,'negative_rejected':9,'legacy_counterexample':True,'log_readback_unchanged':True,'product_route_quarantine':True,'native_review':'PENDING','qualification_eligible':False,'inference_api_spend_usd':0}),flush=True)
           PY
