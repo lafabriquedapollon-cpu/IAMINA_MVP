@@ -1,6 +1,5 @@
 """Qualify the exact synthetic candidate under a simulated HTTPS origin.
 All requests are fulfilled locally or blocked. This is not Vercel evidence."""
-import base64
 import contextlib
 import io
 import json
@@ -73,7 +72,7 @@ def fill_key(page, key, text):
 def rows(page):
     return page.evaluate("async () => JSON.parse(await window.iaminaHostedRows())")
 
-def run_case(browser, name, url, locale, fn, fail_boot=False, visual_witness=False, alternate_js=False):
+def run_case(browser, name, url, locale, fn, fail_boot=False):
     external, requests, errors, denied, console, font_errors, missing = [], [], [], [], [], [], []
     ctx = browser.new_context(viewport={"width":390,"height":844},
         locale=locale, service_workers="allow")
@@ -109,30 +108,9 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, visual_witness=Fal
             route.fulfill(status=503, headers=headers, body='Synthetic boot failure')
             return
         mime = "application/wasm" if p.suffix == ".wasm" else (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
-        content = Path(os.environ["RECETTE_AB_JS"]) if alternate_js and u.path=="/main.dart.js" else p
-        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=content.read_bytes())
+        route.fulfill(status=200, headers={**headers,"content-type":mime}, body=p.read_bytes())
     ctx.route("**/*",guard)
     page = ctx.new_page()
-    frames = []
-    cdp = None
-    if visual_witness:
-        # Observe the app's actual pixels under the overlay in this local test
-        # only. The normal overlay gate and deployed source are not modified.
-        page.add_init_script("""(() => {
-          if (location.origin !== ORIGIN || location.pathname !== '/' ||
-              new URLSearchParams(location.search).getAll('recette').join(',') !== 'synthetic') return;
-          new MutationObserver(() => {
-            const el = document.getElementById('recette-refusal');
-            if (el && el.style.opacity !== '0') el.style.opacity = '0';
-          }).observe(document, {childList:true,subtree:true});
-        })()""".replace("ORIGIN", json.dumps(origin)))
-        cdp = ctx.new_cdp_session(page)
-        def on_frame(event):
-            cdp.send("Page.screencastFrameAck", {"sessionId":event["sessionId"]})
-            if len(frames)<300 and event["metadata"].get("timestamp") is not None:
-                frames.append((event["metadata"]["timestamp"],event["data"]))
-        cdp.on("Page.screencastFrame", on_frame)
-        cdp.send("Page.startScreencast", {"format":"png","maxWidth":390,"maxHeight":844,"everyNthFrame":1})
     page.on("pageerror",lambda exc:errors.append(str(exc)[:300]))
     def capture_console(msg):
         text = msg.text
@@ -147,27 +125,6 @@ def run_case(browser, name, url, locale, fn, fail_boot=False, visual_witness=Fal
         response=page.goto(url,wait_until="domcontentloaded",timeout=30000)
         assert response and response.status == 200
         record["state"]=fn(page,requests)
-        if visual_witness:
-            cdp.send("Page.stopScreencast")
-            origin_ms = page.evaluate("performance.timeOrigin")
-            # Require a broadly nonblank screen, not just a single colored pixel.
-            # The app overlay is transparent only in this isolated diagnostic.
-            samples = []
-            for timestamp,data in frames:
-                ms = timestamp*1000-origin_ms
-                if ms < 0: continue
-                img=Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
-                crop=img.crop((0, int(img.height*.12), img.width, int(img.height*.88))).resize((80,120))
-                colors=crop.getcolors(9601) or []
-                nonwhite=sum(n for n,rgb in colors if min(rgb)<225)/9600
-                diverse=len(colors)
-                samples.append({"ms":round(ms,1),"nonwhite":round(nonwhite,4),"colors":diverse})
-                if nonwhite>.025 and diverse>=50 and "first_visible_ms" not in record:
-                    record["first_visible_ms"]=round(ms,1)
-                    img.save(proof/(name+"-first-visible.png"))
-            assert samples and "first_visible_ms" in record, samples
-            record["visual_samples"]=samples
-            record["visual_limit"]="CDP sampled compositor frames; first diverse nonwhite content, not proof of full interactive screen"
         assert not external and not errors and not denied and not font_errors and not missing,(external,errors,denied,font_errors,missing)
         record["status"]="PASS"
     except Exception as exc:
@@ -286,8 +243,8 @@ def d10_flow(page,requests):
     assert_safe(state(page))
     return {'d10':'PASS','state':state(page)}
 
-def boot_receipt(page, lang, screen="add"):
-    assert_safe(wait_screen(page, screen))
+def boot_receipt(page, lang):
+    assert_safe(wait_screen(page, "add"))
     page.wait_for_function(
         "() => performance.getEntriesByName('iamina-boot-overlay-removed').length === 1",
         timeout=45000)
@@ -334,26 +291,19 @@ def bootstrap_failure(lang):
         return {'failure_visible':True,'retry_visible':True}
     return f
 
-def visible_route(lang, screen, name):
-    def f(page,requests):
-        receipt=boot_receipt(page,lang,screen)
-        snap(page,name+"-settled")
-        return receipt
-    return f
-
 try:
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(headless=True)
-        for trial in range(1,5):
-            lang="fr" if trial in (1,3) else "ar"
-            variants=(False,True) if trial in (1,4) else (True,False)
-            for alt in variants:
-                label="no-card-blur" if alt else "baseline"
-                name=engine+"-ab-"+str(trial)+"-"+lang+"-"+label
-                run_case(browser,name,origin+"/?recette=synthetic&lang="+lang+"#/ajouter",
-                         lang+"-MA",visible_route(lang,"add",name),alternate_js=alt)
+        browser=getattr(pw,engine).launch(headless=True)
+        for lang in ("fr","ar"):
+            url=origin+"/?recette=synthetic&lang="+lang+"#/ajouter"
+            run_case(browser,engine+"-boot-"+lang,url,lang+"-MA",startup_flow(lang))
+            run_case(browser,engine+"-boot-failure-"+lang,url,lang+"-MA",bootstrap_failure(lang),fail_boot=True)
+        run_case(browser,engine+"-meal-save-reset",origin+"/?recette=synthetic&lang=fr#/ajouter?focus=meal","fr-MA",meal_flow)
+        for idx,url in enumerate((origin+"/",origin+"/?recette=synthetic&recette=synthetic",
+                "https://recette-refused.invalid/?recette=synthetic")):
+            run_case(browser,engine+"-deny-"+str(idx),url,"fr-MA",refuse)
         browser.close()
 finally:
     (proof/"matrix.json").write_text(json.dumps(results,indent=2,ensure_ascii=False))
 assert len(results)==8 and all(r["status"]=="PASS" for r in results),results
-print("D22_BOOT_BLUR_AB_PASS",engine,len(results),flush=True)
+print("D22_OPTIMIZED_CARD_QUALIFICATION_PASS",engine,len(results),flush=True)

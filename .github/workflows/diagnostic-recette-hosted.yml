@@ -1,4 +1,4 @@
-name: IAMINA D22 boot card blur A-B - NO DEPLOY
+name: IAMINA D22 optimized card candidate - NO DEPLOY
 on:
   push:
     branches: [qualification/d22-boot-witness-20261216]
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 99d196ece1c2dce30c02efbbf8a1924d7af2df7e "$EXPECTED_SHA" -- . ':!frontend/tool/recette_hosted_candidate.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml'
+          git diff --exit-code ad8f883a4c869d18a30019772bda1f8f0aed0b97 "$EXPECTED_SHA" -- . ':!frontend/lib/features/dashboard/widgets/add_log_view.dart' ':!frontend/tool/recette_hosted_probe.py' ':!.github/workflows/diagnostic-recette-hosted.yml'
           test "$(git rev-parse "$EXPECTED_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart")" = "$(git rev-parse '9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart')"
           python - <<'PY'
           import json
@@ -56,7 +56,8 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart
+          flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart lib/features/dashboard/widgets/add_log_view.dart
+          flutter test --reporter expanded test/features/dashboard/glucose_half_dial_input_test.dart test/features/dashboard/add_log_frosted_polish_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/features/add_log_sheet_test.dart
           # R6: exclude only known repository placeholders from this disposable
           # QA checkout, before Flutter builds its own asset manifests.
           python - <<'PY'
@@ -96,53 +97,6 @@ jobs:
             --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
             --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false \
             --dart-define=API_BASE_URL=https://iamina-recette-unrouted.invalid
-          # Diagnostic only: exact one-parameter change in the disposable checkout.
-          card=lib/features/dashboard/widgets/add_log_view.dart
-          cp "$card" "$RUNNER_TEMP/card.original"
-          trap 'cp "$RUNNER_TEMP/card.original" "$card"' EXIT
-          python - <<'PY'
-          from pathlib import Path
-          p=Path("lib/features/dashboard/widgets/add_log_view.dart")
-          s=p.read_text()
-          old="filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),"
-          assert s.count(old)==1
-          p.write_text(s.replace(old, "enabled: false,\n            "+old))
-          PY
-          flutter build web --release --no-pub --no-web-resources-cdn \
-            --target=tool/recette_hosted_candidate.dart \
-            --output="$RUNNER_TEMP/recette-no-card-blur" \
-            --dart-define=IAMINA_HOSTED_REVIEW_CANDIDATE=true \
-            --dart-define=IAMINA_HOSTED_REVIEW_PROOF=true \
-            --dart-define=IAMINA_HOSTED_REVIEW_ORIGIN="$RECETTE_ORIGIN" \
-            --dart-define=IAMINA_AUDIT_ACCESS=false \
-            --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true \
-            --dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false \
-            --dart-define=IAMINA_D2_GUEST_CANDIDATE=false \
-            --dart-define=IAMINA_OFFLINE_DEMO=true \
-            --dart-define=ENABLE_FIREBASE_MIGRATION=false \
-            --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false \
-            --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
-            --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED=false \
-            --dart-define=API_BASE_URL=https://iamina-recette-unrouted.invalid
-          cp "$RUNNER_TEMP/card.original" "$card"
-          trap - EXIT
-          git diff --exit-code -- "$card"
-          python - <<'PY'
-          from pathlib import Path
-          import os, hashlib
-          tmp=Path(os.environ["RUNNER_TEMP"])
-          base=Path(os.environ["RECETTE_WEB"])
-          alt=tmp/"recette-no-card-blur"
-          def inventory(root):
-              return {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-                      for p in root.rglob("*") if p.is_file() and p.name!=".last_build_id"}
-          a,b=inventory(base),inventory(alt)
-          assert a.keys()==b.keys()
-          changed=[k for k in a if a[k]!=b[k]]
-          assert changed==["main.dart.js"],changed
-          print("D22_AB_EXACT_JS_DELTA",a["main.dart.js"],b["main.dart.js"],flush=True)
-          PY
-          echo "RECETTE_AB_JS=$RUNNER_TEMP/recette-no-card-blur/main.dart.js" >> "$GITHUB_ENV"
           test -s "$RECETTE_WEB/main.dart.js"
           test -s "$RECETTE_WEB/assets/assets/images/iamina_logo_horizontal.png"
           test -s "$RECETTE_WEB/sqlite3.wasm"
@@ -323,7 +277,7 @@ jobs:
           print("RECETTE_R6_STATIC_GATE_PASS", len(files), "files", flush=True)
           PY
           (cd "$RECETTE_WEB" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RECETTE_PROOF/build.sha256"
-      - name: Test boot timings, refusal and recovery under isolated HTTPS
+      - name: Test optimized card boot, refusal, recovery and meal save
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/recette-venv"
