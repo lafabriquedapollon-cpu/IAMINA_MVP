@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git diff --exit-code 49a9ecc6cf088911d8c0c0720795735bb2807c3f "$EXPECTED_SHA" -- . ':!.github/workflows/diagnostic-recette-hosted.yml' ':!frontend/test/add_log_frosted_polish_test.dart'
+          git diff --exit-code f1da14c6bb4f81359f373b3e328a90328a7392c4 "$EXPECTED_SHA" -- . ':!.github/workflows/diagnostic-recette-hosted.yml'
           test "$(git rev-parse "$EXPECTED_SHA:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart")" = "$(git rev-parse '9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2:frontend/lib/features/dashboard/widgets/glucose_half_dial_input.dart')"
           python - <<'PY'
           import json
@@ -57,7 +57,8 @@ jobs:
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
           flutter analyze --no-pub --no-fatal-infos tool/recette_hosted_candidate.dart lib/features/dashboard/widgets/add_log_view.dart
-          flutter test --reporter expanded test/features/dashboard/glucose_half_dial_input_test.dart test/add_log_frosted_polish_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/features/add_log_sheet_test.dart
+          flutter test --no-pub --reporter expanded test/features/dashboard/glucose_half_dial_input_test.dart test/add_log_frosted_polish_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/features/add_log_sheet_test.dart
+          git diff --exit-code -- pubspec.lock
           # R6: exclude only known repository placeholders from this disposable
           # QA checkout, before Flutter builds its own asset manifests.
           python - <<'PY'
