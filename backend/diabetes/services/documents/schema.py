@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from core.contracts.document_extraction import ExtractedRecord
+
 
 @dataclass
 class FieldEvidence:
@@ -78,6 +80,9 @@ class PulperOutput:
     raw_text:   str        = ''
     warnings:   List[str]  = field(default_factory=list)
     errors:     List[str]  = field(default_factory=list)
+
+    # Staged documentary aggregate; intentionally not eligible for persistence yet.
+    reported_statistics: Optional[ExtractedRecord] = None
 
     @property
     def is_usable(self) -> bool:

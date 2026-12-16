@@ -111,6 +111,9 @@ def to_neutral(output: PulperOutput) -> DocumentExtraction:
             )
         )
 
+    if output.reported_statistics is not None:
+        records.append(output.reported_statistics)
+
     return DocumentExtraction(
         document_type=output.document_type,
         source_format=output.source_format,
@@ -187,6 +190,13 @@ def from_neutral(extraction: DocumentExtraction) -> PulperOutput:
             )
 
     provenance = _first_provenance(extraction)
+    aggregate_records = extraction.records_of_type("reported_glucose_statistics")
+    errors = list(extraction.errors)
+    if aggregate_records or extraction.document_type == "reported_glucose_statistics":
+        if "reported_statistics_pending_qualification" not in errors:
+            errors.append("reported_statistics_pending_qualification")
+    if len(aggregate_records) > 1:
+        errors.append("reported_statistics_multiple_records")
 
     return PulperOutput(
         document_type=extraction.document_type,
@@ -205,7 +215,8 @@ def from_neutral(extraction: DocumentExtraction) -> PulperOutput:
         prompt_version=provenance.prompt_version if provenance else None,
         raw_text=extraction.extracted_text or "",
         warnings=list(extraction.warnings),
-        errors=list(extraction.errors),
+        errors=errors,
+        reported_statistics=aggregate_records[0] if len(aggregate_records) == 1 else None,
     )
 
 

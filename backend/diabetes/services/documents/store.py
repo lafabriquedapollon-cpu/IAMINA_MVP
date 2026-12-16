@@ -55,6 +55,11 @@ def persist(output: PulperOutput, patient: User, import_batch_id: str) -> StoreR
     """Persist PulperOutput to database. Always returns StoreResult, never raises."""
     result = StoreResult()
     try:
+        # Staging is not admission. Guard independently of mutable error flags
+        # and source format, including neutral adapter round trips.
+        if (output.reported_statistics is not None
+                or output.document_type == "reported_glucose_statistics"):
+            return StoreResult(errors=["reported_statistics_pending_qualification"])
         blocker = csv_commit_blocker(output) or pdf_commit_blocker(output)
         if blocker:
             result.errors.append(blocker)

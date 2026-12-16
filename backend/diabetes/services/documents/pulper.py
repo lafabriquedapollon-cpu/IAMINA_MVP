@@ -24,6 +24,9 @@ import re
 from core.ai_egress import TEXT, assert_ai_egress_allowed
 from diabetes.services.documents.extractors.spreadsheet import extract_spreadsheet
 from diabetes.services.documents.extractors.pdf_evidence import PDF_EVIDENCE_VERSION, pdf_commit_blocker
+from diabetes.services.documents.extractors.reported_statistics import (
+    extract_reported_statistics, is_reported_statistics_profile,
+)
 from diabetes.services.documents.schema import (
     FieldEvidence,
     GlucoseReading,
@@ -182,7 +185,24 @@ def _ingest(output: PulperOutput, file_bytes: bytes, filename: str, mime_type: s
             output.extractor_model = "tesseract:fra+eng"
         output.source_format = "pdf_scanned" if is_scanned else "pdf"
         output.raw_text = raw_text
-        if raw_text:
+        if raw_text and is_reported_statistics_profile(raw_text):
+            # Recognized aggregate documents never enter the model/lab path.
+            output.document_type = "reported_glucose_statistics"
+            if is_scanned:
+                output.errors.append("reported_statistics_native_pdf_required")
+                return
+            try:
+                output.reported_statistics = extract_reported_statistics(
+                    raw_text, output.source_sha256
+                )
+            except ValueError:
+                output.errors.append("reported_statistics_profile_invalid")
+                return
+            output.confidence = 1.0
+            # Keep the existing HTTP confirmation and store fail-closed until
+            # a dedicated presentation/persistence contract is qualified.
+            output.errors.append("reported_statistics_pending_qualification")
+        elif raw_text:
             _parse_with_llm(output, raw_text)
         else:
             output.errors.append("Impossible d'extraire le texte du PDF.")

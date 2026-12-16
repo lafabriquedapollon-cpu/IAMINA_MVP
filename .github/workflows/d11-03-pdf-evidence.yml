@@ -3,6 +3,9 @@ on:
   push:
     branches: [qualification/d11-02-pulper-pg-20261215]
     paths:
+      - 'backend/diabetes/services/documents/schema.py'
+      - 'backend/diabetes/services/documents/neutral_adapter.py'
+      - 'backend/diabetes/tests/test_d11_reported_statistics_integration.py'
       - 'backend/diabetes/services/documents/extractors/reported_statistics.py'
       - 'backend/diabetes/tests/test_d11_reported_statistics.py'
       - 'backend/diabetes/tests/test_d11_pdf_corpus.py'
@@ -67,11 +70,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Attest inactive reported statistics parser and no deployment
+      - name: Attest staged reported statistics integration and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 'ba62c2c2375a56883384d46e7b38ec5d55c3ac76'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/tests/test_d11_reported_statistics.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '9da0b8b7be753c951ffc1124e862c34bd640e860'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/services/documents/neutral_adapter.py backend/diabetes/services/documents/pulper.py backend/diabetes/services/documents/schema.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -108,6 +111,6 @@ jobs:
           assert cache.delete('d11-ci-probe')
           print('POSTGRES16_REDIS_REAL_PASS')
           PY
-      - name: Reported statistics native PDF contract, no external model
+      - name: Reported statistics staging and affected regressions
         working-directory: backend
-        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics.py --tb=short -rA
+        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics_integration.py diabetes/tests/test_d11_reported_statistics.py diabetes/tests/test_d11_pdf_corpus.py diabetes/tests/test_d11_pdf_http.py diabetes/tests/test_d11_pdf_evidence.py diabetes/tests/test_neutral_document_contract.py diabetes/tests/test_d11_xlsx_http.py --tb=short -rA

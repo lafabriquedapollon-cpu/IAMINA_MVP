@@ -27,6 +27,12 @@ _LABELS = {
 _METRICS = {"mean_glucose", "coverage", "gmi", "cv", "tir", "tar", "tbr"}
 
 
+def is_reported_statistics_profile(raw_text: str) -> bool:
+    """Recognize only the explicit generic document header."""
+    lines = raw_text.splitlines()
+    return bool(lines and lines[0].strip() in _HEADERS)
+
+
 def extract_reported_statistics(raw_text: str, source_sha256: str) -> ExtractedRecord:
     """Return one structurally verified record or raise a bounded error code.
 
@@ -37,7 +43,7 @@ def extract_reported_statistics(raw_text: str, source_sha256: str) -> ExtractedR
     if not raw_text or len(raw_text) > 20_000:
         raise ValueError("reported_statistics_text_unqualified")
     lines = raw_text.splitlines()
-    if not lines or lines[0].strip() not in _HEADERS:
+    if not is_reported_statistics_profile(raw_text):
         raise ValueError("reported_statistics_profile_unqualified")
     fields = {}
     bounds = {}
