@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   handoff-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       EXPECTED_SHA: ${{ github.sha }}
@@ -18,7 +18,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = fd8433db4f7ae8255ea5feae644dd2bbd6faafe5
+          test "$(git rev-parse HEAD^)" = da1f1a196a4e61aceb409f38af65fb57e4719ea1
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
