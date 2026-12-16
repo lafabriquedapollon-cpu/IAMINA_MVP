@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:amina/features/dashboard/widgets/glucose_half_dial_input.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -263,6 +264,58 @@ void main() {
       });
     }
   }
+
+  testWidgets('D22 fixed track does not repaint on selection changes',
+      (tester) async {
+    final controller = TextEditingController(text: '140');
+    addTearDown(controller.dispose);
+    double reading = 140;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: StatefulBuilder(builder: (context, set) => GlucoseHalfDialInput(
+          controller: controller,
+          unit: 'mg/dL',
+          valueMgdl: reading,
+          onTextChanged: (_) {},
+          onValueSelected: (v) => set(() {
+            reading = v;
+            controller.text = v.round().toString();
+          }),
+          onToggleUnit: () {},
+        )),
+      )),
+    ));
+    final track = find.byKey(const Key('glucose-half-dial-arc'));
+    final cursor = find.byKey(const Key('glucose-half-dial-cursor'));
+    final trackBoundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const Key('glucose-half-dial-static-layer')));
+    final cursorBoundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const Key('glucose-half-dial-cursor-layer')));
+    int paints(RenderRepaintBoundary boundary) =>
+        boundary.debugSymmetricPaintCount + boundary.debugAsymmetricPaintCount;
+    final oldTrackPainter = tester.widget<CustomPaint>(track).painter!;
+    final oldCursorPainter = tester.widget<CustomPaint>(cursor).painter!;
+    final trackBefore = paints(trackBoundary);
+    final cursorBefore = paints(cursorBoundary);
+    final bounds = tester.getRect(track);
+    final center = Offset(bounds.center.dx, bounds.bottom - 18);
+    final radius = math.min(bounds.width / 2 - 30, bounds.height - 35);
+    for (final fraction in [.18, .45, .79]) {
+      final angle = math.pi + math.pi * fraction;
+      await tester.tapAt(center + Offset(
+          radius * math.cos(angle), radius * math.sin(angle)));
+      await tester.pump();
+      expect(reading, d22DialMgdlForFraction(fraction).roundToDouble());
+      expect(double.parse(controller.text), reading);
+      expect(paints(trackBoundary), trackBefore);
+    }
+    expect(tester.widget<CustomPaint>(track).painter!
+        .shouldRepaint(oldTrackPainter), isFalse);
+    expect(tester.widget<CustomPaint>(cursor).painter!
+        .shouldRepaint(oldCursorPainter), isTrue);
+    expect(paints(cursorBoundary), greaterThan(cursorBefore));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('iPhone vertical swipe on arc edits value WITHOUT scrolling page',
       (tester) async {
