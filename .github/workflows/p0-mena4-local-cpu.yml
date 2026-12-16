@@ -18,7 +18,7 @@ jobs:
       - name: Attest free public scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 97218b0ac22e42081fa1adda6d4242e243e3b16f
+          test "$(git rev-parse HEAD^)" = da3bb725ff9ad8a013fa46d30c815747bd552b18
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json
@@ -78,6 +78,27 @@ jobs:
           late ProbeDb first;""")
           fixture=fixture.replace("'d4-dashboard', 'save-log-glass-bar',","'d4-dashboard', 'save-log-glass-bar', 'companion-chat-input', 'companion-chat-send', 'companion-record-glucose', 'handoff-unit-mg', 'handoff-unit-mmol', 'post-save-done',")
           fixture=fixture.replace("if (widget is FilledButton) 'enabled': widget.onPressed != null,","if (widget is FilledButton) 'enabled': widget.onPressed != null,\n            if (widget is ChoiceChip) 'selected': widget.selected,\n            if (widget is TextButton) 'enabled': widget.onPressed != null,\n            if (widget is OutlinedButton) 'enabled': widget.onPressed != null,")
+          # Observe the real visible assistant bubble, not an internal stub value.
+          marker="    if (widget is Text) {"
+          assert fixture.count(marker)==1
+          fixture=fixture.replace(marker,"""    if (widget is SelectableText) {
+                var assistant = false;
+                element.visitAncestorElements((parent) {
+                  if (parent.widget.key == const Key('companion-assistant-bubble')) assistant = true;
+                  return !assistant;
+                });
+                final box = element.findRenderObject();
+                if (assistant && box is RenderBox && box.attached && box.hasSize) {
+                  final pos = box.localToGlobal(Offset.zero);
+                  final viewport = MediaQuery.sizeOf(element);
+                  if (pos.dx.isFinite && pos.dy.isFinite && box.size.width > 0 && box.size.height > 0 &&
+                      pos.dx >= 0 && pos.dy >= 0 && pos.dx + box.size.width <= viewport.width &&
+                      pos.dy + box.size.height <= viewport.height) {
+                    output['assistantVisibleText'] = widget.data ?? widget.textSpan?.toPlainText() ?? '';
+                  }
+                }
+              }
+          """+marker)
           fixture=fixture.replace("first.hold = Completer<void>();","first.hold = null;")
           fixture=fixture.replace("first.loseAck = ack;","first.loseAck = false;")
           start=fixture.index("  final router = GoRouter(")
@@ -187,6 +208,7 @@ jobs:
           git diff --check
           git diff -- frontend/lib > "$RUNNER_TEMP/p0-handoff-proof/candidate.patch"
           sha256sum "$RUNNER_TEMP/p0-handoff-proof/candidate.patch"
+          echo "b0002f74d13d73fc4eb0e7cb0b2cd056760dcc43b2607972184881c6f2692bd5  $RUNNER_TEMP/p0-handoff-proof/candidate.patch" | sha256sum -c -
           # Declare the already-locked sqlite3 dependency only for this runner fixture.
           python - <<'PY'
           from pathlib import Path
@@ -290,7 +312,7 @@ jobs:
                               tap("companion-chat-input")
                               page.keyboard.type("118 mg/dL")
                               tap("companion-chat-send",True)
-                              page.wait_for_function("JSON.parse(d4Ui()).paragraphs.some(p=>p.text.includes('Synthetic untrusted suggestion: 118 mg/dL'))",timeout=20000)
+                              page.wait_for_function("JSON.parse(d4Ui()).assistantVisibleText==='Synthetic untrusted suggestion: 118 mg/dL'",timeout=20000)
                               empty();shot("untrusted-reply")
                           tap("companion-record-glucose",True)
                       stage="empty-form"
@@ -321,7 +343,7 @@ jobs:
                       wait("post-save-receipt")
                       s=db();assert s["a"]["calls"]==1 and len(s["a"]["rows"])==1 and s["a"]["rows"][0]["value"]==(126 if extended else 137) and s["b"]["rows"]==[],s
                       if extended:
-                          assert any("mmol/L" in p["text"] for p in ui()["paragraphs"]),ui()["paragraphs"]
+                          assert any(p["text"].strip()=="7 mmol/L" for p in ui()["paragraphs"]),ui()["paragraphs"]
                       shot("receipt")
                       stage="new-draft"
                       tap("post-save-add-another")
@@ -343,17 +365,12 @@ jobs:
                   for phase in ("after",):
                       with serve(root/f"p0-handoff-{phase}") as origin:
                           for lang in ("fr","ar"):
-                              for w,h in ((390,844),(1280,900)):
-                                  for direct in ((False,True) if phase=="before" else (False,)):
-                                      results.append(run(browser,origin,phase,lang,w,h,direct))
-                              if phase=="after":
-                                  results.append(run(browser,origin,phase,lang,390,844,True))
-                                  results.append(run(browser,origin,phase,lang,390,844,extended=True))
+                              results.append(run(browser,origin,phase,lang,390,844,extended=True))
               finally:browser.close()
           (proof/"report.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
           for row in results:print("HANDOFF_BROWSER_CASE "+json.dumps(row,ensure_ascii=False),flush=True)
-          assert len(results)==8 and all(r["status"]=="PASS" for r in results),"HANDOFF_BROWSER_NO_GO"
-          print("HANDOFF_BROWSER_PASS 8/8 (6 affected candidate cases, 2 chat-mmol cases; synthetic Chromium only; CI12 baseline reused)",flush=True)
+          assert len(results)==2 and all(r["status"]=="PASS" for r in results),"HANDOFF_BROWSER_NO_GO"
+          print("HANDOFF_BROWSER_PASS 2/2 (chat-mmol cases; exact CI13 patch, 6 CI13 regressions and 8 CI12 baseline observations reused)",flush=True)
           PY
           "$RUNNER_TEMP/p0-venv/bin/python" "$RUNNER_TEMP/probe.py"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
