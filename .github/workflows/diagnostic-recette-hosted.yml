@@ -1,4 +1,4 @@
-name: IAMINA D22 Safari raster stall isolation - NO DEPLOY
+name: IAMINA D22 reload diagnostic resilience - NO DEPLOY
 on:
   push:
     branches: [qualification/d22-boot-witness-20261216]
@@ -9,11 +9,15 @@ concurrency:
   group: recette-hosted-candidate
   cancel-in-progress: false
 jobs:
-  webkit:
+  receipt:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit]
     env:
-      RECETTE_ENGINE: webkit
+      RECETTE_ENGINE: ${{ matrix.engine }}
       RECETTE_ORIGIN: https://iamina-recette-complete-20261214.vercel.app
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -73,18 +77,43 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Isolate actual pixels behind stalled raster witness
+      - name: Derive local diagnostic HTML only
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root=Path(os.environ["RECETTE_WEB"])
+          digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          before={str(p.relative_to(root)):digest(p) for p in root.rglob("*") if p.is_file()}
+          index=root/"index.html"
+          source=index.read_text()
+          anchor="            mark('overlay-visible');"
+          # The HTML generator's indentation is not a contract; exact statement is.
+          anchor="mark('overlay-visible');"
+          assert source.count(anchor)==1
+          injection="            // Opt-in local boot receipt: no patient state, storage or network.\n            if (new URLSearchParams(location.search).getAll('bootdiag').join(',') === '1') {\n              const panel = document.createElement('pre');\n              panel.id = 'iamina-boot-diagnostic';\n              panel.setAttribute('aria-label', 'Diagnostic local de démarrage');\n              panel.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;margin:0;padding:9px;background:#102d28;color:#fff;border:1px solid #6cb5a2;border-radius:8px;font:12px/1.35 monospace;white-space:pre-wrap;max-height:42vh;overflow:auto;direction:ltr;text-align:left;pointer-events:none';\n              document.body.appendChild(panel);\n              const stages = ['overlay-visible','script-requested','script-loaded','dart-entry','auth-ready','sqlite-ready','seed-ready','services-ready','run-app','post-frame','first-frame','overlay-removed','load-error','slow-start'];\n              const assets = ['/flutter_bootstrap.js','/main.dart.js','/canvaskit/canvaskit.wasm','/canvaskit/chromium/canvaskit.wasm','/sqlite3.wasm'];\n              const ms = v => Number.isFinite(v) ? Math.round(v) + 'ms' : 'n/a';\n              const bytes = v => v > 0 ? Math.round(v / 1024) + 'KiB' : 'n/a';\n              const update = () => {\n                const marks = Object.fromEntries(stages.map(s => [s, performance.getEntriesByName('iamina-boot-' + s)[0]?.startTime]));\n                const nav = performance.getEntriesByType('navigation')[0];\n                const elapsed = marks['overlay-removed'] ?? performance.now();\n                const lines = ['IAMINA BOOT / LOCAL — ' + ms(elapsed)];\n                if (nav) lines.push('HTML TTFB ' + ms(nav.responseStart) + ' / fin ' + ms(nav.responseEnd));\n                for (const s of stages) if (marks[s] !== undefined) lines.push(s + ': ' + ms(marks[s]));\n                for (const r of performance.getEntriesByType('resource')) {\n                  const u = new URL(r.name, location.href);\n                  if (u.origin !== location.origin || !assets.includes(u.pathname)) continue;\n                  lines.push(u.pathname.split('/').pop() + ' ' + ms(r.startTime) + '→' + ms(r.responseEnd) + ' / ' + bytes(r.transferSize));\n                }\n                panel.textContent = lines.join('\\n');\n                if (marks['overlay-removed'] !== undefined || marks['load-error'] !== undefined) clearInterval(timer);\n              };\n              const timer = setInterval(update, 500);\n              update();\n            }\n"
+          # Insert inside the already origin/query-gated scope.
+          index.write_text(source.replace(anchor,anchor+"\n"+injection,1))
+          after={str(p.relative_to(root)):digest(p) for p in root.rglob("*") if p.is_file()}
+          assert before.keys()==after.keys() and [k for k in before if before[k]!=after[k]]==["index.html"]
+          assert after["index.html"]=="41b0fd3a209214a3294d4b344e045dc4e2e639a7aa6037cb2a87b5b7695bd78b"
+          receipt={"base":before["index.html"],"candidate":after["index.html"],"unchanged":len(before)-1}
+          (Path(os.environ["RECETTE_PROOF"])/"html-delta.json").write_text(json.dumps(receipt))
+          print("D22_BOOT_DIAG_INDEX_ONLY",json.dumps(receipt),flush=True)
+          PY
+      - name: Qualify opt-in local receipt and refusals
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/recette-venv"
           "$RUNNER_TEMP/recette-venv/bin/pip" install playwright==1.55.0 Pillow==11.3.0
-          "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps webkit
+          "$RUNNER_TEMP/recette-venv/bin/python" -m playwright install --with-deps "$RECETTE_ENGINE"
           "$RUNNER_TEMP/recette-venv/bin/python" frontend/tool/recette_hosted_probe.py
       - name: Preserve diagnostic proof only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: recette-safari-raster-stall-${{ github.sha }}
+          name: recette-boot-receipt-${{ matrix.engine }}-${{ github.sha }}
           path: ${{ runner.temp }}/recette-proof/
           if-no-files-found: warn
           retention-days: 14
