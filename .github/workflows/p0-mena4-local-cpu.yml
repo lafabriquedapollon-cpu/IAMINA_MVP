@@ -54,7 +54,7 @@ jobs:
       - name: Attest qualification scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d0c8f83f2c8c0269f6354208df311b080a1b1d9b
+          test "$(git rev-parse HEAD^)" = 7ca4952ce55e4b082ec5a9e67455454d31a5f949
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/p0-mena4-local-cpu.yml
           python - <<'PY'
           import json,os,pathlib
@@ -98,7 +98,7 @@ jobs:
           import django
           django.setup()
           from django.contrib.auth.models import User
-          from django.db import connection, transaction
+          from django.db import connection, transaction, IntegrityError
           from django.utils import timezone
           from django.test import Client
           from core.native_auth import issue_native_token, verify_native_token, revoke_native_tokens, NativeTokenError
@@ -124,7 +124,7 @@ jobs:
           for user,p,expected in fixtures:
               result,created=save_dev_snapshot(user,p)
               assert created and Decimal(result['canonical_exact'])==Decimal(expected)
-          legacy=LogEntry.objects.create(patient=a,blood_sugar=Decimal('100'))
+          legacy=LogEntry.objects.create(patient=a,blood_sugar=Decimal('100'),client_uuid=uuid4())
           ids=[p['envelope']['client_uuid'] for _,p,_ in fixtures]
           labels={lang:json.loads(pathlib.Path('frontend/lib/l10n/app_'+lang+'.arb').read_text(encoding='utf-8'))['glucose'] for lang in ('fr','en','ar')}
           # Isolated candidate seam, not mounted as a product endpoint.
@@ -133,6 +133,8 @@ jobs:
               user=verify_native_token(token)
               if lang not in labels: raise ValueError('locale')
               row=LogEntry.objects.filter(patient_id=user.pk,client_uuid=uid,source='manual').first()
+              return render_validated_row(row,lang)
+          def render_validated_row(row,lang):
               if row is None or row.glucose_quantity_evidence is None: raise ValueError('unavailable')
               e=row.glucose_quantity_evidence
               ctx={k:getattr(row,k) for k in ('glycemic_context','meal_type','meal_description','meal_items','meal_portions','is_sick','stressed','exercised','sleep_quality','fatigue_level')}
@@ -177,22 +179,34 @@ jobs:
           rejected(lambda: read_resolution(ta,ids[0],'unknown'))
           rejected(lambda: read_resolution('bad-token',ids[0],'fr'))
           # Legacy row with a UUID cannot acquire original provenance by inference.
-          legacy.client_uuid=uuid4();legacy.save(update_fields=['client_uuid'])
           rejected(lambda: read_resolution(ta,str(legacy.client_uuid),'fr'))
-          # Mutate only synthetic records under a rollback to exercise consistency.
+          # SQL guard is expected to reject writes; do not bypass or disable it.
+          sql_rejected=0
+          reader_rejected=0
           for field,value in [('blood_sugar',Decimal('155')),('glucose_quantity_evidence',None)]:
-              with transaction.atomic():
-                  LogEntry.objects.filter(client_uuid=ids[0]).update(**{field:value})
-                  rejected(lambda: read_resolution(ta,ids[0],'fr'))
-                  transaction.set_rollback(True)
+              try:
+                  with transaction.atomic():
+                      LogEntry.objects.filter(client_uuid=ids[0]).update(**{field:value})
+                      raise AssertionError('immutable write accepted')
+              except IntegrityError as exc:
+                  assert getattr(exc.__cause__,'pgcode',None)=='23514' and 'bound glucose is immutable' in str(exc)
+                  sql_rejected+=1
+                  print('D5_SQL_REJECTION '+field,flush=True)
+              # Simulate corrupted readback in memory only, with the same validator used by read_resolution.
+              row=LogEntry.objects.get(client_uuid=ids[0])
+              setattr(row,field,value)
+              rejected(lambda: render_validated_row(row,'fr'))
+              reader_rejected+=1
+              print('D5_READER_REJECTION '+field,flush=True)
+          assert sql_rejected==2 and reader_rejected==2
           # Baseline route is already deterministic, but renders canonical rounded data, not the v1 source.
           old=resolve_whole_app_context(a.pk,'Quelle était ma glycémie hier à 20h ?',language='fr')
           assert old is not None and '141.1 mg/dL' in old.reply and '7.83 mmol/L' not in old.reply
           assert old.decision.evidence_refs==('product.patient-owned-persisted-data.v1',)
-          assert snapshot()[:3]==before[:3]
+          assert snapshot()==before
           revoke_native_tokens(a)
           rejected(lambda: read_resolution(ta,ids[0],'fr'))
           assert Client().post('/api/v1/logs',data='{}',content_type='application/json').status_code==503
-          assert len(snapshot())==4
-          print('D5_READ_SUMMARY '+json.dumps({'positive':positives,'negative_rejected':9,'legacy_counterexample':True,'log_readback_unchanged':True,'product_route_quarantine':True,'native_review':'PENDING','qualification_eligible':False,'inference_api_spend_usd':0}),flush=True)
+          assert snapshot()==before and len(before)==4
+          print('D5_READ_SUMMARY '+json.dumps({'positive':positives,'negative_rejected':9,'sql_mutation_rejected':sql_rejected,'legacy_counterexample':True,'log_readback_unchanged':True,'product_route_quarantine':True,'native_review':'PENDING','qualification_eligible':False,'inference_api_spend_usd':0}),flush=True)
           PY
