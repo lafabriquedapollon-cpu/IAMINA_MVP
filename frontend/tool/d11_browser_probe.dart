@@ -49,6 +49,8 @@ Map<String, Object?> snapshot() {
           out[k.value] = {
             'x': pos.dx, 'y': pos.dy, 'w': box.size.width, 'h': box.size.height,
             if (w is ButtonStyleButton) 'enabled': w.onPressed != null,
+            if (w is CheckboxListTile) 'enabled': w.onChanged != null,
+            if (w is CheckboxListTile) 'checked': w.value,
             if (w is Text) 'text': w.data,
           };
         }

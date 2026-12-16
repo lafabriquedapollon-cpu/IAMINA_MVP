@@ -20,7 +20,56 @@ PulperPreview preview({List<String> errors = const [], bool hasReading = true}) 
       errors: errors,
     );
 
+Map<String, dynamic> aggregateJson() => {
+  'batch_id':'synthetic', 'document_type':'reported_glucose_statistics',
+  'source_format':'pdf', 'confidence':1.0, 'needs_review':true,
+  'reported_statistics': {
+    'status':'reported_by_document','schema_version':'reported-statistics-v2',
+    'source_sha256':List.filled(64,'a').join(),'review_sha256':List.filled(64,'b').join(),
+    'fields': {
+      'period_start': {'value':'2026-08-01','raw_value':'2026-08-01','source_ref':'text:L0002','evidence_verified':true},
+      'period_end': {'value':'2026-08-14','raw_value':'2026-08-14','source_ref':'text:L0003','evidence_verified':true},
+      'gmi': {'value':'7.24','raw_value':'7,24','unit':'%','source_ref':'text:L0004','evidence_verified':true},
+    },
+  },
+};
+
 void main() {
+  test('documentary aggregates preserve original decimal and admit partial explicit report', () {
+    final parsed = PulperPreview.fromJson(aggregateJson());
+    expect(parsed.canConfirm, isTrue);
+    expect(parsed.reportedStatistics!.fields['gmi']!.rawValue, '7,24');
+    expect(parsed.labValues.isEmpty, isTrue);
+    expect(parsed.glucoseReadings, isEmpty);
+  });
+  test('aggregate admission fails closed for missing digest, mixed facts and unknown fields', () {
+    final missing = aggregateJson();
+    (missing['reported_statistics'] as Map).remove('review_sha256');
+    expect(PulperPreview.fromJson(missing).canConfirm, isFalse);
+    final mixed = aggregateJson()..['lab_values'] = {'hba1c_pct':7.24};
+    expect(PulperPreview.fromJson(mixed).canConfirm, isFalse);
+    final unknown = aggregateJson();
+    ((unknown['reported_statistics'] as Map)['fields'] as Map)['unknown'] = {};
+    expect(PulperPreview.fromJson(unknown).canConfirm, isFalse);
+    final blocked = aggregateJson()..['errors'] = ['blocked'];
+    expect(PulperPreview.fromJson(blocked).canConfirm, isFalse);
+    for (final change in [
+      {'evidence_verified':false}, {'unit':'mg/dL'}, {'raw_value':'8,24'},
+      {'source_ref':'unknown'},
+    ]) {
+      final malformed = aggregateJson();
+      final fields = (malformed['reported_statistics'] as Map)['fields'] as Map;
+      (fields['gmi'] as Map).addAll(change);
+      expect(PulperPreview.fromJson(malformed).canConfirm, isFalse);
+    }
+    final wrongType = aggregateJson()..['document_type'] = 'lab_report';
+    expect(PulperPreview.fromJson(wrongType).canConfirm, isFalse);
+    final wrongFormat = aggregateJson()..['source_format'] = 'csv';
+    expect(PulperPreview.fromJson(wrongFormat).canConfirm, isFalse);
+    final noReview = aggregateJson()..['needs_review'] = false;
+    expect(PulperPreview.fromJson(noReview).canConfirm, isFalse);
+  });
+
   testWidgets('localized diagnostics retain actionable warnings without raw codes', (tester) async {
     for (final lang in ['fr', 'ar', 'en']) {
       late AppLocalizations copy;

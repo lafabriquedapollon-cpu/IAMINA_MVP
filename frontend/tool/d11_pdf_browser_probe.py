@@ -31,6 +31,23 @@ def pdf(value):
 
 valid=pdf("7.24")
 invalid=pdf("8.1")
+
+def aggregate_pdf(lang, invalid=False):
+    lines = (["Statistiques glycémiques rapportées","Début de période: 2026-08-01",
+        "Fin de période: 2026-08-14","Méthode: AGP","Glucose moyen: 8,50 mmol/L",
+        "Couverture: 92,50 %","GMI: 7,24 %","CV: 34,5 %",
+        "TIR [3,9;10] mmol/L: 72,50 %","TBR <3,9 mmol/L: 2,25 %","TAR >10 mmol/L: 25,25 %"]
+        if lang=="fr" else ["Reported glucose statistics","Period start: 2026-08-01",
+        "Period end: 2026-08-14","Method: AGP","Mean glucose: 154.50 mg/dL",
+        "Coverage: 92.50 %","GMI: 7.24 %","CV: 34.5 %",
+        "TIR [70;180] mg/dL: 72.50 %","TBR <70 mg/dL: 2.25 %","TAR >180 mg/dL: 25.25 %"])
+    if invalid: del lines[1]
+    stream=io.BytesIO()
+    doc=canvas.Canvas(stream)
+    for index,line in enumerate(lines):
+        doc.drawString(72,790-index*24,line)
+    doc.save()
+    return stream.getvalue()
 cases = [(engine, lang, w, h) for engine in ("chromium", "webkit")
          for lang in ("fr", "ar") for w, h in ((390, 844), (768, 1024), (1280, 900))]
 
@@ -184,7 +201,71 @@ def exercise(browser, origin, engine, lang, w, h):
         assert not any("csv_review_required" in x or "timestamp_requires_review=" in x or "Confiance :" in x or "الثقة:" in x for x in ui()["texts"])
         shot("blocked")
         assert len(reports())==1
-        assert len([n for n in network if n[0]=="POST"])==3,network
+        tap("d11-cancel-preview",True)
+        preview=choose(aggregate_pdf(lang))
+        stats=preview["reported_statistics"]
+        assert not preview["errors"] and stats["status"]=="reported_by_document"
+        assert preview["document_type"]=="reported_glucose_statistics"
+        unit="mmol/L" if lang=="fr" else "mg/dL"
+        low,high=("3,9","10") if lang=="fr" else ("70","180")
+        mean="8,50" if lang=="fr" else "154.50"
+        def decimal(value):
+            return value.replace(".",",") if lang=="fr" else value
+        expected={
+            "period_start":("2026-08-01",None,2),"period_end":("2026-08-14",None,3),
+            "method":("AGP",None,4),"mean_glucose":(mean,unit,5),
+            "coverage":(decimal("92.50"),"%",6),"gmi":(decimal("7.24"),"%",7),
+            "cv":(decimal("34.5"),"%",8),"tir":(decimal("72.50"),"%",9),
+            "tir_lower":(low,unit,9),"tir_upper":(high,unit,9),
+            "tbr":(decimal("2.25"),"%",10),"tbr_threshold":(low,unit,10),
+            "tbr_comparator":("<",None,10),"tar":(decimal("25.25"),"%",11),
+            "tar_threshold":(high,unit,11),"tar_comparator":(">",None,11),
+        }
+        assert set(stats["fields"])==set(expected)
+        assert stats["fields"]["mean_glucose"]["raw_value"]==("8,50" if lang=="fr" else "154.50")
+        assert stats["fields"]["gmi"]["raw_value"]==("7,24" if lang=="fr" else "7.24")
+        assert len(reports())==1
+        control("d11-confirm-import",False)
+        assert ui()["d11-aggregate-review"]["checked"] is False
+        for code,(raw,field_unit,line) in expected.items():
+            field=stats["fields"][code]
+            ref=f"text:L{line:04d}"
+            assert field=={"raw_value":raw,"value":raw.replace(",","."),
+                "unit":field_unit,"source_ref":ref,"evidence_verified":True}
+            display=raw+(" "+field_unit if field_unit else "")
+            assert ui()["d11-aggregate-field-"+code]["text"]==display
+            assert ui()["d11-aggregate-source-"+code]["text"].endswith(ref)
+            assert ui()["d11-aggregate-label-"+code]["text"]
+        assert len([n for n in network if n[0]=="POST"])==4
+        shot("aggregate-preview")
+        tap("d11-aggregate-review",True)
+        assert ui()["d11-aggregate-review"]["checked"] is True
+        control("d11-confirm-import",True)
+        tap("d11-aggregate-review",True)
+        control("d11-confirm-import",False)
+        assert len([n for n in network if n[0]=="POST"])==4
+        tap("d11-aggregate-review",True)
+        control("d11-confirm-import",True)
+        shot("aggregate-reviewed")
+        with page.expect_response(lambda r: "/api/v1/documents/confirm/" in r.url
+                and r.request.method=="POST",timeout=30000) as response:
+            tap("d11-confirm-import",True)
+        assert response.value.request.url.endswith("reported_statistics_review_sha256="+stats["review_sha256"])
+        confirmed=response.value.json()
+        assert response.value.status==200 and confirmed["ok"] and confirmed["glucose_readings_saved"]==0
+        control("d11-import-result")
+        shot("aggregate-saved")
+        saved=[r for r in reports() if r["document_type"]=="reported_glucose_statistics"]
+        assert len(saved)==1 and saved[0]["reported_statistics"]==stats
+        assert saved[0]["hba1c_pct"] is None and len(reports())==2
+        tap("d11-import-another",True)
+        preview=choose(aggregate_pdf(lang,invalid=True))
+        assert preview["errors"] and preview["reported_statistics"] is None
+        control("d11-review-blocked")
+        assert "d11-confirm-import" not in ui() and "d11-aggregate-review" not in ui()
+        assert len(reports())==2
+        shot("aggregate-blocked")
+        assert len([n for n in network if n[0]=="POST"])==6,network
         assert not errors and not blocked and not bad_fonts, (errors,blocked,bad_fonts)
         result={"case":label,"source":os.environ["GITHUB_SHA"],"status":"PASS",
                 "real_http":True,"frames":frames,"network":network,

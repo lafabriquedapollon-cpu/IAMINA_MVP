@@ -39,6 +39,10 @@ on:
       - 'backend/diabetes/services/documents/pulper.py'
       - 'frontend/lib/core/localization/document_import_localized_copy.dart'
       - 'frontend/lib/features/documents/document_import_screen.dart'
+      - 'frontend/lib/data/models/document_models.dart'
+      - 'frontend/lib/services/api_client.dart'
+      - 'frontend/test/features/documents/d11_document_clock_test.dart'
+      - 'frontend/tool/d11_browser_probe.dart'
 permissions:
   contents: read
 jobs:

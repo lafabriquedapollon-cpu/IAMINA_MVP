@@ -586,3 +586,39 @@ class _StatRow extends StatelessWidget {
   );
 }
 
+
+class _ReportedStatisticsCard extends StatelessWidget {
+  final ReportedStatisticsPreview statistics;
+  const _ReportedStatisticsCard({required this.statistics});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.reportedStatisticsBody),
+            for (final entry in statistics.fields.entries) ...[
+              const Divider(),
+              Text(l10n.reportedStatisticsFieldLabel(entry.key),
+                  key: ValueKey('d11-aggregate-label-${entry.key}'),
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(
+                '${entry.value.rawValue}${entry.value.unit == null ? '' : ' ${entry.value.unit}'}',
+                key: ValueKey('d11-aggregate-field-${entry.key}'),
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              Text('${l10n.reportedStatisticsSource} ${entry.value.sourceRef}',
+                  key: ValueKey('d11-aggregate-source-${entry.key}'),
+                  style: const TextStyle(fontSize: 12)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

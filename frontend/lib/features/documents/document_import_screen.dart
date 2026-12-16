@@ -27,6 +27,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
   bool _loading = false;
   String? _error;
   PulperPreview? _preview;
+  bool _aggregateReviewed = false;
   PulperConfirmResult? _result;
   String _fileName = '';
 
@@ -123,6 +124,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
       if (preview == null) {
         _error = AppLocalizations.of(context)!.documentAnalysisFailed;
       } else {
+        _aggregateReviewed = false;
         _preview = preview;
         _phase = _Phase.preview;
       }
@@ -131,13 +133,19 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
 
   Future<void> _confirm() async {
     if (_loading || !(_preview?.canConfirm ?? false)) return;
+    final aggregate = _preview!.reportedStatistics;
+    if (_preview!.isReportedStatistics && (aggregate == null || !_aggregateReviewed)) {
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
 
     final api = context.read<ApiClient>();
-    final result = await api.confirmDocumentImport(_preview!.batchId);
+    final result = aggregate == null
+        ? await api.confirmDocumentImport(_preview!.batchId)
+        : await api.confirmReportedStatisticsImport(_preview!.batchId, aggregate.reviewSha256);
 
     if (!mounted) return;
     setState(() {
@@ -275,7 +283,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
     final l10n = AppLocalizations.of(context)!;
     final warnings = l10n.localizedImportWarnings(p.warnings);
     final hideUnverifiedPdf =
-        (p.sourceFormat == 'pdf' || p.sourceFormat == 'pdf_scanned') &&
+        (p.sourceFormat == 'pdf' || p.sourceFormat == 'pdf_scanned' || p.isReportedStatistics) &&
         !p.canConfirm;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -286,12 +294,27 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
           const SizedBox(height: 16),
           _SectionTitle(title: l10n.analyzedDocument, subtitle: _fileName),
           const SizedBox(height: 20),
-          if (p.errors.isNotEmpty) ...[
+          if (p.errors.isNotEmpty || (p.isReportedStatistics && !p.canConfirm)) ...[
             _ErrorCard(message: p.sourceFormat == 'csv'
                 ? l10n.csvClockBlocked
                 : p.sourceFormat == 'excel'
                     ? l10n.spreadsheetBlocked
                     : l10n.importBlockedBody),
+            const SizedBox(height: 16),
+          ],
+          if (p.canConfirm && p.reportedStatistics != null) ...[
+            _SectionHeader(title: l10n.reportedStatisticsTitle),
+            const SizedBox(height: 8),
+            _ReportedStatisticsCard(statistics: p.reportedStatistics!),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              key: const ValueKey('d11-aggregate-review'),
+              value: _aggregateReviewed,
+              onChanged: (value) => setState(() => _aggregateReviewed = value == true),
+              title: Text(l10n.reportedStatisticsReview),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+            ),
             const SizedBox(height: 16),
           ],
           if (!hideUnverifiedPdf && p.glucoseReadings.isNotEmpty) ...[
@@ -337,7 +360,7 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 key: const ValueKey('d11-confirm-import'),
-                onPressed: p.canConfirm ? _confirm : null,
+                onPressed: p.canConfirm && (!p.isReportedStatistics || _aggregateReviewed) ? _confirm : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AminaTheme.teal600,
                   foregroundColor: Colors.white,
@@ -403,7 +426,9 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (r.ok) ...[
+          if (r.ok && _preview?.isReportedStatistics == true) ...[
+            Text(l10n.reportedStatisticsSaved, textAlign: TextAlign.center),
+          ] else if (r.ok) ...[
             _StatRow(
               label: l10n.importedGlucoseReadings,
               value: '${r.glucoseReadingsSaved}',

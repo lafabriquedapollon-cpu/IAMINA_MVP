@@ -73,6 +73,31 @@ extension DocumentImportLocalizedCopy on AppLocalizations {
     return result.toList(growable: false);
   }
 
+  String get reportedStatisticsTitle => _pick(en: 'Glucose statistics reported by the document', fr: 'Statistiques glycémiques rapportées par le document', ar: 'إحصاءات الغلوكوز الواردة في المستند');
+  String get reportedStatisticsBody => _pick(en: 'Values and thresholds copied from the document. No clinical validation, recalculation or glucose readings created.', fr: 'Valeurs et seuils repris du document. Aucune validation clinique, aucun recalcul ni création de mesures glycémiques.', ar: 'القيم والعتبات من المستند. لا تحقق طبي ولا إعادة حساب ولا إنشاء قراءات غلوكوز.');
+  String get reportedStatisticsReview => _pick(en: 'I compared these values, units and source lines with the original document.', fr: 'J’ai comparé ces valeurs, unités et lignes source avec le document original.', ar: 'قارنت هذه القيم والوحدات وأسطر المصدر بالمستند الأصلي.');
+  String get reportedStatisticsSource => _pick(en: 'Source', fr: 'Source', ar: 'المصدر');
+  String get reportedStatisticsSaved => _pick(en: 'Reported statistics saved as a document, not as glucose readings.', fr: 'Statistiques enregistrées comme document, et non comme mesures glycémiques.', ar: 'حُفظت الإحصاءات كمستند وليس كقراءات غلوكوز.');
+  String reportedStatisticsFieldLabel(String code) => switch (code) {
+    'period_start' => _pick(en: 'Period start', fr: 'Début de période', ar: 'بداية الفترة'),
+    'period_end' => _pick(en: 'Period end', fr: 'Fin de période', ar: 'نهاية الفترة'),
+    'method' => _pick(en: 'Reported method', fr: 'Méthode rapportée', ar: 'الطريقة المذكورة'),
+    'mean_glucose' => _pick(en: 'Mean glucose', fr: 'Glucose moyen', ar: 'متوسط الغلوكوز'),
+    'coverage' => _pick(en: 'Reported coverage', fr: 'Couverture rapportée', ar: 'التغطية المذكورة'),
+    'gmi' => _pick(en: 'GMI (not laboratory HbA1c)', fr: 'GMI (distinct de l’HbA1c du laboratoire)', ar: 'GMI (ليس HbA1c المخبري)'),
+    'cv' => _pick(en: 'CV', fr: 'CV', ar: 'CV'),
+    'tir' => _pick(en: 'TIR', fr: 'TIR', ar: 'TIR'),
+    'tir_lower' => _pick(en: 'TIR lower bound', fr: 'Borne basse TIR', ar: 'الحد الأدنى لـ TIR'),
+    'tir_upper' => _pick(en: 'TIR upper bound', fr: 'Borne haute TIR', ar: 'الحد الأعلى لـ TIR'),
+    'tbr' => _pick(en: 'TBR', fr: 'TBR', ar: 'TBR'),
+    'tbr_threshold' => _pick(en: 'TBR threshold', fr: 'Seuil TBR', ar: 'عتبة TBR'),
+    'tbr_comparator' => _pick(en: 'TBR comparison', fr: 'Comparateur TBR', ar: 'مقارنة TBR'),
+    'tar' => _pick(en: 'TAR', fr: 'TAR', ar: 'TAR'),
+    'tar_threshold' => _pick(en: 'TAR threshold', fr: 'Seuil TAR', ar: 'عتبة TAR'),
+    'tar_comparator' => _pick(en: 'TAR comparison', fr: 'Comparateur TAR', ar: 'مقارنة TAR'),
+    _ => reportedStatisticsTitle,
+  };
+
   String get analyzedDocument => _pick(en: 'Analyzed document', fr: 'Document analysé', ar: 'المستند المحلل');
   String get glucoseReadings => _pick(en: 'Glucose readings', fr: 'Glycémies', ar: 'قراءات الغلوكوز');
   String get labResults => _pick(en: 'Lab results', fr: 'Bilan biologique', ar: 'نتائج التحاليل');

@@ -10,6 +10,11 @@ on:
       - 'qualification/d11/pdf_browser_seed.py'
       - 'qualification/d11/pdf_browser_verify.py'
       - 'qualification/d11/pdf_browser_server.py'
+      - 'frontend/lib/data/models/document_models.dart'
+      - 'frontend/lib/services/api_client.dart'
+      - 'frontend/lib/core/localization/document_import_localized_copy.dart'
+      - 'frontend/test/features/documents/d11_document_clock_test.dart'
+      - 'frontend/tool/d11_browser_probe.dart'
 permissions:
   contents: read
 jobs:
@@ -64,11 +69,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Attest PDF display safety delta and no deployment
+      - name: Attest reported statistics UI delta and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '4ce910182307265027407bc41df2f3b8ec0b8033'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-web.yml frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/tool/d11_pdf_browser_probe.py qualification/d11/pdf_browser_server.py qualification/d11/pdf_browser_verify.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = 'ea9d4ed48d7b24b8b27f2646d13d72412446039c'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-web.yml frontend/lib/core/localization/document_import_localized_copy.dart frontend/lib/data/models/document_models.dart frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/lib/services/api_client.dart frontend/test/features/documents/d11_document_clock_test.dart frontend/tool/d11_browser_probe.dart frontend/tool/d11_pdf_browser_probe.py qualification/d11/pdf_browser_verify.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -115,7 +120,8 @@ jobs:
         working-directory: frontend
         run: |
           flutter pub get --enforce-lockfile
-          flutter analyze --no-pub lib/features/documents/document_import_screen.dart lib/features/documents/document_import_screen_presentation.dart
+          flutter analyze --no-pub lib/features/documents/document_import_screen.dart lib/features/documents/document_import_screen_presentation.dart lib/data/models/document_models.dart lib/services/api_client.dart lib/core/localization/document_import_localized_copy.dart tool/d11_browser_probe.dart
+          flutter test --no-pub --reporter expanded test/features/documents/d11_document_clock_test.dart test/features/documents/document_import_decomposition_contract_test.dart test/features/document_import_truthfulness_contract_test.dart test/document_import_english_localization_contract_test.dart
       - name: Build isolated browser probe (never the deployment entrypoint)
         working-directory: frontend
         run: |

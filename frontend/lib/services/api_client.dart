@@ -1007,10 +1007,27 @@ class ApiClient {
   }
 
   /// Stage 2: confirm extraction → persists to DB.
-  Future<PulperConfirmResult?> confirmDocumentImport(String batchId) async {
+  Future<PulperConfirmResult?> confirmDocumentImport(String batchId) =>
+      _confirmDocumentImport(batchId);
+
+  Future<PulperConfirmResult?> confirmReportedStatisticsImport(
+    String batchId, String reviewSha256,
+  ) {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(reviewSha256)) {
+      return Future<PulperConfirmResult?>.value(null);
+    }
+    return _confirmDocumentImport(batchId, reviewSha256: reviewSha256);
+  }
+
+  Future<PulperConfirmResult?> _confirmDocumentImport(
+    String batchId, {String? reviewSha256}
+  ) async {
     try {
+      final uri = Uri.parse('/api/v1/documents/confirm/$batchId');
       final response = await _client.post(
-        Uri.parse('/api/v1/documents/confirm/$batchId'),
+        reviewSha256 == null ? uri : uri.replace(queryParameters: {
+          'reported_statistics_review_sha256': reviewSha256,
+        }),
         body: <String, dynamic>{},
       );
       if (response.isSuccessful && response.body != null) {
