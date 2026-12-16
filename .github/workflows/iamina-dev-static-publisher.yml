@@ -1,4 +1,4 @@
-name: IAMINA protected dial synthetic lab publication
+name: IAMINA protected boot synthetic lab publication
 on:
   push:
     branches: [release/iamina-dev-static]
@@ -20,19 +20,22 @@ jobs:
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/runs/49685583219 --jq .head_sha)" = 9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2
-          test "$(gh api repos/$repo/actions/runs/49685583219 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/49685583219 --jq .head_branch)" = qualification/dial-hosted-candidate-20261216
-          test "$(gh api repos/$repo/actions/jobs/153045905905 --jq .run_id)" = 49685583219
-          test "$(gh api repos/$repo/actions/jobs/153045905905 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/jobs/153045905905 --jq '.steps[] | select(.name=="Test real UI and D9 meal under simulated HTTPS, with network isolation") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/49794531235 --jq .head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
+          test "$(gh api repos/$repo/actions/runs/49794531235 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49794531235 --jq .head_branch)" = qualification/d22-boot-witness-20261216
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq .run_id)" = 49794531235
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq '.steps[] | select(.name=="Test optimized card boot, refusal, recovery and meal save") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq '.steps[] | select(.name=="Package attested static candidate (artifact only)") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/49791622938 --jq .head_sha)" = 788834844e92f6abe7332703731a389c8d3ac5bb
+          test "$(gh api repos/$repo/actions/runs/49791622938 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .head_sha)" = 1c8f0010959a7f29d71d6007d43a9e9355490bb3
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/artifacts/16948573015 --jq .workflow_run.head_sha)" = 9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2
-          test "$(gh api repos/$repo/actions/artifacts/16948573015 --jq .workflow_run.id)" = 49685583219
-          test "$(gh api repos/$repo/actions/artifacts/16948573015 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16948573015/zip > "$RUNNER_TEMP/recette.zip"
-          echo "30783cf18176320a480cff87559aa25e48bc40c2ae3996cacfe21dedf6858b76  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
+          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.id)" = 49794531235
+          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16997489850/zip > "$RUNNER_TEMP/recette.zip"
+          echo "91e80b716243222d4f5fc6bd963112491bf9c843a1696cfa806e610a217ad8df  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
@@ -43,7 +46,7 @@ jobs:
           with zipfile.ZipFile(root/"recette.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read("recette-hosted-candidate.tar.gz")
-          assert sha(raw)=="7a094c0cf41fcb966bfac5e3e88e039429b2d96224bb8a60c42f572d37525d78"
+          assert sha(raw)=="a6f15b65e09009d923ac2188151e0afc2df3cee460f09f723178b33808c91a7a"
           allowed={}
           prefix=".vercel/output/static/"
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
@@ -59,7 +62,7 @@ jobs:
                       assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
                   allowed[name]=t.extractfile(m).read()
           assert sum(map(len,allowed.values()))<100*1024*1024
-          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2"
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=a360ab92814ace53629565d8b8ec8cfb96bf6392"
           static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
           expected={}
           for line in allowed["build.sha256"].decode().splitlines():
@@ -72,6 +75,7 @@ jobs:
           for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
           assert sha(static["flutter_bootstrap.js"])=="09749568402f29865a7cb4be6ce74e9b86df5e1451eb6e1ce77d96e7ca441ee1"
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
+          assert b"iaminaHostedBootMark" in static["index.html"] and b"first-frame" in static["index.html"] and b"recette-retry" in static["index.html"]
           h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
           assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
           # Publish the already-qualified bytes without post-test mutation.
@@ -106,19 +110,22 @@ jobs:
           set -euo pipefail
           repo=lafabriquedapollon-cpu/IAMINA_MVP
           test "$(gh api repos/$repo/branches/main --jq .commit.sha)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
-          test "$(gh api repos/$repo/actions/runs/49685583219 --jq .head_sha)" = 9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2
-          test "$(gh api repos/$repo/actions/runs/49685583219 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/49685583219 --jq .head_branch)" = qualification/dial-hosted-candidate-20261216
-          test "$(gh api repos/$repo/actions/jobs/153045905905 --jq .run_id)" = 49685583219
-          test "$(gh api repos/$repo/actions/jobs/153045905905 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/jobs/153045905905 --jq '.steps[] | select(.name=="Test real UI and D9 meal under simulated HTTPS, with network isolation") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/49794531235 --jq .head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
+          test "$(gh api repos/$repo/actions/runs/49794531235 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/49794531235 --jq .head_branch)" = qualification/d22-boot-witness-20261216
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq .run_id)" = 49794531235
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq '.steps[] | select(.name=="Test optimized card boot, refusal, recovery and meal save") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/jobs/153410411905 --jq '.steps[] | select(.name=="Package attested static candidate (artifact only)") | .conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/49791622938 --jq .head_sha)" = 788834844e92f6abe7332703731a389c8d3ac5bb
+          test "$(gh api repos/$repo/actions/runs/49791622938 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .head_sha)" = 1c8f0010959a7f29d71d6007d43a9e9355490bb3
           test "$(gh api repos/$repo/actions/runs/49684473984 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/artifacts/16948573015 --jq .workflow_run.head_sha)" = 9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2
-          test "$(gh api repos/$repo/actions/artifacts/16948573015 --jq .workflow_run.id)" = 49685583219
-          test "$(gh api repos/$repo/actions/artifacts/16948573015 --jq .expired)" = false
-          gh api repos/$repo/actions/artifacts/16948573015/zip > "$RUNNER_TEMP/recette.zip"
-          echo "30783cf18176320a480cff87559aa25e48bc40c2ae3996cacfe21dedf6858b76  $RUNNER_TEMP/recette.zip" | sha256sum -c -
+          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.head_sha)" = a360ab92814ace53629565d8b8ec8cfb96bf6392
+          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .workflow_run.id)" = 49794531235
+          test "$(gh api repos/$repo/actions/artifacts/16997489850 --jq .expired)" = false
+          gh api repos/$repo/actions/artifacts/16997489850/zip > "$RUNNER_TEMP/recette.zip"
+          echo "91e80b716243222d4f5fc6bd963112491bf9c843a1696cfa806e610a217ad8df  $RUNNER_TEMP/recette.zip" | sha256sum -c -
       - name: Validate tar, manifest, headers and origin
         run: |
           set -euo pipefail
@@ -129,7 +136,7 @@ jobs:
           with zipfile.ZipFile(root/"recette.zip") as z:
               assert z.namelist()==["recette-hosted-candidate.tar.gz"] and z.testzip() is None
               raw=z.read("recette-hosted-candidate.tar.gz")
-          assert sha(raw)=="7a094c0cf41fcb966bfac5e3e88e039429b2d96224bb8a60c42f572d37525d78"
+          assert sha(raw)=="a6f15b65e09009d923ac2188151e0afc2df3cee460f09f723178b33808c91a7a"
           allowed={}
           prefix=".vercel/output/static/"
           with tarfile.open(fileobj=io.BytesIO(raw),mode="r:gz") as t:
@@ -145,7 +152,7 @@ jobs:
                       assert not name.endswith((".env",".map","iamina_service_worker.js","flutter_service_worker.js","iamina_app_lock.js","drift_worker.js"))
                   allowed[name]=t.extractfile(m).read()
           assert sum(map(len,allowed.values()))<100*1024*1024
-          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2"
+          assert allowed["source.txt"].decode().strip()=="SOURCE_SHA=a360ab92814ace53629565d8b8ec8cfb96bf6392"
           static={k[len(prefix):]:v for k,v in allowed.items() if k.startswith(prefix)}
           expected={}
           for line in allowed["build.sha256"].decode().splitlines():
@@ -158,6 +165,7 @@ jobs:
           for k in ("index.html","main.dart.js","flutter_bootstrap.js","sqlite3.wasm","assets/assets/images/iamina_logo_horizontal.png"):assert static[k]
           assert sha(static["flutter_bootstrap.js"])=="09749568402f29865a7cb4be6ce74e9b86df5e1451eb6e1ce77d96e7ca441ee1"
           assert b'https://iamina-recette-complete-20261214.vercel.app' in static["index.html"] and b"RECETTE_REFUSEE" in static["index.html"]
+          assert b"iaminaHostedBootMark" in static["index.html"] and b"first-frame" in static["index.html"] and b"recette-retry" in static["index.html"]
           h={"content-security-policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow","permissions-policy":"camera=(), microphone=(), geolocation=(), usb=()"}
           assert json.loads(allowed[".vercel/output/config.json"])=={"version":3,"routes":[{"src":"/.*","headers":h,"continue":True},{"handle":"filesystem"},{"src":"/.*","status":404}]}
           # Publish the already-qualified bytes without post-test mutation.
@@ -188,7 +196,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/release/iamina-dev-static
-          test "$RELEASE_ARMED" = RECETTE-DIAL-9e3f4e0
+          test "$RELEASE_ARMED" = RECETTE-BOOT-a360ab9
           test -n "$VERCEL_TOKEN"
           python - <<'PY'
           import hashlib,json,os,pathlib,re,subprocess,urllib.request,urllib.parse
@@ -218,14 +226,14 @@ jobs:
           actual={p.relative_to(release).as_posix():hashlib.sha1(p.read_bytes()).hexdigest() for p in (release/".vercel/output").rglob("*") if p.is_file()}
           assert actual==expected
           # Stage only the existing dedicated lab; do not replace its current domain yet.
-          previous="dpl_7ggoFJzUbP5MMbbUQCA3umGTrXJu"
+          previous="dpl_Ds7vQz8zMzjithNh7QxrrPZDEFga"
           def check_lab_alias(want):
               a=get("/v4/aliases/"+host)
               assert a["projectId"]==project and a["deploymentId"]==want and not a.get("protectionBypass")
           check_lab_alias(previous)
           old=get("/v13/deployments/"+previous)
           assert old["projectId"]==project and old["readyState"]=="READY" and old["target"]=="production"
-          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=9e3f4e0ec9bb07c044aabcd65f9c8c03784d2ea2","-m","iaminaSyntheticRecipe=D22-dial-static-paint"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
+          result=subprocess.run(["vercel","deploy","--prebuilt","--prod","--skip-domain","--yes","--scope","achraf-benmoussa-s-projects","-m","iaminaQualifiedSha=a360ab92814ace53629565d8b8ec8cfb96bf6392","-m","iaminaSyntheticRecipe=D22-boot-no-card-blur"],cwd=release,text=True,stdout=subprocess.PIPE,check=True)
           url=result.stdout.strip()
           assert re.fullmatch(r"https://iamina-recette-complete-20261214-[a-z0-9-]+\.vercel\.app",url)
           d=get("/v13/deployments/"+urllib.parse.urlsplit(url).hostname)
