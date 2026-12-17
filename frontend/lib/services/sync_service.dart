@@ -275,6 +275,12 @@ class SyncService {
       final pendingLogs = knownPendingLogs ?? await _db.getPendingLogs();
       if (!_sessionActive) return;
       if (_db.patientVaultScope?.nativeDjangoUserId != null) {
+        final conflicts = await _db.getDocumentUndoConflicts();
+        if (!_sessionActive) return;
+        if (conflicts.isNotEmpty) {
+          state.value = SyncUiState.error;
+          return;
+        }
         final declaration = await PatientTreatmentDeclarationStore(_db).read();
         if (!_sessionActive) return;
         if (declaration?.syncStatus == 'conflict') {

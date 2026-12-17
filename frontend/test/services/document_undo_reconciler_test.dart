@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'package:amina/data/drift/database.dart';
+import 'package:amina/data/drift/local_backup.dart';
+import 'package:amina/data/drift/dashboard_trend_queries.dart';
+import 'package:amina/features/journal/journal_queries.dart';
 import 'package:amina/data/drift/document_undo_reconciler.dart';
 import 'package:amina/data/drift/patient_vault_scope.dart';
 import 'package:amina/services/sync_api_contract.dart';
@@ -115,4 +118,51 @@ void main() {
     expect(await db.getLogById(id), after);
     expect(await db.getPendingLogs(), isEmpty);
   });
+
+  test('conflict is excluded from clinical reads and stale ACK cannot promote it', () async {
+    final id = await insert(a, status: 'synced');
+    await insert(b);
+    await reconciler((patient, ids) async => receipt(patient, ids, [a]))
+        .reconcilePage();
+    final conflicted = await db.getLogById(id);
+    await db.markLogAsSynced(id);
+    await db.reportSyncFailure(id, 1);
+    expect(await db.getLogById(id), conflicted);
+    await expectLater(db.updateLog(id, const LogEntriesCompanion(
+      bloodSugar: drift.Value(140))), throwsStateError);
+    await expectLater(db.deleteLog(id), throwsStateError);
+    expect((await db.getDocumentUndoConflicts()).single.clientUuid, a);
+    final start = DateTime.utc(2026, 8, 19);
+    final end = DateTime.utc(2026, 8, 21);
+    expect((await db.getRecentLogs()).map((r) => r.clientUuid), [b]);
+    expect((await db.watchRecentLogs().first).map((r) => r.clientUuid), [b]);
+    expect((await db.watchLogsInRange(start, end).first)
+        .any((r) => r.clientUuid == a), isFalse);
+    expect((await db.watchAllJournalLogs().first).map((r) => r.clientUuid), [b]);
+    expect((await db.watchJournalLogsInRange(start, end).first)
+        .map((r) => r.clientUuid), [b]);
+    expect((await db.watchDashboardTrendLogs(start, end).first)
+        .map((r) => r.clientUuid), [b]);
+  });
+
+  test('same-vault stale backup cannot erase conflict or independent values', () async {
+    await db.into(db.patientProfiles).insert(PatientProfilesCompanion.insert(
+      userId: const drift.Value(42), updatedAt: DateTime.utc(2026, 8, 20),
+    ));
+    final id = await insert(a);
+    final oldBackup = await LocalBackup.exportVaultJson(db);
+    await db.updateLog(id, const LogEntriesCompanion(
+      bloodSugar: drift.Value(140),
+    ));
+    await reconciler((patient, ids) async => receipt(patient, ids, [a]))
+        .reconcilePage();
+    final before = await db.getLogById(id);
+    await expectLater(LocalBackup.restoreVaultJson(db, oldBackup), throwsStateError);
+    expect(await db.getLogById(id), before);
+    final current = await LocalBackup.exportVaultJson(db);
+    await LocalBackup.restoreVaultJson(db, current);
+    expect(await db.getLogById(id), before);
+    expect(await db.getPendingLogs(), isEmpty);
+  });
+
 }

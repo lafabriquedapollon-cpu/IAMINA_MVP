@@ -10,8 +10,9 @@ extension DashboardTrendQueries on AppDatabase {
     final query = select(logEntries)
       ..where(
         (row) =>
-            row.loggedAt.isBetweenValues(start, end) |
-            (row.loggedAt.isNull() & row.createdAt.isBetweenValues(start, end)),
+            row.syncStatus.equals(documentUndoConflictStatus).not() &
+            (row.loggedAt.isBetweenValues(start, end) |
+            (row.loggedAt.isNull() & row.createdAt.isBetweenValues(start, end))),
       );
     return query.watch();
   }

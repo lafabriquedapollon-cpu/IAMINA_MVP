@@ -203,6 +203,14 @@ final class LocalBackup {
     }
 
     await db.transaction(() async {
+      // Never let an older backup erase a known server-confirmed undo or a
+      // locally retained independent edit. Refuse before any destructive write.
+      // This is a same-vault guard, not freshness proof for a new device.
+      final conflicts = await db.getDocumentUndoConflicts();
+      final incomingByUuid = {for (final row in logs) row.clientUuid: row};
+      if (conflicts.any((row) => incomingByUuid[row.clientUuid] != row)) {
+        throw StateError('Backup would overwrite a document undo conflict.');
+      }
       await db.customStatement('DELETE FROM patient_treatment_declarations_v1');
       await db.delete(db.logEntries).go();
       await db.delete(db.patientProfiles).go();

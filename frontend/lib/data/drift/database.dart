@@ -8,6 +8,9 @@ import 'patient_vault_scope.dart';
 
 part 'database.g.dart';
 
+/// Server-confirmed undo with local values retained for explicit conflict review.
+const documentUndoConflictStatus = 'document_undo_conflict';
+
 // ============================================================================
 // Database Tables
 // ============================================================================
@@ -276,6 +279,7 @@ class AppDatabase extends _$AppDatabase {
   // Watchers
   Stream<List<LogEntryData>> watchRecentLogs({int limit = 20}) {
     return (select(logEntries)
+          ..where((t) => t.syncStatus.equals(documentUndoConflictStatus).not())
           ..orderBy([
             (t) =>
                 OrderingTerm(expression: t.loggedAt, mode: OrderingMode.desc),
@@ -286,6 +290,7 @@ class AppDatabase extends _$AppDatabase {
 
   Future<List<LogEntryData>> getRecentLogs({int limit = 100}) {
     return (select(logEntries)
+          ..where((t) => t.syncStatus.equals(documentUndoConflictStatus).not())
           ..orderBy([
             (t) =>
                 OrderingTerm(expression: t.loggedAt, mode: OrderingMode.desc),
@@ -296,7 +301,8 @@ class AppDatabase extends _$AppDatabase {
 
   Stream<List<LogEntryData>> watchLogsInRange(DateTime start, DateTime end) {
     return (select(logEntries)
-          ..where((t) => t.loggedAt.isBetweenValues(start, end))
+          ..where((t) => t.loggedAt.isBetweenValues(start, end) &
+              t.syncStatus.equals(documentUndoConflictStatus).not())
           ..orderBy([
             (t) =>
                 OrderingTerm(expression: t.loggedAt, mode: OrderingMode.desc),
@@ -341,8 +347,13 @@ class AppDatabase extends _$AppDatabase {
         .get();
   }
 
+  Future<List<LogEntryData>> getDocumentUndoConflicts() =>
+      (select(logEntries)..where((t) =>
+          t.syncStatus.equals(documentUndoConflictStatus))).get();
+
   Future<void> markLogAsSynced(int id) {
-    return (update(logEntries)..where((t) => t.id.equals(id))).write(
+    return (update(logEntries)..where((t) => t.id.equals(id) &
+        t.syncStatus.equals(documentUndoConflictStatus).not())).write(
       const LogEntriesCompanion(
         syncStatus: Value('synced'),
         errorSync: Value(false),
@@ -351,7 +362,8 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> reportSyncFailure(int id, int currentAttempts) {
-    return (update(logEntries)..where((t) => t.id.equals(id))).write(
+    return (update(logEntries)..where((t) => t.id.equals(id) &
+        t.syncStatus.equals(documentUndoConflictStatus).not())).write(
       LogEntriesCompanion(
         syncAttempts: Value(currentAttempts + 1),
         errorSync: Value(currentAttempts + 1 >= 3),
@@ -433,6 +445,9 @@ class AppDatabase extends _$AppDatabase {
   // via the legacy editor. Only the candidate's own tombstone port can erase.
   Future<void> updateLog(int id, LogEntriesCompanion data) => transaction(() async {
     final row = await getLogById(id);
+    if (row?.syncStatus == documentUndoConflictStatus) {
+      throw StateError('Document undo conflict requires explicit resolution');
+    }
     if (row?.syncStatus == 'd5_candidate_local') {
       throw StateError('Versioned measurement cannot use legacy edit');
     }
@@ -441,6 +456,9 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> deleteLog(int id) => transaction(() async {
     final row = await getLogById(id);
+    if (row?.syncStatus == documentUndoConflictStatus) {
+      throw StateError('Document undo conflict requires explicit resolution');
+    }
     if (row?.syncStatus == 'd5_candidate_local') {
       throw StateError('Versioned measurement cannot use legacy delete');
     }

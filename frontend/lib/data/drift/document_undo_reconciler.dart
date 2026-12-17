@@ -2,8 +2,7 @@ import 'package:drift/drift.dart';
 import '../../services/sync_api_contract.dart';
 import 'database.dart';
 
-/// A conflict retains clinical values but must never be uploaded as pending.
-const documentUndoConflictStatus = 'document_undo_conflict';
+export 'database.dart' show documentUndoConflictStatus;
 
 typedef DocumentUndoLookup = Future<DocumentUndoStatus> Function(
   int patientId, List<String> clientUuids,

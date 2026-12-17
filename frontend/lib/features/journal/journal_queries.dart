@@ -5,6 +5,7 @@ import '../../data/drift/database.dart';
 extension JournalQueries on AppDatabase {
   Stream<List<LogEntryData>> watchAllJournalLogs() {
     return (select(logEntries)
+          ..where((t) => t.syncStatus.equals(documentUndoConflictStatus).not())
           ..orderBy([
             (t) => OrderingTerm(
               expression: t.loggedAt,
@@ -25,8 +26,9 @@ extension JournalQueries on AppDatabase {
     return (select(logEntries)
           ..where(
             (t) =>
-                t.loggedAt.isBetweenValues(start, end) |
-                (t.loggedAt.isNull() & t.createdAt.isBetweenValues(start, end)),
+                t.syncStatus.equals(documentUndoConflictStatus).not() &
+                (t.loggedAt.isBetweenValues(start, end) |
+                (t.loggedAt.isNull() & t.createdAt.isBetweenValues(start, end))),
           )
           ..orderBy([
             (t) => OrderingTerm(
