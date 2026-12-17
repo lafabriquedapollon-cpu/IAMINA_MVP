@@ -49,6 +49,16 @@ def aggregate_pdf(lang, invalid=False):
         doc.drawString(72,790-index*24,line)
     doc.save()
     return stream.getvalue()
+def unsupported_vendor_pdf(vendor):
+    # Constructed signatures, NOT native manufacturer exports.
+    stream=io.BytesIO()
+    doc=canvas.Canvas(stream)
+    for index,line in enumerate((vendor+" AGP Report", "Glucose Statistics and Targets",
+            "Synthetic qualification fixture, no patient data.", "HbA1c: 7.81 %")):
+        doc.drawString(72,790-index*24,line)
+    doc.save()
+    return stream.getvalue()
+
 cases = [(engine, lang, w, h) for engine in ("chromium", "webkit")
          for lang in ("fr", "ar") for w, h in ((390, 844), (768, 1024), (1280, 900))]
 
@@ -283,9 +293,24 @@ def exercise(browser, origin, engine, lang, w, h):
         assert len(reports())==2
         shot("aggregate-blocked")
         assert len([n for n in network if n[0]=="POST"])==6,network
+        # Four synthetic refusal cases per manufacturer, across all viewports.
+        vendor=("LibreView","Dexcom Clarity","LinX")[((engine=="webkit")+(lang=="ar")+(390,768,1280).index(w))%3]
+        before_vendor=reports()
+        tap("d11-cancel-preview",True)
+        preview=choose(unsupported_vendor_pdf(vendor))
+        assert preview["document_type"]=="reported_glucose_statistics"
+        assert preview["errors"] and preview["needs_review"]
+        assert preview["reported_statistics"] is None and not preview["glucose_readings"]
+        assert all(value is None for value in preview["lab_values"].values())
+        control("d11-review-blocked")
+        assert not any(key in ui() for key in ("d11-confirm-import","d11-aggregate-review","d11-review-ready"))
+        assert not any("7.81" in text or text=="HbA1c" for text in ui()["texts"])
+        assert len(before_vendor)==2 and reports()==before_vendor
+        shot("vendor-blocked")
+        assert len([n for n in network if n[0]=="POST"])==7,network
         assert not errors and not blocked and not bad_fonts, (errors,blocked,bad_fonts)
         result={"case":label,"source":os.environ["GITHUB_SHA"],"status":"PASS",
-                "real_http":True,"frames":frames,"network":network,
+                "real_http":True,"unsupported_vendor":vendor,"frames":frames,"network":network,
                 "attempts":attempts,"requests":request_events}
         print("PASS",label,flush=True)
     except Exception as exc:
