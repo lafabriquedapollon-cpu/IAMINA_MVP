@@ -22,10 +22,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
             for engine in ("chromium", "webkit"):
                 browser = getattr(pw, engine).launch()
                 locale = {"chromium": "fr-FR", "webkit": "ar-MA"}[engine]
-                context = browser.new_context(viewport={"width":390,"height":844}, service_workers="block", locale=locale)
+                zone = {"chromium": "Europe/Paris", "webkit": "Africa/Casablanca"}[engine]
+                context = browser.new_context(viewport={"width":390,"height":844}, service_workers="block", locale=locale, timezone_id=zone)
                 blocked = []
                 diagnostics = []
                 stages = []
+                batch_status = []
                 def safe_url(url):
                     parsed = urlsplit(url)
                     return parsed.scheme + '://' + parsed.netloc + parsed.path
@@ -65,7 +67,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
                 page.on("pageerror", page_error)
                 page.on("console", lambda m: diagnostics.append("console:" + m.type) if m.type == "error" else None)
                 page.on("requestfailed", lambda req: diagnostics.append("failed:" + safe_url(req.url)))
-                page.on("response", lambda res: diagnostics.append(str(res.status) + ":" + safe_url(res.url)) if res.status >= 400 else None)
+                def observe_response(res):
+                    if safe_url(res.url) == "http://127.0.0.1:8000/api/v1/logs/batch":
+                        batch_status.append(res.status)
+                    if res.status >= 400:
+                        diagnostics.append(str(res.status) + ":" + safe_url(res.url))
+                page.on("response", observe_response)
                 try:
                     page.goto(origin + "/", wait_until="load", timeout=60000)
                     deadline = time.monotonic() + 90
@@ -80,9 +87,10 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
                     assert page.evaluate("document.documentElement.lang") == locale
                     assert result == "D11_UNDO_PASS", (engine, result)
                     assert stages == ["fixture"]
+                    assert batch_status == [200], (engine, batch_status)
                     assert not blocked, "Unexpected external egress"
                 except Exception:
-                    print("D11_UNDO_BROWSER_DIAGNOSTICS", engine, json.dumps({"blocked": blocked, "events": diagnostics, "title": page.title(), "fixture_delivered": bool(stages)}), flush=True)
+                    print("D11_UNDO_BROWSER_DIAGNOSTICS", engine, json.dumps({"blocked": blocked, "events": diagnostics, "title": page.title(), "fixture_delivered": bool(stages), "batch_status": batch_status}), flush=True)
                     raise
                 print("D11_UNDO_BROWSER_PASS", engine, flush=True)
                 context.close()

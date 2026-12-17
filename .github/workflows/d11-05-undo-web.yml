@@ -65,8 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 'b28a5700e516a312cde7b92761eb5e7cbde98a52'
-          diff -u <(printf '%s\n' .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = '69d0591b2ec78bacf7fc1673d5b0bdb45b226a28'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/lib/services/sync_service.dart frontend/test/services/document_undo_reconciler_test.dart frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           python - <<'PY'
           import json
           for path in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
@@ -131,4 +131,4 @@ jobs:
           cd ../frontend
           python tool/d11_undo_web_probe.py
           cd ../backend
-          python manage.py shell -c "import json,os; from diabetes.models import LogEntry; from diabetes.models.lab_report import DocumentUndoReading; from django.db import connection; assert connection.vendor=='postgresql' and connection.pg_version>=160000; fixtures=json.load(open(os.environ['D11_TOKEN_FILE'])); assert all(DocumentUndoReading.objects.filter(patient_id=f['patient'],client_uuid=f['undone']).exists() and not LogEntry.objects.filter(client_uuid=f['undone']).exists() and LogEntry.objects.filter(patient_id=f['patient'],client_uuid=f['survivor']).count()==1 for f in fixtures.values()); print('D11_UNDO_PG_WITNESS_PASS 2/2')"
+          python manage.py shell -c "import json,os; from datetime import datetime,timezone; from diabetes.models import LogEntry; from diabetes.models.lab_report import DocumentUndoReading; from django.db import connection; assert connection.vendor=='postgresql' and connection.pg_version>=160000; fixtures=json.load(open(os.environ['D11_TOKEN_FILE'])); assert all(DocumentUndoReading.objects.filter(patient_id=f['patient'],client_uuid=f['undone']).exists() and not LogEntry.objects.filter(client_uuid=f['undone']).exists() and LogEntry.objects.filter(patient_id=f['patient'],client_uuid=f['survivor'],source='manual',logged_at=datetime(2026,8,20,8,15,tzinfo=timezone.utc)).count()==1 for f in fixtures.values()); print('D11_UNDO_PG_WITNESS_PASS 2/2')"

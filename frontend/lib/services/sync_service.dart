@@ -392,7 +392,9 @@ class SyncService {
           'meal_description': log.mealDescription ?? '',
           'meal_items': _mealItems(log.mealItemsJson),
           'meal_portions': _mealPortions(log.mealPortionsJson),
-          'logged_at': (log.loggedAt ?? log.createdAt).toIso8601String(),
+          // Drift can deserialize an epoch as a local DateTime. Preserve the
+          // instant and send the explicit offset required by the API.
+          'logged_at': (log.loggedAt ?? log.createdAt).toUtc().toIso8601String(),
           'source': log.source,
           'client_uuid': log.clientUuid,
           ...journalContextFieldsForSync(

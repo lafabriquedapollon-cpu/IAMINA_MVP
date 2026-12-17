@@ -237,8 +237,28 @@ void main() {
     final payload = verify(() => api.batchSyncLogs(captureAny())).captured.single
         as List<Map<String,dynamic>>;
     expect(payload.map((r) => r['client_uuid']), [b]);
+    expect(payload.single['logged_at'], '2026-08-20T00:00:00.000Z');
+    expect((await db.getPendingLogs()), isEmpty);
     expect((await db.getDocumentUndoConflicts()).map((r) => r.clientUuid).toSet(), {a,c});
     expect(sender.state.value, SyncUiState.error);
+  });
+
+  test('native sync serializes persisted explicit measurement instant as UTC', () async {
+    final id = await insert(b);
+    final instant = DateTime.utc(2026, 8, 20, 8, 15);
+    await db.updateLog(id, LogEntriesCompanion(loggedAt: drift.Value(instant.toLocal())));
+    final api = MockApiClient();
+    when(() => api.canSyncClinicalData).thenReturn(true);
+    when(() => api.batchSyncLogs(any())).thenAnswer((_) async => [b]);
+    final sender = SyncService(db, api,
+      documentUndoLookup: (patient, ids) async => receipt(patient, ids, []),
+    );
+    addTearDown(sender.dispose);
+    await sender.syncPendingLogs();
+    final payload = verify(() => api.batchSyncLogs(captureAny())).captured.single
+        as List<Map<String,dynamic>>;
+    expect(payload.single['logged_at'], '2026-08-20T08:15:00.000Z');
+    expect((await db.getLogById(id))!.syncStatus, 'synced');
   });
 
   test('native sync refuses upload when verification is unavailable', () async {

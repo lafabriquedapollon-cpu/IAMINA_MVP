@@ -84,11 +84,16 @@ Future<void> run(String raw) async {
     final conflicts = await local.getDocumentUndoConflicts();
     require(conflicts.length == 1 && conflicts.single.clientUuid == undone &&
       conflicts.single.bloodSugar == 126);
+    stage('RECENT');
     require((await local.getRecentLogs()).single.clientUuid == survivor);
+    stage('JOURNAL');
     require((await local.watchAllJournalLogs().first).single.clientUuid == survivor);
+    stage('DASHBOARD');
     require((await local.watchDashboardTrendLogs(at.subtract(const Duration(days:1)),
       at.add(const Duration(days:1))).first).single.clientUuid == survivor);
+    stage('DETAIL');
     require(await local.getClinicalLogById(conflicts.single.id) == null);
+    stage('PENDING_ACK');
     require((await local.getPendingLogs()).isEmpty);
     stage('RESTORE');
     var refused = false;
