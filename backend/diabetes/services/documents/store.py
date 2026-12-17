@@ -181,6 +181,9 @@ def _persist(
                     client_uuid=client_uuid,
                     source="import",
                     meal_type=reading.context or "",
+                    document_undo_protected=not (
+                        source_sha256 and output.source_format in ("csv", "excel")
+                    ),
                 )
         except IntegrityError:
             matches = _matching_imports(patient, canonical_ts, reading.value_mgdl)

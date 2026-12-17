@@ -190,6 +190,11 @@ class LogEntry(models.Model):
         default='manual',
         help_text="Provenance de l'entrée — manuel, vocal, CGM, import ou démo."
     )
+    # Only the reviewed document store may clear this initial protection.
+    # Existing rows and non-document sources default to preservation.
+    # This is a necessary condition for undo, never deletion permission by itself.
+    document_undo_protected = models.BooleanField(default=True, editable=False)
+
     # NOTE: daily_wellness removed (was empty blob — scalar columns are source of truth).
     # See migration 0014 for the drop.
     client_uuid = models.UUIDField(

@@ -5,6 +5,7 @@ LogEntry CRUD under /api/v1/logs — patient-scoped reads and writes.
 import logging
 from typing import List
 
+from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from ninja import Router, Status
@@ -135,6 +136,7 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
     inserted_new_source = False
 
     with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
         for entry_data in data:
             if not entry_data.client_uuid:
                 errors.append("Missing client_uuid for one entry")
@@ -161,6 +163,8 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
                         )
                         for field, value in snapshot.items():
                             setattr(existing, field, value)
+                        # A user/local snapshot now independently supports this row.
+                        existing.document_undo_protected = True
                         existing.save()
                         mutated_existing_source = (
                             mutated_existing_source or clinical_source_changed
@@ -256,7 +260,8 @@ def update_log(request, log_id: int, data: LogEntryUpdateSchema):
     """Partial update — only supplied fields are written.  404 on cross-patient access."""
     try:
         with transaction.atomic():
-            log = get_object_or_404(LogEntry, id=log_id, patient=request.user)
+            User.objects.select_for_update().get(pk=request.user.pk)
+            log = get_object_or_404(LogEntry.objects.select_for_update(), id=log_id, patient=request.user)
             _validate_patch_portion_links(log, data)
             _validate_patch_meal_episode(log, data)
             updates = data.model_dump(exclude_none=True)
@@ -267,6 +272,8 @@ def update_log(request, log_id: int, data: LogEntryUpdateSchema):
             clinical_source_changed = _changes_clinical_twin_source(log, updates)
             for field, value in updates.items():
                 setattr(log, field, value)
+            # Preserve a row explicitly edited through the Journal.
+            log.document_undo_protected = True
             log.save()
             if clinical_source_changed:
                 # A patch may explicitly erase/replace source fields that contributed
