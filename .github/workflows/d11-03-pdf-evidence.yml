@@ -74,11 +74,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Attest exact aggregate test oracle correction and no deployment
+      - name: Attest exact unsupported AGP guard delta and no deployment
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '716caf39d9ea802d70466cebbc4d3d3419bf1b05'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = '3467fc3b23020b8243917cc1feffe4b796be0250'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/pdf_evidence.py backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/services/documents/pulper.py backend/diabetes/tests/test_d11_pdf_http.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'
@@ -115,6 +116,6 @@ jobs:
           assert cache.delete('d11-ci-probe')
           print('POSTGRES16_REDIS_REAL_PASS')
           PY
-      - name: Retest exact aggregate preview through persistence FR EN
+      - name: Qualify unsupported aggregate routing and affected PDF admission regressions
         working-directory: backend
-        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics_integration.py::test_http_review_exact_storage_isolation_and_replay --tb=short -rA
+        run: python -m pytest -q diabetes/tests/test_d11_reported_statistics.py diabetes/tests/test_d11_reported_statistics_integration.py diabetes/tests/test_d11_pdf_http.py diabetes/tests/test_d11_pdf_evidence.py diabetes/tests/test_d11_pdf_corpus.py --tb=short -rA

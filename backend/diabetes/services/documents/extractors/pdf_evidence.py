@@ -5,7 +5,10 @@ Unqualified layouts, ambiguous labels, non-lab facts and legacy batches fail clo
 The model proposes fields; the original extracted text independently validates them.
 """
 import re
-from .reported_statistics import is_reported_statistics_output, reported_statistics_blocker
+from .reported_statistics import (
+    is_reported_statistics_output, reported_statistics_blocker,
+    is_reported_statistics_profile, is_unqualified_aggregate_report,
+)
 from decimal import Decimal, InvalidOperation
 
 PDF_EVIDENCE_VERSION = "3"
@@ -51,6 +54,9 @@ def pdf_commit_blocker(output):
         return "pdf_profile_unqualified"
     if not output.raw_text or not output.source_sha256:
         return "pdf_source_missing"
+    if (is_reported_statistics_profile(output.raw_text)
+            or is_unqualified_aggregate_report(output.raw_text)):
+        return "pdf_profile_unqualified"
     lines = output.raw_text.splitlines()
     count = 0
     for name in (*_RULES, "report_date"):

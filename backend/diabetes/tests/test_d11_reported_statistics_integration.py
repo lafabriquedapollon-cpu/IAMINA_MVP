@@ -233,3 +233,30 @@ def test_short_pdf_remains_rejected_before_profile_routing(owner_client):
     assert p["needs_review"]
     assert not confirm(client,p["batch_id"])["ok"]
     no_writes()
+
+
+@pytest.mark.parametrize("lines",[
+    ["LibreView AGP Report", "Glucose Statistics and Targets", "HbA1c: 7.2 %"],
+    ["Dexcom Clarity", "AGP", "Glucose Metrics", "HbA1c: 7.2 %"],
+    ["LinX", "AGP Report", "Synthetic unsupported report", "HbA1c: 7.2 %"],
+    ["Pancares", "Ambulatory Glucose Profile", "Synthetic report", "HbA1c: 7.2 %"],
+    ["Rapport AGP", "Statistiques glycémiques", "Document fictif", "HbA1c: 7.2 %"],
+],ids=["libreview","dexcom","linx","pancares","generic-fr"])
+def test_unqualified_aggregate_signatures_refuse_without_model_or_storage(owner_client,lines):
+    # Constructed test documents, NOT native vendor exports or compatibility proof.
+    lines=[*lines,"Synthetic fixture for qualification, no patient data."]
+    owner,_,client=owner_client
+    out=parse(lines)
+    assert out.errors==["reported_statistics_profile_invalid"]
+    assert out.reported_statistics is None and not out.is_usable
+    assert not persist(out,owner,"unsupported-profile").ok
+    data=_pdf("\n".join(lines))
+    response=preview(client,data)
+    assert response.status_code==200
+    p=response.json()
+    assert p["document_type"]==TYPE and p["errors"] and p["needs_review"]
+    assert p["reported_statistics"] is None and not p["glucose_readings"]
+    assert all(value is None for value in p["lab_values"].values())
+    assert not confirm(client,p["batch_id"],"0"*64)["ok"]
+    assert preview(client,data,"confirm=true").status_code==422
+    no_writes()

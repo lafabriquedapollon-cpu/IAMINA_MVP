@@ -37,6 +37,32 @@ def is_reported_statistics_profile(raw_text: str) -> bool:
     return bool(lines and lines[0].strip() in _HEADERS)
 
 
+def is_unqualified_aggregate_report(raw_text: str) -> bool:
+    """Identify explicit AGP report signatures for rejection, never admission.
+
+    A vendor name alone or an isolated lab HbA1c is not enough. Unknown
+    signatures are not claimed to be detected by this bounded guard.
+    """
+    if not raw_text:
+        return False
+    text = " ".join(raw_text.casefold().split())
+    vendor = re.search(r"\b(?:libreview|dexcom clarity|capturagp|linx|pancares)\b", text)
+    profile = re.search(
+        r"\b(?:agp|ambulatory glucose profile|profil glycémique ambulatoire|"
+        r"profil de glucose ambulatoire|profil ambulatoire du glucose)\b", text
+    )
+    section = re.search(
+        r"\b(?:time in ranges?|glucose statistics and targets|glucose metrics|"
+        r"temps dans les plages|statistiques glycémiques)\b", text
+    )
+    explicit_report = re.search(
+        r"\b(?:agp report|rapport agp|ambulatory glucose profile|"
+        r"profil glycémique ambulatoire|profil de glucose ambulatoire|"
+        r"profil ambulatoire du glucose)\b", text
+    )
+    return bool((vendor and profile) or (explicit_report and section))
+
+
 def extract_reported_statistics(raw_text: str, source_sha256: str) -> ExtractedRecord:
     """Return one structurally verified record or raise a bounded error code.
 

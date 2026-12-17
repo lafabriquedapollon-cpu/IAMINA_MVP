@@ -131,3 +131,25 @@ class PdfHttpTest(TestCase):
         self.grant()
         self.reject(self.preview(_scan_pdf("Synthetic HbA1c 7.2 %")))
         self.model.assert_not_called()
+
+
+    def test_staged_lab_with_aggregate_signature_is_refused_at_confirmation(self):
+        p=self.preview()
+        self.assertFalse(p["errors"],p["errors"])
+        key=_pending_key(self.owner.pk,p["batch_id"])
+        staged=cache.get(key)
+        self.assertIsNotNone(staged)
+        # Mimic a pre-guard staged lab interpretation with valid lab line references.
+        staged.raw_text += "\nLibreView AGP Report\nGlucose Statistics and Targets"
+        from diabetes.services.documents.extractors.pdf_evidence import pdf_commit_blocker
+        self.assertEqual(pdf_commit_blocker(staged),"pdf_profile_unqualified")
+        cache.set(key,staged,timeout=60)
+        self.assertFalse(self.confirm(p["batch_id"])["ok"])
+        self.no_writes()
+
+    def test_vendor_mention_alone_does_not_block_explicit_lab_report(self):
+        data=_pdf("Synthetic laboratory report referencing LibreView only.\nHbA1c: 7.2 %\nFasting glucose: 126 mg/dL")
+        p=self.preview(data)
+        self.assertFalse(p["errors"],p["errors"])
+        self.assertTrue(self.confirm(p["batch_id"])["ok"])
+        self.assertEqual(LabReport.objects.count(),1)
