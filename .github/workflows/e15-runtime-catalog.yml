@@ -1,0 +1,109 @@
+name: IAMINA E1.5-I migrated catalog baseline (no admission)
+on:
+  push:
+    branches: [qualification/e15-runtime-catalog-20261217]
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_e15_catalog
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: catalog-ci-fixture-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d iamina_e15_catalog"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: catalog-ci-synthetic-not-production
+      DEBUG: "False"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://fixture_admin:catalog-ci-fixture-only@127.0.0.1:5432/iamina_e15_catalog
+      IAMINA_D1_HTTP_MODE: quarantine
+      ENABLE_DJANGO_ADMIN: "False"
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      REDIS_URL: redis://127.0.0.1:1/0
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest exact candidate and workflow-only delta
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = qualification/e15-runtime-catalog-20261217
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 1044d188e5b737a9f41778a0fd2ff6ed866e01b1
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/e15-runtime-catalog.yml
+          git diff --check HEAD^ HEAD
+          test ! -e .env && test ! -e backend/.env
+          printf 'SOURCE_SHA=%s\nPRODUCT_BASE=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^)"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Migrate only the empty ephemeral schema
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://fixture_admin:catalog-ci-fixture-only@127.0.0.1:5432/iamina_e15_catalog'
+          python manage.py shell -c "from django.conf import settings; from django.db import connection; assert settings.IAMINA_D1_HTTP_MODE=='quarantine'; assert connection.vendor=='postgresql'; assert connection.settings_dict['HOST']=='127.0.0.1'; assert connection.settings_dict['NAME']=='iamina_e15_catalog'; connection.ensure_connection(); assert 160000<=connection.pg_version<170000"
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+      - name: Read catalog only, no row access or runtime admission
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$(docker inspect --format '{{.Config.Image}}' "$FIXTURE_CONTAINER")" = postgres:16-alpine
+          docker exec -i "$FIXTURE_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U fixture_admin -d iamina_e15_catalog <<'SQL'
+          BEGIN READ ONLY;
+          SELECT current_database(), current_setting('server_version_num'), current_setting('transaction_read_only');
+          SELECT n.nspname AS schema_name, c.relname AS relation_name, c.relkind AS relation_kind,
+                 c.relrowsecurity AS rls_enabled, c.relforcerowsecurity AS force_rls,
+                 EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='patient_id' AND a.attnum>0 AND NOT a.attisdropped) AS direct_patient_column,
+                 EXISTS (SELECT 1 FROM pg_constraint f WHERE f.conrelid=c.oid AND f.contype='f' AND f.confrelid=to_regclass('public.auth_user')) AS direct_user_fk,
+                 (SELECT count(*) FROM pg_policy p WHERE p.polrelid=c.oid) AS policy_count
+          FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' AND c.relkind IN ('r','p','v','m','f','S')
+          ORDER BY 1,2;
+          SELECT count(*) FILTER (WHERE c.relkind IN ('r','p')) AS table_count,
+                 count(*) FILTER (WHERE c.relkind IN ('r','p') AND c.relrowsecurity) AS rls_table_count,
+                 count(*) FILTER (WHERE c.relkind IN ('r','p') AND c.relforcerowsecurity) AS force_rls_table_count,
+                 count(*) FILTER (WHERE c.relkind='S') AS sequence_count
+          FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema';
+          SELECT schemaname, tablename, policyname, permissive, roles, cmd FROM pg_policies
+          WHERE schemaname NOT LIKE 'pg_%' AND schemaname <> 'information_schema' ORDER BY 1,2,3;
+          ROLLBACK;
+          SQL
+          echo 'CATALOG_BASELINE_COMPLETE; RUNTIME_BINDING=NOT_RUN; CLINICAL_ADMISSION=FALSE'
