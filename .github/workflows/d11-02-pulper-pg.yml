@@ -23,6 +23,7 @@ on:
       - 'backend/diabetes/tests/test_pulper_security.py'
       - 'backend/diabetes/services/documents/extractors/pdf_evidence.py'
       - 'backend/diabetes/services/documents/store.py'
+      - 'backend/diabetes/tests/test_pulper_idempotency.py'
       - '.github/workflows/d11-03-pdf-evidence.yml'
       - 'backend/diabetes/tests/test_d11_pdf_evidence.py'
       - '.github/workflows/d11-03-xlsx-web.yml'

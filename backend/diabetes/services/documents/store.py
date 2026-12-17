@@ -131,6 +131,15 @@ def _persist(
             source_sha256=None,
             **report_defaults,
         )
+    # Same source bytes must not silently acquire a second interpretation
+    # (e.g. different source time zone or date order). The original report
+    # retains its first reviewed provenance. Fail before writing any readings.
+    if (source_sha256 and not _created and output.source_format in ("csv", "excel")
+            and (report.document_type != output.document_type
+                 or report.source_format != output.source_format
+                 or report.extraction_provenance != report_defaults["extraction_provenance"])):
+        result.errors.append("spreadsheet_existing_interpretation_conflict")
+        return
     if is_reported_statistics_output(output) and (report.document_type != output.document_type
             or report.extraction_provenance.get("reported_statistics") != report_defaults["extraction_provenance"]["reported_statistics"]):
         result.errors.append("reported_statistics_existing_conflict")
