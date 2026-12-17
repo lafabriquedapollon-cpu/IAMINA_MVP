@@ -123,9 +123,10 @@ Future<void> run(String raw) async {
 }
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
   stage('BOOT');
   try {
+    WidgetsFlutterBinding.ensureInitialized();
+    stage('BINDING_READY');
     require(Uri.base.scheme == 'http' && Uri.base.host == '127.0.0.1');
     // Playwright supplies this one-shot same-origin route in memory. No bearer
     // in URL, build files, storage, console or artifacts.

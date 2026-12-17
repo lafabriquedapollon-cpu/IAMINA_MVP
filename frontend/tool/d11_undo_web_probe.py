@@ -1,5 +1,5 @@
 """Real Chromium/WebKit, scoped Drift Web, real loopback HTTP only."""
-import http.server, json, os, threading
+import http.server, json, os, threading, time
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,7 +21,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
         with sync_playwright() as pw:
             for engine in ("chromium", "webkit"):
                 browser = getattr(pw, engine).launch()
-                context = browser.new_context(viewport={"width":390,"height":844}, service_workers="block")
+                locale = {"chromium": "fr-FR", "webkit": "ar-MA"}[engine]
+                context = browser.new_context(viewport={"width":390,"height":844}, service_workers="block", locale=locale)
                 blocked = []
                 diagnostics = []
                 stages = []
@@ -45,6 +46,10 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
                         route.abort()
                 context.route("**/*", guard)
                 page = context.new_page()
+                # Validate real browser language before loading Flutter or handing over fixture.
+                actual = page.evaluate("() => ({language: navigator.language, languages: Array.from(navigator.languages), canonical: Intl.getCanonicalLocales(navigator.languages)})")
+                assert actual["language"] == locale and actual["canonical"], (engine, actual)
+                print("D11_UNDO_LOCALE_PREFLIGHT", engine, json.dumps(actual), flush=True)
                 # Record only categories and route paths, never bearer or body.
                 def page_error(error):
                     # Before fixture delivery, startup errors cannot contain
@@ -63,8 +68,16 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
                 page.on("response", lambda res: diagnostics.append(str(res.status) + ":" + safe_url(res.url)) if res.status >= 400 else None)
                 try:
                     page.goto(origin + "/", wait_until="load", timeout=60000)
-                    page.wait_for_function("document.title === 'D11_UNDO_PASS' || document.title.startsWith('D11_UNDO_FAIL:')", timeout=90000)
-                    result = page.title()
+                    deadline = time.monotonic() + 90
+                    while True:
+                        result = page.title()
+                        assert not any(event.startswith("startup:") or event == "pageerror_after_fixture" for event in diagnostics), "Browser exception"
+                        assert not blocked, "Unexpected external egress"
+                        if result == "D11_UNDO_PASS" or result.startswith("D11_UNDO_FAIL:"):
+                            break
+                        assert time.monotonic() < deadline, "Undo probe did not reach terminal stage"
+                        page.wait_for_timeout(100)
+                    assert page.evaluate("document.documentElement.lang") == locale
                     assert result == "D11_UNDO_PASS", (engine, result)
                     assert stages == ["fixture"]
                     assert not blocked, "Unexpected external egress"

@@ -65,8 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '51d232af527be19c0e1fae1e49fab47e5a64cdeb'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^)" = 'b28a5700e516a312cde7b92761eb5e7cbde98a52'
+          diff -u <(printf '%s\n' .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           python - <<'PY'
           import json
           for path in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
@@ -111,7 +111,7 @@ jobs:
           # Retain generated Flutter loader and build config, omit product
           # app-lock and service worker startup. Never edit repository assets.
           boot.write_text(src.split(marker)[0] + '\n_flutter.loader.load({config:{canvasKitForceCpuOnly:true,fontFallbackBaseUrl:"./qa-font-fallback/"}});\n')
-          (root / "index.html").write_text('<!doctype html><html><head><meta charset="UTF-8"><base href="/"><title>D11_UNDO_BOOT</title></head><body><script src="flutter_bootstrap.js"></script></body></html>')
+          (root / "index.html").write_text('<!doctype html><html lang="fr-FR"><head><meta charset="UTF-8"><base href="/"><title>D11_UNDO_BOOT</title><script>document.documentElement.lang=navigator.language;document.documentElement.dir=navigator.language.startsWith("ar")?"rtl":"ltr";</script></head><body><script src="flutter_bootstrap.js"></script></body></html>')
           PY
       - name: Real browser and backend witness
         run: |
