@@ -63,6 +63,19 @@ void main() {
     expect(find.byKey(const Key('save-log-glass-bar')), findsOneWidget);
     expect(find.byType(BackdropFilter), findsNWidgets(2));
 
+    // Keep the existing surfaces and save-bar effect; only the costly
+    // glucose-card backdrop is disabled by this qualified candidate.
+    final glucoseFilter = find.ancestor(
+      of: find.byKey(const Key('glucose-glass-card')),
+      matching: find.byType(BackdropFilter),
+    );
+    expect(glucoseFilter, findsOneWidget);
+    expect(tester.widget<BackdropFilter>(glucoseFilter).enabled, isFalse);
+    final enabledFilters = tester.widgetList<BackdropFilter>(
+      find.byType(BackdropFilter),
+    ).where((filter) => filter.enabled);
+    expect(enabledFilters, hasLength(1));
+
     final ambientBackdrop = tester.widget<DecoratedBox>(
       find.byKey(const Key('add-log-ambient-backdrop')),
     );
