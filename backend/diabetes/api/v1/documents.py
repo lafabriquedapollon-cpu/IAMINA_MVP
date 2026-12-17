@@ -39,6 +39,7 @@ from diabetes.services.documents.extractors.reported_statistics import (
     statistics_snapshot, stored_statistics_snapshot, reported_statistics_blocker,
 )
 from diabetes.services.documents.store import persist
+from diabetes.services.documents.undo import UndoUnavailable, undo_document
 from llm.usage_telemetry import record_media_bytes
 from media.documents.retention import PENDING_EXTRACTION_POLICY
 
@@ -270,6 +271,28 @@ def confirm_import(request: HttpRequest, batch_id: str, reported_statistics_revi
         glucose_readings_saved=0,
         glucose_duplicates=0,
         errors=["Session expirée — veuillez réimporter le document."],
+    )
+
+
+class DocumentUndoResponse(Schema):
+    ok: bool
+    report_id: int
+    removed_readings: int
+    retained_readings: int
+
+
+@router.post("/documents/{report_id}/undo", response={200: DocumentUndoResponse, 404: dict, 409: dict})
+def undo_import(request: HttpRequest, report_id: int):
+    try:
+        receipt = undo_document(patient_id=request.auth.pk, report_id=report_id)
+    except UndoUnavailable as exc:
+        return Status(409, {"error": str(exc)})
+    if receipt is None:
+        return Status(404, {"error": "document_not_found"})
+    return DocumentUndoResponse(
+        ok=True, report_id=receipt.report_id,
+        removed_readings=receipt.removed_readings,
+        retained_readings=receipt.retained_readings,
     )
 
 

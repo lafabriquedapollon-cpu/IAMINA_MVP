@@ -93,3 +93,32 @@ class DocumentReadingLink(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["report", "reading"], name="uniq_document_reading_link"),
         ]
+
+
+
+class DocumentUndoReceipt(models.Model):
+    """Minimal patient-scoped receipt; no extracted clinical values retained."""
+
+    patient = models.ForeignKey(User, on_delete=models.CASCADE)
+    report_id = models.PositiveBigIntegerField()
+    source_sha256 = models.CharField(max_length=64)
+    removed_readings = models.PositiveIntegerField(default=0)
+    retained_readings = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["patient", "report_id"], name="uniq_doc_undo_report"),
+            models.UniqueConstraint(fields=["patient", "source_sha256"], name="uniq_doc_undo_source"),
+        ]
+
+
+class DocumentUndoReading(models.Model):
+    """Reject old UUID snapshots after document-only source erasure."""
+
+    patient = models.ForeignKey(User, on_delete=models.CASCADE)
+    client_uuid = models.UUIDField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["patient", "client_uuid"], name="uniq_doc_undo_reading"),
+        ]

@@ -1,10 +1,13 @@
 """D11-05 independent support protection; entirely synthetic data."""
+from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.utils import timezone
 
-from diabetes.models import DocumentReadingLink, LogEntry
+from diabetes.models import DocumentReadingLink, LabReport, LogEntry
+from diabetes.models.lab_report import DocumentUndoReceipt, DocumentUndoReading
+from diabetes.services.documents.undo import undo_document
 from diabetes.services.documents.pulper import ingest
 from diabetes.services.documents.store import persist
 from diabetes.tests.test_api import create_patient
@@ -101,3 +104,89 @@ class UndoProtectionTest(TestCase):
         self.assertTrue(row.document_undo_protected)
         self.assertEqual(row.source, "manual")
         self.assertEqual(LogEntry.objects.count(), 1)
+
+
+    def test_undo_idempotent_and_rejects_old_replays(self):
+        row = self.document()
+        report = DocumentReadingLink.objects.get(reading=row).report
+        url = f"/api/v1/documents/{report.pk}/undo"
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.client.force_login(self.patient)
+        with patch("diabetes.services.documents.undo._invalidate_after_commit") as invalidator:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(url)
+                self.assertEqual(response.status_code, 200, response.content)
+            invalidator.assert_called_once_with(self.patient.pk)
+        self.assertEqual(response.json()["removed_readings"], 1)
+        self.assertFalse(LogEntry.objects.filter(pk=row.pk).exists())
+        self.assertFalse(LabReport.objects.filter(pk=report.pk).exists())
+        self.assertEqual(self.client.post(url).json(), response.json())
+        self.assertEqual(DocumentUndoReceipt.objects.filter(patient=self.patient).count(), 1)
+        self.assertEqual(DocumentUndoReading.objects.filter(patient=self.patient).count(), 1)
+        data = {"client_uuid": str(row.client_uuid), "logged_at": row.logged_at.isoformat(),
+                "blood_sugar": 126, "source": "import"}
+        self.assertEqual(self.client.post("/api/v1/logs", data=data,
+                         content_type="application/json").status_code, 409)
+        batch = self.client.post("/api/v1/logs/batch", data=[data], content_type="application/json")
+        self.assertEqual(batch.status_code, 200)
+        self.assertFalse(batch.json()["synced_ids"])
+        self.assertIn("document_reading_undone", batch.json()["errors"][0])
+        output = ingest(DATA, "synthetic.csv", "text/csv")
+        self.assertEqual(persist(output, self.patient, "old").errors, ["document_source_undone"])
+        other_output = ingest(DATA + b"\n", "other.csv", "text/csv")
+        self.assertEqual(persist(other_output, self.patient, "old-other").errors,
+                         ["document_reading_undone"])
+        with timezone.override("UTC"):
+            legacy = self.client.post("/api/v1/import/librelink", {
+                "csv_file": SimpleUploadedFile("synthetic.csv", LEGACY, content_type="text/csv"),
+            })
+        self.assertFalse(legacy.json()["ok"])
+        self.assertFalse(LogEntry.objects.filter(patient=self.patient).exists())
+        self.assertFalse(LabReport.objects.filter(patient=self.patient).exists())
+        self.assertTrue(persist(output, self.other, "other-patient").ok)
+
+    def test_undo_shared_then_last_source(self):
+        row = self.document()
+        original = DocumentReadingLink.objects.get(reading=row).report
+        output = ingest(DATA + b"\n", "overlap.csv", "text/csv")
+        second = persist(output, self.patient, "overlap")
+        self.assertTrue(second.ok, second.errors)
+        first_receipt = undo_document(patient_id=self.patient.pk, report_id=original.pk)
+        self.assertEqual((first_receipt.removed_readings, first_receipt.retained_readings), (0, 1))
+        self.assertTrue(LogEntry.objects.filter(pk=row.pk).exists())
+        last_receipt = undo_document(patient_id=self.patient.pk, report_id=second.lab_report_id)
+        self.assertEqual((last_receipt.removed_readings, last_receipt.retained_readings), (1, 0))
+        self.assertFalse(LogEntry.objects.filter(pk=row.pk).exists())
+
+    def test_undo_independent_source_retained(self):
+        row = self.document()
+        report = DocumentReadingLink.objects.get(reading=row).report
+        self.legacy()
+        receipt = undo_document(patient_id=self.patient.pk, report_id=report.pk)
+        self.assertEqual((receipt.removed_readings, receipt.retained_readings), (0, 1))
+        self.assertTrue(LogEntry.objects.filter(pk=row.pk).exists())
+        self.assertFalse(DocumentUndoReading.objects.filter(patient=self.patient).exists())
+
+    def test_undo_rolls_back_if_reconciliation_fails(self):
+        row = self.document()
+        report = DocumentReadingLink.objects.get(reading=row).report
+        with patch("diabetes.services.documents.undo._reconcile", side_effect=RuntimeError("synthetic")):
+            with self.assertRaises(RuntimeError):
+                undo_document(patient_id=self.patient.pk, report_id=report.pk)
+        self.assertTrue(LogEntry.objects.filter(pk=row.pk).exists())
+        self.assertTrue(LabReport.objects.filter(pk=report.pk).exists())
+        self.assertTrue(DocumentReadingLink.objects.filter(reading=row, report=report).exists())
+        self.assertFalse(DocumentUndoReceipt.objects.filter(patient=self.patient).exists())
+        self.assertFalse(DocumentUndoReading.objects.filter(patient=self.patient).exists())
+
+    def test_undo_rejects_cross_patient_link(self):
+        row = self.document()
+        report = DocumentReadingLink.objects.get(reading=row).report
+        foreign = LogEntry.objects.create(patient=self.other, source="import", blood_sugar=126)
+        DocumentReadingLink.objects.create(report=report, reading=foreign)
+        response = self.client.post(f"/api/v1/documents/{report.pk}/undo")
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(LogEntry.objects.filter(pk=row.pk).exists())
+        self.assertTrue(LogEntry.objects.filter(pk=foreign.pk).exists())
+        self.assertFalse(DocumentUndoReceipt.objects.filter(patient=self.patient).exists())

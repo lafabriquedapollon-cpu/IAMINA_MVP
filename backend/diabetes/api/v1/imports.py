@@ -27,6 +27,7 @@ from django.http import HttpRequest
 from ninja import File, Router, Schema, UploadedFile
 
 from diabetes.models import LogEntry
+from diabetes.services.documents.undo import reading_was_undone
 from diabetes.services.import_csv import parse_librelink_csv
 from diabetes.services.import_identity import (
     normalize_import_glucose,
@@ -109,6 +110,10 @@ def import_librelink_csv(request: HttpRequest, csv_file: UploadedFile = File(...
         User.objects.select_for_update().get(pk=patient.pk)
         for reading in result.readings:
             canonical_ts = normalize_import_timestamp(reading.timestamp)
+            client_uuid = _make_client_uuid(patient_id, canonical_ts, reading.glucose_mgdl)
+            if reading_was_undone(patient_id, client_uuid):
+                database_failed = True
+                continue
             matches = LogEntry.objects.filter(
                 patient=patient, source="import", logged_at=canonical_ts,
                 blood_sugar=normalize_import_glucose(reading.glucose_mgdl),
@@ -117,7 +122,6 @@ def import_librelink_csv(request: HttpRequest, csv_file: UploadedFile = File(...
                 duplicates += 1
                 continue
 
-            client_uuid = _make_client_uuid(patient_id, canonical_ts, reading.glucose_mgdl)
             try:
                 with transaction.atomic():
                     LogEntry.objects.create(

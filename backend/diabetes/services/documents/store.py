@@ -24,6 +24,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 
 from diabetes.models import DocumentReadingLink, LabReport, LogEntry
+from diabetes.models.lab_report import DocumentUndoReceipt
+from .undo import reading_was_undone
 from diabetes.services.import_identity import (
     normalize_import_glucose,
     make_import_client_uuid,
@@ -101,6 +103,10 @@ def _persist(
 ) -> None:
     lv = output.lab_values
     source_sha256 = _normalize_source_sha256(output.source_sha256)
+    if source_sha256 and DocumentUndoReceipt.objects.filter(
+            patient=patient, source_sha256=source_sha256).exists():
+        result.errors.append("document_source_undone")
+        return
     report_defaults = {
         "document_type": output.document_type,
         "source_format": output.source_format,
@@ -156,6 +162,10 @@ def _persist(
             continue
 
         canonical_ts = normalize_import_timestamp(ts)
+        client_uuid = make_import_client_uuid(patient.pk, canonical_ts, reading.value_mgdl)
+        if reading_was_undone(patient.pk, client_uuid):
+            result.errors.append("document_reading_undone")
+            return
         matches = _matching_imports(patient, canonical_ts, reading.value_mgdl)
         if len(matches) > 1:
             result.errors.append("document_reading_identity_ambiguous")
@@ -164,12 +174,6 @@ def _persist(
             _link_reading(report, matches[0], created=False)
             result.glucose_duplicates += 1
             continue
-
-        client_uuid = make_import_client_uuid(
-            patient.pk,
-            canonical_ts,
-            reading.value_mgdl,
-        )
 
         try:
             # A savepoint isolates a concurrent unique-constraint collision.

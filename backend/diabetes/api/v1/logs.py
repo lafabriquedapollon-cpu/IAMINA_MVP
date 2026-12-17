@@ -15,6 +15,7 @@ from amina.vercel_session_auth import SessionAuth
 from core.observability import EVT_LOG_CREATED, track
 from diabetes.contracts import log_entry as log_input
 from diabetes.models import LogEntry
+from diabetes.services.documents.undo import reading_was_undone
 from diabetes.services.clinical.observation_erasure import (
     reconcile_personal_response_memory_after_source_erasure,
 )
@@ -108,6 +109,9 @@ def create_log(request, data: LogEntryCreateSchema):
         # active transaction as broken after IntegrityError until that savepoint
         # is rolled back, which would otherwise poison callers/test transactions.
         with transaction.atomic():
+            User.objects.select_for_update().get(pk=request.user.pk)
+            if reading_was_undone(request.user.pk, data.client_uuid):
+                raise HttpError(409, "document_reading_undone")
             log = LogEntry.objects.create(patient=request.user, **data.dict())
     except IntegrityError as exc:
         # A uniqueness/check race is a client-visible data conflict, not a 500.
@@ -142,6 +146,9 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
                 errors.append("Missing client_uuid for one entry")
                 continue
 
+            if reading_was_undone(request.user.pk, entry_data.client_uuid):
+                errors.append(f"Error syncing {entry_data.client_uuid}: document_reading_undone")
+                continue
             existing = LogEntry.objects.filter(client_uuid=entry_data.client_uuid).first()
 
             try:
@@ -290,8 +297,9 @@ def update_log(request, log_id: int, data: LogEntryUpdateSchema):
 
 @router.delete("/logs/{log_id}", response={204: None, 404: Error}, auth=_LOGS_AUTH)
 def delete_log(request, log_id: int):
-    log = get_object_or_404(LogEntry, id=log_id, patient=request.user)
     with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
+        log = get_object_or_404(LogEntry.objects.select_for_update(), id=log_id, patient=request.user)
         log.delete()
         reconcile_personal_response_memory_after_source_erasure(
             patient_id=request.user.id,
