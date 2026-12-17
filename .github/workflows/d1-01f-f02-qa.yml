@@ -1,0 +1,52 @@
+name: D1-01F F02 isolated Flutter Drift QA
+on:
+  push:
+    branches: [qualification/d1-01f-f02-20261217]
+permissions:
+  contents: read
+jobs:
+  sync-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: "true"
+      CI: "true"
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Attest QA carrier and exact F02 source
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "1044d188e5b737a9f41778a0fd2ff6ed866e01b1"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d1-01f-f02-qa.yml"
+          git checkout --detach "1044d188e5b737a9f41778a0fd2ff6ed866e01b1"
+          test "$(git rev-parse HEAD)" = "1044d188e5b737a9f41778a0fd2ff6ed866e01b1"
+          test "$(git rev-parse HEAD^{tree})" = "8abf55c32604d9626cb8d35e77ce5de9c0968ab5"
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"
+      - name: Install pinned Flutter SDK
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Resolve locked dependencies
+        run: |
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+      - name: Static analysis
+        run: flutter analyze --no-pub --no-fatal-infos
+      - name: Exact local Drift and synchronization contracts
+        run: |
+          set -euo pipefail
+          flutter test --no-pub --reporter expanded test/services/sync_service_test.dart test/services/sync_api_contract_test.dart test/services/context_intelligence_sync_test.dart test/data/drift/patient_treatment_declaration_store_test.dart test/data/drift/patient_vault_scope_test.dart
+          test "$(git rev-parse HEAD)" = "1044d188e5b737a9f41778a0fd2ff6ed866e01b1"
+          echo "F02_EXACT_SYNC_CONTRACT_PASS"
