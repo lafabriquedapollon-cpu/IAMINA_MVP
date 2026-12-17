@@ -17,7 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 73c2d3a13594d1ed3f4ac409da1b6601eaf1ee37
+          test "$(git rev-parse HEAD^)" = d5c7e5a965123c6c9b635cac7f660054034473d7
           test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-static-visual.yml'
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
@@ -89,7 +89,7 @@ jobs:
                                   page.get_by_role("button",name="Envoyer le message",exact=True).click()
                                   row={"width":w,"height":h,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":hashlib.sha256((WEB/"main.dart.js").read_bytes()).hexdigest(),"before":before}
                                   try:
-                                      expect(page.get_by_text(disclosure,exact=True).first).to_be_visible(timeout=15000)
+                                      expect(page.get_by_role("textbox",name=disclosure,exact=True)).to_be_visible(timeout=15000)
                                       row["disclosure_visible"]=True
                                   except AssertionError:
                                       row["disclosure_visible"]=False
@@ -106,14 +106,14 @@ jobs:
                                       (PROOF/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
                                   print("STATIC_VISUAL_DIAGNOSTIC",json.dumps(row,ensure_ascii=False),flush=True)
                                   assert not blocked and not errors
-                                  assert row["disclosure_visible"]
                                   assert row["after"]["complete"]
                       finally:
                           browser.close()
               finally:
                   server.shutdown();thread.join(timeout=5)
           assert len(results)==2
-          print("STATIC_DIAGNOSTIC_CAPTURED; visual review required; no integrated clinical PASS")
+          assert all(r["disclosure_visible"] for r in results), "Accessible provenance gate failed"
+          print("STATIC_DIAGNOSTIC_CAPTURED; visual review required; exact reply accessibility remains separately reported; no integrated clinical PASS")
           PY
       - name: Retain static visual evidence even on failure
         if: always()
