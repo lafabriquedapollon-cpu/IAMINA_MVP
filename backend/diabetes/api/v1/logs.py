@@ -140,7 +140,12 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
                 errors.append("Missing client_uuid for one entry")
                 continue
 
-            existing = LogEntry.objects.filter(client_uuid=entry_data.client_uuid).first()
+            # Resolve only within the authenticated owner's journal. The existing
+            # global uniqueness constraint still refuses an unavailable UUID.
+            conflict_message = f"Error syncing {entry_data.client_uuid}: data conflict"
+            existing = LogEntry.objects.filter(
+                patient=request.user, client_uuid=entry_data.client_uuid,
+            ).first()
 
             try:
                 # Each row gets a savepoint so a uniqueness/integrity conflict cannot
@@ -151,7 +156,7 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
                         # idempotent, while an edited local snapshot must update the same
                         # patient's server row rather than being silently treated as a no-op.
                         if existing.patient_id != request.user.id:
-                            errors.append("client_uuid is already owned by another patient")
+                            errors.append(conflict_message)
                             continue
                         snapshot = entry_data.dict()
                         snapshot.pop("client_uuid", None)
@@ -177,7 +182,7 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
                         )
                 synced_uuids.append(entry_data.client_uuid)
             except IntegrityError:
-                errors.append(f"Error syncing {entry_data.client_uuid}: data conflict")
+                errors.append(conflict_message)
             except Exception as exc:
                 # No raw exception text in the patient-visible batch receipt:
                 # drivers/third-party errors may contain private data or secrets.
