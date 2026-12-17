@@ -9,7 +9,7 @@ class LabReport(models.Model):
 
     One row = one imported document (PDF, image, Excel, DOCX).
     Glucose readings from the same document are stored as LogEntry rows
-    (source='import') and linked via import_batch_id.
+    (source='import') with explicit DocumentReadingLink provenance for new imports.
     """
 
     SOURCE_CHOICES = [
@@ -76,3 +76,20 @@ class LabReport(models.Model):
 
     def __str__(self):
         return f"LabReport({self.document_type}, {self.report_date}, confidence={self.confidence:.0%})"
+
+
+class DocumentReadingLink(models.Model):
+    """A reviewed document supports an exact existing imported reading.
+
+    created_by_report records the original creation event, not permission to
+    delete a reading. Historical and other import paths remain unproven.
+    """
+    report = models.ForeignKey(LabReport, on_delete=models.CASCADE, related_name="reading_links")
+    reading = models.ForeignKey("diabetes.LogEntry", on_delete=models.CASCADE,
+                                related_name="document_links")
+    created_by_report = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["report", "reading"], name="uniq_document_reading_link"),
+        ]

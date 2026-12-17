@@ -5,6 +5,9 @@ on:
     paths-ignore:
       - 'backend/diabetes/api/v1/documents.py'
       - 'backend/diabetes/models/lab_report.py'
+      - 'backend/diabetes/tests/test_d11_confirmation_integration.py'
+      - 'backend/diabetes/models/__init__.py'
+      - 'backend/diabetes/migrations/0037_document_reading_link.py'
       - 'backend/diabetes/services/documents/portability.py'
       - 'backend/diabetes/migrations/0036_labreport_reported_statistics_choice.py'
       - 'backend/diabetes/services/documents/schema.py'

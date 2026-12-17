@@ -6,7 +6,7 @@ from .clinical_observation import ClinicalObservationState
 from .companion_review import CompanionReviewAnchor, CompanionReviewObservationSnapshot
 from .entry import LogEntry
 from .feedback import DemoFeedback
-from .lab_report import LabReport
+from .lab_report import LabReport, DocumentReadingLink
 from .memory import IAminaDeepMemorySnapshot, IAminaMemorySnapshot
 from .patient import DiabetesProfile, PatientProfile
 from .proactive_insight import ProactiveInsightState
@@ -29,6 +29,7 @@ __all__ = [
     'AfterVisitFactRecord',
     'AuditLog',
     'LabReport',
+    'DocumentReadingLink',
     'CGMConnection',
     'CGMSensorSession',
     'CGMReadingRecord',

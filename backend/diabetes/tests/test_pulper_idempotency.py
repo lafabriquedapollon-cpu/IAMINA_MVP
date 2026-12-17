@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 
 from diabetes.api.v1.imports import _make_client_uuid
-from diabetes.models import LabReport, LogEntry
+from diabetes.models import DocumentReadingLink, LabReport, LogEntry
 from diabetes.services.documents.schema import GlucoseReading, PulperOutput
 from diabetes.services.documents.store import _make_uuid, persist
 from diabetes.services.documents.pulper import ingest
@@ -62,6 +62,8 @@ class PulperIdempotencyTest(TestCase):
         report = LabReport.objects.get(pk=first.lab_report_id)
         self.assertEqual(report.source_sha256, "a" * 64)
         self.assertEqual(report.glucose_readings_imported, 1)
+        self.assertEqual(DocumentReadingLink.objects.count(), 1)
+        self.assertTrue(DocumentReadingLink.objects.get(report=report).created_by_report)
 
     def test_same_source_hash_is_scoped_to_patient(self):
         other_patient = User.objects.create_user(username="pulper-idem-other")
@@ -91,6 +93,9 @@ class PulperIdempotencyTest(TestCase):
         self.assertEqual(result.glucose_readings_saved, 0)
         self.assertEqual(result.glucose_duplicates, 1)
         self.assertEqual(LogEntry.objects.filter(patient=self.patient).count(), 1)
+        link = DocumentReadingLink.objects.get(report_id=result.lab_report_id)
+        self.assertFalse(link.created_by_report)
+        self.assertEqual(link.reading.patient_id, self.patient.pk)
 
     def test_pulper_and_librelink_helpers_share_one_canonical_identity(self):
         local_time = datetime.fromisoformat("2026-08-20T08:15:00+02:00")
@@ -188,3 +193,51 @@ class PulperIdempotencyTest(TestCase):
         self.assertEqual(LabReport.objects.filter(patient=self.patient).count(), 2)
         for result in (first, second):
             self.assertEqual(len(LabReport.objects.get(pk=result.lab_report_id).extraction_provenance["records"]), 2)
+
+
+    def test_overlap_links_and_creation_origin(self):
+        a = ingest(b"timestamp,glucose,unit\n2026-08-20T08:15:00Z,126,mg/dL\n2026-08-20T08:20:00Z,127,mg/dL\n",
+                   "a.csv", "text/csv")
+        b = ingest(b"timestamp,glucose,unit\n2026-08-20T08:20:00Z,127,mg/dL\n2026-08-20T08:25:00Z,128,mg/dL\n",
+                   "b.csv", "text/csv")
+        first = persist(a, self.patient, "a")
+        second = persist(b, self.patient, "b")
+        self.assertTrue(first.ok, first.errors)
+        self.assertTrue(second.ok, second.errors)
+        self.assertEqual(DocumentReadingLink.objects.count(), 4)
+        shared = LogEntry.objects.get(patient=self.patient, blood_sugar=127)
+        self.assertEqual(set(shared.document_links.values_list("report_id", "created_by_report")),
+                         {(first.lab_report_id, True), (second.lab_report_id, False)})
+        self.assertEqual(DocumentReadingLink.objects.filter(created_by_report=True).count(), 3)
+        self.assertTrue(persist(a, self.patient, "replay").ok)
+        self.assertEqual(DocumentReadingLink.objects.count(), 4)
+
+    def test_manual_and_other_patient_never_linked(self):
+        ts = datetime.fromisoformat("2026-08-20T08:15:00+02:00")
+        manual = LogEntry.objects.create(patient=self.patient, logged_at=ts, blood_sugar=126, source="manual")
+        other = User.objects.create_user(username="link-other")
+        foreign = LogEntry.objects.create(patient=other, logged_at=ts, blood_sugar=126, source="import")
+        result = persist(self._output(), self.patient, "isolated")
+        self.assertTrue(result.ok, result.errors)
+        link = DocumentReadingLink.objects.get()
+        self.assertTrue(link.created_by_report)
+        self.assertEqual(link.report.patient_id, self.patient.pk)
+        self.assertEqual(link.reading.patient_id, self.patient.pk)
+        self.assertNotIn(link.reading_id, (manual.pk, foreign.pk))
+        self.assertEqual(LogEntry.objects.count(), 3)
+
+    def test_ambiguous_legacy_identity_rolls_back_without_guess(self):
+        ts = datetime.fromisoformat("2026-08-20T08:15:00+02:00")
+        for _ in range(2):
+            LogEntry.objects.create(patient=self.patient, logged_at=ts, blood_sugar=126,
+                                    source="import", client_uuid=uuid.uuid4())
+        result = persist(self._output(), self.patient, "ambiguous")
+        self.assertEqual(result.errors, ["document_reading_identity_ambiguous"])
+        self.assertEqual(LogEntry.objects.count(), 2)
+        self.assertFalse(LabReport.objects.exists())
+        self.assertFalse(DocumentReadingLink.objects.exists())
+
+    def test_historical_report_not_backfilled_by_assumption(self):
+        LabReport.objects.create(patient=self.patient, source_sha256="f"*64, source_format="csv")
+        LogEntry.objects.create(patient=self.patient, blood_sugar=126, source="import")
+        self.assertFalse(DocumentReadingLink.objects.exists())

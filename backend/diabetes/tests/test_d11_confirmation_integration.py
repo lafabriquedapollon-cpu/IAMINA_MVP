@@ -11,7 +11,7 @@ from django.db import close_old_connections, connection, connections, IntegrityE
 from django.test import TestCase, TransactionTestCase, override_settings
 
 from diabetes.api.v1.documents import confirm_import, _pending_key
-from diabetes.models import LabReport, LogEntry
+from diabetes.models import DocumentReadingLink, LabReport, LogEntry
 from diabetes.services.documents.pulper import ingest
 from diabetes.services.documents.store import persist
 
@@ -66,6 +66,7 @@ class D11ConfirmationDBTest(TestCase):
         with patch.object(LogEntry.objects, "create", side_effect=create):
             result = confirm_import(SimpleNamespace(auth=self.patient), "test-batch")
         self.assertEqual(calls, 2)
+        self.assertFalse(DocumentReadingLink.objects.exists())
         self.assertFalse(result.ok)
         self.assertIsNone(result.lab_report_id)
         self.assertEqual(result.glucose_readings_saved, 0)
@@ -106,3 +107,33 @@ class D11ConfirmationPostgresRaceTest(TransactionTestCase):
             self.assertEqual(sum([a.result(timeout=20), b.result(timeout=20)]), 1)
         self.assertEqual(LogEntry.objects.filter(patient=patient).count(), 2)
         self.assertEqual(LabReport.objects.filter(patient=patient).count(), 1)
+
+
+    @skipUnless(connection.vendor == "postgresql", "requires PostgreSQL row locks")
+    def test_distinct_concurrent_overlapping_documents_link_once(self):
+        patient = User.objects.create_user(username="d11-link-race")
+        a = ingest(_CSV, "a.csv", "text/csv")
+        b = ingest(b"timestamp,glucose,unit\n2026-08-20T08:20:00+01:00,127,mg/dL\n2026-08-20T08:25:00+01:00,128,mg/dL\n", "b.csv", "text/csv")
+        self.assertFalse(a.errors, a.errors)
+        self.assertFalse(b.errors, b.errors)
+        barrier = Barrier(2)
+
+        def run(output, batch):
+            close_old_connections()
+            try:
+                actor = User.objects.get(pk=patient.pk)
+                barrier.wait(timeout=10)
+                return persist(output, actor, batch)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(run, a, "a"), pool.submit(run, b, "b")]
+            results = [future.result(timeout=20) for future in futures]
+        self.assertTrue(all(result.ok for result in results), [r.errors for r in results])
+        self.assertEqual(LogEntry.objects.filter(patient=patient).count(), 3)
+        self.assertEqual(LabReport.objects.filter(patient=patient).count(), 2)
+        self.assertEqual(DocumentReadingLink.objects.filter(report__patient=patient).count(), 4)
+        shared = LogEntry.objects.get(patient=patient, blood_sugar=127)
+        self.assertEqual(shared.document_links.count(), 2)
+        self.assertEqual(shared.document_links.filter(created_by_report=True).count(), 1)

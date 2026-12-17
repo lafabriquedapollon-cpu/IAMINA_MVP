@@ -23,9 +23,9 @@ from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.db.models import F
 
-from diabetes.models import LabReport, LogEntry
+from diabetes.models import DocumentReadingLink, LabReport, LogEntry
 from diabetes.services.import_identity import (
-    imported_reading_exists,
+    normalize_import_glucose,
     make_import_client_uuid,
     normalize_import_timestamp,
 )
@@ -68,6 +68,7 @@ def persist(output: PulperOutput, patient: User, import_batch_id: str, *, report
             if reported_statistics_review_sha256 != expected_review:
                 return StoreResult(errors=["reported_statistics_review_required"])
         with transaction.atomic():
+            User.objects.select_for_update().get(pk=patient.pk)
             _persist(output, patient, import_batch_id, result)
             if result.errors:
                 transaction.set_rollback(True)
@@ -155,7 +156,12 @@ def _persist(
             continue
 
         canonical_ts = normalize_import_timestamp(ts)
-        if imported_reading_exists(patient, canonical_ts, reading.value_mgdl):
+        matches = _matching_imports(patient, canonical_ts, reading.value_mgdl)
+        if len(matches) > 1:
+            result.errors.append("document_reading_identity_ambiguous")
+            return
+        if matches:
+            _link_reading(report, matches[0], created=False)
             result.glucose_duplicates += 1
             continue
 
@@ -168,7 +174,7 @@ def _persist(
         try:
             # A savepoint isolates a concurrent unique-constraint collision.
             with transaction.atomic():
-                LogEntry.objects.create(
+                entry = LogEntry.objects.create(
                     patient=patient,
                     logged_at=canonical_ts,
                     blood_sugar=reading.value_mgdl,
@@ -176,10 +182,11 @@ def _persist(
                     source="import",
                     meal_type=reading.context or "",
                 )
-            result.glucose_readings_saved += 1
         except IntegrityError:
-            if not imported_reading_exists(patient, canonical_ts, reading.value_mgdl):
+            matches = _matching_imports(patient, canonical_ts, reading.value_mgdl)
+            if len(matches) != 1:
                 raise
+            _link_reading(report, matches[0], created=False)
             result.glucose_duplicates += 1
         except Exception as exc:
             logger.warning(
@@ -187,12 +194,31 @@ def _persist(
                 type(exc).__name__,
             )
             result.errors.append("Lecture glycémique ignorée lors de la sauvegarde.")
+        else:
+            _link_reading(report, entry, created=True)
+            result.glucose_readings_saved += 1
 
     if result.glucose_readings_saved:
         LabReport.objects.filter(pk=report.pk).update(
             glucose_readings_imported=F("glucose_readings_imported")
             + result.glucose_readings_saved
         )
+
+
+def _matching_imports(patient, timestamp, glucose):
+    """Resolve existing imported rows without ever matching manual/CGM entries."""
+    return list(LogEntry.objects.select_for_update().filter(
+        patient=patient, source="import", logged_at=timestamp,
+        blood_sugar=normalize_import_glucose(glucose),
+    ).order_by("pk")[:2])
+
+
+def _link_reading(report, entry, *, created):
+    if report.patient_id != entry.patient_id or entry.source != "import":
+        raise ValueError("document_reading_scope_invalid")
+    DocumentReadingLink.objects.get_or_create(
+        report=report, reading=entry, defaults={"created_by_report": created},
+    )
 
 
 def _make_uuid(
