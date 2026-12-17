@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -39,7 +39,7 @@ jobs:
           PY
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -q
   flutter-regression:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -74,7 +74,7 @@ jobs:
           flutter test --no-pub --reporter expanded
 
   pg16-security:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -178,7 +178,7 @@ jobs:
           python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
 
   d1-linux-storage:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -267,7 +267,7 @@ jobs:
   # One build per target, on Linux. Both browser engines verify the same bytes.
 
   d1-macos-storage:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -302,7 +302,7 @@ jobs:
   # reproduces them without substituting them for Safari-target evidence.
 
   d10-qualification:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     strategy:
       fail-fast: false
       matrix:
@@ -525,7 +525,7 @@ jobs:
           retention-days: 14
 
   d22-ergonomics:
-    if: ${{ github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     strategy:
       fail-fast: false
       matrix:
@@ -600,7 +600,7 @@ jobs:
 
   common-sha-gate:
     needs: [source, flutter-regression, pg16-security, d1-linux-storage, d1-macos-storage, d10-qualification, d22-ergonomics]
-    if: ${{ always() && github.event.before != 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -625,24 +625,25 @@ jobs:
   companion-accessibility-delta:
     # This one exact transition is NOT a new common-SHA certification.
     # Fail closed on any unexpected source, parent or changed path.
-    if: ${{ github.event.before == 'f1360d56ecd348de1f96e5f5a69f45731c530c30' }}
+    if: ${{ github.event.before == '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
           ref: ${{ github.sha }}
       - name: Attest exact delta and pinned Flutter
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = ae2718fb93095d262baae6aca777fc99b9997029
-          test "$(git rev-parse HEAD^^)" = f1360d56ecd348de1f96e5f5a69f45731c530c30
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
-          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/test/features/chat/companion_copy_selection_test.dart)"
-          git diff --exit-code f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD -- backend vercel.json frontend/vercel.json backend/vercel.json frontend/pubspec.yaml frontend/pubspec.lock
+          test "$(git rev-parse HEAD^)" = 4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce
+          test "$(git rev-parse HEAD^^)" = ae2718fb93095d262baae6aca777fc99b9997029
+          test "$(git rev-parse HEAD^^^)" = f1360d56ecd348de1f96e5f5a69f45731c530c30
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/l10n/app_localizations.dart frontend/lib/l10n/app_localizations_ar.dart frontend/lib/l10n/app_localizations_en.dart frontend/lib/l10n/app_localizations_fr.dart)"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/lib/l10n/app_localizations.dart frontend/lib/l10n/app_localizations_ar.dart frontend/lib/l10n/app_localizations_en.dart frontend/lib/l10n/app_localizations_fr.dart frontend/test/features/chat/companion_copy_selection_test.dart)"
+          git diff --exit-code f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD -- backend vercel.json frontend/vercel.json backend/vercel.json frontend/pubspec.yaml frontend/pubspec.lock 'frontend/lib/l10n/*.arb'
           echo "SOURCE_SHA=$GITHUB_SHA"
           echo "COMMON_SHA_GATE=NOT_RUN; historical proof 48769902637 retained only for applicable unchanged scope"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -654,6 +655,8 @@ jobs:
           set -euo pipefail
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
+          flutter gen-l10n
+          git diff --exit-code
           flutter analyze --no-pub --no-fatal-infos lib/features/companion/companion_conversation_screen.dart test/features/chat/companion_copy_selection_test.dart
           flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart
           git diff --exit-code
