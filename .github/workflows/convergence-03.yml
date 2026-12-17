@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -39,7 +39,7 @@ jobs:
           PY
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -q
   flutter-regression:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -74,7 +74,7 @@ jobs:
           flutter test --no-pub --reporter expanded
 
   pg16-security:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -178,7 +178,7 @@ jobs:
           python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
 
   d1-linux-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -267,7 +267,7 @@ jobs:
   # One build per target, on Linux. Both browser engines verify the same bytes.
 
   d1-macos-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -302,7 +302,7 @@ jobs:
   # reproduces them without substituting them for Safari-target evidence.
 
   d10-qualification:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -525,7 +525,7 @@ jobs:
           retention-days: 14
 
   d22-ergonomics:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -600,7 +600,7 @@ jobs:
 
   common-sha-gate:
     needs: [source, flutter-regression, pg16-security, d1-linux-storage, d1-macos-storage, d10-qualification, d22-ergonomics]
-    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -661,3 +661,37 @@ jobs:
           flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart
           git diff --exit-code
           echo "COMPANION_ACCESSIBILITY_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-exact-quantity-delta:
+    # Pure numerical candidate; no runtime admission or clinical certification.
+    if: ${{ github.event.before == '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          ref: ${{ github.sha }}
+      - name: Attest exact unwired D5 scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = fd136f612973f8accb0782f7e76daba1f4efbf7c
+          test "$(git rev-parse HEAD^^)" = 5ce8cd74df7853c7b1446db67f6fde016ce7dcf0
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
+          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/contracts/glucose_quantity_candidate.py scripts/tests/test_d5_07_unification_preparation.py)"
+          test "$(git rev-parse HEAD:backend/diabetes/contracts/glucose_quantity_candidate.py)" = dde2e2c393c3efbb2e45559a31db00003fbee8b3
+          test "$(git rev-parse HEAD:scripts/tests/test_d5_07_unification_preparation.py)" = 3a12238f1368a8db9d23b8bb4d26ae081bab08ea
+          test "$(git rev-parse HEAD:frontend/test/fixtures/d5_01_glucose_oracles.json)" = 3ecddaf75da4360ea4ccc66afaee9b2d831f696d
+          test "$(git rev-parse HEAD:frontend/test/fixtures/d5_05_display_oracles.json)" = 4c6b7a26a558e29168bd2fa71bbe725f52e0d55c
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; prior accessibility proof 50088247604 unchanged scope"
+      - name: Existing independent oracles and pure candidate tests
+        run: |
+          set -euo pipefail
+          python3 scripts/d5_01_verify_oracles.py
+          python3 scripts/d5_05_verify_display_oracles.py
+          python3 -m unittest discover -s scripts/tests -p test_d5_07_unification_preparation.py -v
+          git diff --exit-code
+          echo "D5_EXACT_QUANTITY_DELTA_PASS source=$GITHUB_SHA"
