@@ -34,7 +34,7 @@ void main() {
               '/summary',
               '/journal',
               '/importer',
-              '/profile',
+              '/settings',
             ])
               GoRoute(
                 path: route,
@@ -69,12 +69,13 @@ void main() {
       '/dashboard',
       '/journal',
       '/summary',
-      '/profile',
+      '/settings',
     ]) {
       expect(destination(route), findsOneWidget);
     }
     expect(destination('/importer'), findsNothing);
     expect(addDestination(), findsOneWidget);
+    expect(destination('/profile'), findsNothing);
   }
 
   void expectTouchTargets(WidgetTester tester) {
@@ -82,7 +83,7 @@ void main() {
       '/dashboard',
       '/journal',
       '/summary',
-      '/profile',
+      '/settings',
     ]) {
       final size = tester.getSize(destination(route));
       expect(size.width, greaterThanOrEqualTo(48));
@@ -110,7 +111,7 @@ void main() {
       Directionality.of(tester.element(destination('/dashboard'))),
       TextDirection.ltr,
     );
-    for (final label in const ['Accueil', 'Mesures', 'Rapports', 'Profil']) {
+    for (final label in const ['Accueil', 'Mesures', 'Rapports', 'Paramètres']) {
       expect(find.text(label), findsOneWidget);
       expect(semanticsContaining(label), findsWidgets);
     }
@@ -120,6 +121,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/journal');
     expectApprovedDestinations();
+
+    await tester.tap(destination('/settings'));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/settings');
 
     await tester.tap(addDestination());
     await tester.pumpAndSettle();
@@ -144,7 +149,7 @@ void main() {
       'الرئيسية',
       'القياسات',
       'التقارير',
-      'الملف الشخصي',
+      'الإعدادات',
     ]) {
       expect(find.text(label), findsOneWidget);
       expect(semanticsContaining(label), findsWidgets);
@@ -155,6 +160,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/summary');
     expectApprovedDestinations();
+    await tester.tap(destination('/settings'));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/settings');
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });

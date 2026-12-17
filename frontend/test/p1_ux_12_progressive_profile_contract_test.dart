@@ -26,7 +26,7 @@ void main() {
   );
 
   test(
-    'IAmina preferences are visible while medical and account details remain progressive',
+    'D7 app preferences are reachable and all six settings sections start collapsed',
     () {
       final source = _readProfileLibrary();
       final medical = source.indexOf('Widget _buildMedicalSection');
@@ -41,7 +41,16 @@ void main() {
         source,
         contains("key: const ValueKey('profile-iamina-section')"),
       );
-      expect(source, contains('initiallyExpanded: true'));
+      // D7 browser AFTER requires all six headers initially collapsed.
+      for (final name in ['medical', 'iamina', 'data', 'privacy',
+        'notifications', 'account']) {
+        final start = source.indexOf("key: const ValueKey('profile-$name-section')");
+        expect(start, greaterThanOrEqualTo(0), reason: name);
+        final end = source.indexOf('children:', start);
+        expect(end, greaterThan(start));
+        expect(source.substring(start, end),
+            contains('initiallyExpanded: false'), reason: name);
+      }
       expect(source, contains("context.push('/preferences')"));
       expect(source, contains('_hasPersistedProfile'));
       expect(source, contains('profileMedicalSectionHint'));
@@ -57,7 +66,16 @@ void main() {
     final block = source.substring(account, generic);
     expect(block, contains('dangerZone'));
     expect(block, contains('_confirmSignOut'));
-    expect(block, contains('_confirmWithdrawConsent'));
+    expect(block, isNot(contains('_confirmWithdrawConsent')));
+    final privacyStart = source.indexOf('Widget _buildPrivacySection');
+    final privacyEnd = source.indexOf('Widget _buildNotificationsSection');
+    expect(privacyStart, greaterThanOrEqualTo(0));
+    expect(privacyEnd, greaterThan(privacyStart));
+    final privacy = source.substring(privacyStart, privacyEnd);
+    expect(privacy, contains("ValueKey('profile-privacy-section')"));
+    expect(privacy, contains('_confirmWithdrawConsent(l10n)'));
+    expect(privacy, contains('consent.hasWithdrawalPending'));
+    expect(privacy, contains('Size.fromHeight(48)'));
     expect(block, contains('Size.fromHeight(48)'));
   });
 

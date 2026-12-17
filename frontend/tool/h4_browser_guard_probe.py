@@ -202,6 +202,89 @@ def render_local_fonts(engine, app, runtime, inventory, proof):
     return results
 
 
+def controlled_bootstrap(engine, bootstrap, executable_path=None):
+    """Actual controlling SW; witness rejects all nonfixture requests.
+
+    CI passes the same-run compiled app bootstrap. A local test may instead
+    pass a generated loader witness; do not call that a full Flutter test.
+    The inert worker deliberately forwards the exact received bootstrap.
+    This is not evidence of revocation of arbitrary cached legacy bytes.
+    """
+    assert b"IAMINA_CUTOVER_CONTROLLED_DOCUMENT_REFUSED" in bootstrap
+    hits = []
+    bodies = {
+        "/fixture": ("text/html", b"<!doctype html><title>SW fixture</title>"),
+        "/controlled": ("text/html", b'<!doctype html><script src="/bootstrap.js"></script>'),
+        "/bootstrap.js": ("application/javascript", bootstrap),
+        "/sw.js": ("application/javascript", b"self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));"),
+    }
+
+    class Witness(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path not in bodies:
+                self.send_error(403)
+                return
+            mime, body = bodies[self.path]
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Witness) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            allowed = {origin + path for path in bodies}
+            blocked, errors = [], []
+            options = {"headless": True}
+            if executable_path:
+                options["executable_path"] = executable_path
+            with sync_playwright() as pw:
+                browser = getattr(pw, engine).launch(**options)
+                try:
+                    context = browser.new_context(service_workers="allow")
+                    try:
+                        def route(r):
+                            if r.request.method == "GET" and r.request.url in allowed:
+                                r.continue_()
+                            else:
+                                blocked.append("unexpected_http")
+                                r.abort()
+                        context.route("**/*", route)
+                        attach_websocket_guard(context, blocked)
+                        page = context.new_page()
+                        assert page.goto(origin + "/fixture").status == 200
+                        assert page.evaluate("()=>navigator.serviceWorker.controller===null")
+                        page.evaluate("""async()=> {
+                          await navigator.serviceWorker.register('/sw.js');
+                          await navigator.serviceWorker.ready;
+                        }""")
+                        page.wait_for_function("()=>navigator.serviceWorker.controller!==null", timeout=15000)
+                        page.on("pageerror", lambda e: errors.append(str(e)))
+                        assert page.goto(origin + "/controlled").status == 200
+                        assert page.evaluate("()=>navigator.serviceWorker.controller!==null")
+                        assert page.evaluate("async()=> (await navigator.serviceWorker.getRegistrations()).length") == 1
+                        assert len(errors) == 1 and "IAMINA_CUTOVER_CONTROLLED_DOCUMENT_REFUSED" in errors[0], errors
+                        assert not blocked, blocked
+                    finally:
+                        context.close()
+                finally:
+                    browser.close()
+            assert set(hits) == set(bodies), hits
+            assert hits.count("/bootstrap.js") == 1 and hits.count("/controlled") == 1, hits
+            return {"controlled": True, "startupRefused": True, "registrationPreserved": True,
+                    "bootstrapSha256": hashlib.sha256(bootstrap).hexdigest(), "unexpectedRequests": 0}
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 def main():
     engine, app, runtime = sys.argv[1:]
     assert engine in ("chromium", "webkit")
@@ -212,6 +295,7 @@ def main():
     inventory = fonts(Path(app), Path(runtime))
     result = {"source": source, "engine": engine, "font_assets": inventory,
               "font_render": render_local_fonts(engine, Path(app), Path(runtime), inventory, proof),
+              "controlled_bootstrap": controlled_bootstrap(engine, (Path(app) / "flutter_bootstrap.js").read_bytes()),
               "websocket_negative": websocket_negative(engine),
               "egress": exercise_egress(engine), "result": "PASS",
               "scope": "synthetic harness; explicit browser decoder separate from spontaneous Flutter fallback; not universal network containment"}

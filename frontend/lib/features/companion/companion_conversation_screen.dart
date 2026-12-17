@@ -1079,7 +1079,16 @@ class _MessageBubble extends StatelessWidget {
             ),
             child: ExcludeSemantics(child: bubble),
           )
-        : bubble;
+        : isUser || isLocal
+            ? bubble
+            : Semantics(
+                key: const Key('companion-assistant-reply-semantics'),
+                container: true,
+                explicitChildNodes: true,
+                label: message.text,
+                // Preserve the selectable child's accessibility actions.
+                child: bubble,
+              );
 
     return Align(
       alignment: isUser

@@ -350,7 +350,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncOffline => 'Hors ligne · données conservées sur cet appareil';
 
   @override
-  String get syncLocalOnly => 'Pilote local · enregistré sur cet appareil, non synchronisé';
+  String get syncLocalOnly =>
+      'Pilote local · enregistré sur cet appareil, non synchronisé';
 
   @override
   String get syncFailed => 'Échec de synchronisation · appuyer pour réessayer';
@@ -645,11 +646,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get profileMedicalSection => 'Suivi médical';
 
   @override
-  String get profileIaminaSection => 'IAmina & préférences';
+  String get profileIaminaSection => 'Application';
 
   @override
-  String get profileIaminaSectionHint =>
-      'Langue, pays, ton et assistant de configuration';
+  String get profileIaminaSectionHint => 'Personnaliser votre expérience';
 
   @override
   String get profileAccountSection => 'Confidentialité & compte';

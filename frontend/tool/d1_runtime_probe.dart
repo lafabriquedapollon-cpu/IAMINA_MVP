@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 import 'd1_evidence_ui_candidate.dart';
+import 'd1_admitted_web_candidate.dart';
+import 'package:amina/features/navigation/d2_guest_entry.dart';
+import 'package:amina/features/navigation/d2_native_credential_fields.dart';
 import 'package:amina/features/dashboard/widgets/dashboard_trend_view.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:amina/core/theme/amina_visual_language.dart';
@@ -200,6 +203,12 @@ class _ProbeAuthenticator implements AppLockAuthenticator {
 // mock HTTP only, real PRF bridge and IndexedDB backend. No host composition.
 @JS('d1PrfRuntimeRun')
 external set _prfRuntimeFn(JSFunction value);
+@JS('d1MountAdmittedUi')
+external set _mountAdmittedUiFn(JSFunction value);
+@JS('d1InspectAdmittedForm')
+external set _inspectAdmittedFormFn(JSFunction value);
+@JS('d1MountIsolatedD2')
+external set _mountIsolatedD2Fn(JSFunction value);
 AuthService? _prfAuth;
 AppLockService? _prfLock;
 D1RuntimeAdmission? _prfAdmission;
@@ -249,6 +258,13 @@ Future<String> _prfRuntime(String action, String arg) async {
       final value=await _prfSession!.readEvidence(arg.isEmpty?_prfUuid:arg);
       return jsonEncode(value==null?null:{'value':value.originalRawValue,
         'unit':value.originalUnit!.ucumCode,'provenance':value.provenance.name});
+    }
+    if (action == 'display') {
+      final unit = GlucoseSourceUnit.fromExplicitUcumCode(arg);
+      if (unit == null) throw StateError('explicit display unit required');
+      final display = await _prfSession!.readDisplay(_prfUuid, unit);
+      return jsonEncode(display == null ? null : {
+        'text': display.numericText, 'unit': display.unit.ucumCode});
     }
     if (action == 'lock') {
       lock.lock();
@@ -1090,6 +1106,104 @@ class _H1TrendFixtureState extends State<_H1TrendFixture> {
 }
 
 void main() {
+  // Isolated probe only: observe the actual D2 form controllers, never
+  // populate them or expose their text. This code is not a product entrypoint.
+  final admittedRoot = GlobalKey();
+  _inspectAdmittedFormFn = ((JSString fixture) {
+    final owner = fixture.toDart;
+    if (owner != 'a' && owner != 'b') throw ArgumentError('synthetic fixture required');
+    final result = <String, Object?>{
+      'cancelPrimaryFocus': false,
+      'submitPrimaryFocus': false,
+      'emailPresent': false, 'emailLength': null, 'emailMatches': false,
+      'passwordPresent': false, 'passwordLength': null, 'passwordMatches': false,
+    };
+    void inspect(Element element) {
+      final widget = element.widget;
+      // FocusNode.debugLabel is stripped in release builds. Inspect the actual
+      // live node identity instead; do not infer focus from a debug string.
+      if (widget is IconButton && widget.key == const Key('d2-cancel')) {
+        result['cancelPrimaryFocus'] = widget.focusNode?.hasPrimaryFocus ?? false;
+      } else if (widget is FilledButton && widget.key == const Key('d2-submit')) {
+        result['submitPrimaryFocus'] = widget.focusNode?.hasPrimaryFocus ?? false;
+      }
+      if (widget is D2NativeCredentialFields) {
+        result['emailPresent'] = true;
+        result['emailLength'] = widget.email.text.length;
+        result['emailMatches'] = widget.email.text == '$owner@example.invalid';
+        result['passwordPresent'] = true;
+        result['passwordLength'] = widget.password.text.length;
+        result['passwordMatches'] = widget.password.text == 'synthetic';
+      } else if (widget is TextField) {
+        final key = widget.key;
+        final value = widget.controller?.text;
+        if (key == const Key('d2-email')) {
+          result['emailPresent'] = true;
+          result['emailLength'] = value?.length;
+          result['emailMatches'] = value == '$owner@example.invalid';
+        } else if (key == const Key('d2-password')) {
+          result['passwordPresent'] = true;
+          result['passwordLength'] = value?.length;
+          result['passwordMatches'] = value == 'synthetic';
+        }
+      }
+      element.visitChildren(inspect);
+    }
+    admittedRoot.currentContext?.visitChildElements(inspect);
+    return jsonEncode(result).toJS;
+  }).toJS;
+  _mountIsolatedD2Fn = ((JSBoolean arabic, JSBoolean native) {
+    // Standalone UI fixture: no AuthService, lock, admission or vault.
+    String? fixture;
+    final base = AminaVisualLanguage.harmonize(AminaTheme.light);
+    final family = arabic.toDart ? 'NotoSansArabic' : 'Inter';
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: base.copyWith(
+        textTheme: base.textTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
+        primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
+      ),
+      locale: Locale(arabic.toDart ? 'ar' : 'fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: StatefulBuilder(key: admittedRoot, builder: (context, setState) {
+        if (fixture != null) {
+          return Scaffold(body: Center(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('D2 fixture $fixture'),
+              TextButton(onPressed: () => setState(() => fixture = null),
+                child: const Text('D2 fixture logout')),
+            ],
+          )));
+        }
+        return D2GuestEntry(nativeWebFields: native.toDart, authenticate: (email, password, register) async {
+          if (register || password != 'synthetic' ||
+              !{'a@example.invalid','b@example.invalid'}.contains(email)) return false;
+          setState(() => fixture = email.substring(0,1));
+          return true;
+        });
+      }),
+    ));
+  }).toJS;
+  _mountAdmittedUiFn = ((JSBoolean arabic) {
+    final auth = _prfAuth!, lock = _prfLock!, admission = _prfAdmission!;
+    if (auth.boundNativeAccountId != null) throw StateError('fresh synthetic identity required');
+    final base = AminaVisualLanguage.harmonize(AminaTheme.light);
+    final family = arabic.toDart ? 'NotoSansArabic' : 'Inter';
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: base.copyWith(
+        textTheme: base.textTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
+        primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family, fontFamilyFallback: kOfflineFontFallbacks),
+      ),
+      locale: Locale(arabic.toDart ? 'ar' : 'fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: D1AdmittedWebCandidate(key: admittedRoot,
+          auth: auth, lock: lock, admission: admission),
+    ));
+  }).toJS;
   _prfRuntimeFn = ((JSString action, JSString arg) =>
     _prfRuntime(action.toDart,arg.toDart).then((v)=>v.toJS).toJS).toJS;
   // Synthetic-only diagnostic; no clinical data, no write authority.

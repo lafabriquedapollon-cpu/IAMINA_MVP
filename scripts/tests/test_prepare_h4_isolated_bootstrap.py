@@ -1,10 +1,12 @@
 """Contract tests for qualification-only bootstrap preparation."""
 from pathlib import Path
 import sys
+import subprocess
+import json
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from prepare_h4_isolated_bootstrap import ANCHOR, LOADER, MARKER, strip_startup
+from prepare_h4_isolated_bootstrap import ANCHOR, CONTROLLER_GATE, LOADER, MARKER, strip_startup
 
 
 class BootstrapTest(unittest.TestCase):
@@ -17,7 +19,33 @@ class BootstrapTest(unittest.TestCase):
 
     def test_preserve_prefix_remove_only_custom_suffix(self):
         self.assertEqual(strip_startup(self.compiled, self.source),
-                         self.prefix + MARKER + "\n")
+                         self.prefix.replace(LOADER, CONTROLLER_GATE + "\n" + LOADER) + MARKER + "\n")
+
+    def test_refuse_controlled_document_before_loader(self):
+        edited = strip_startup(self.compiled, self.source)
+        self.assertLess(edited.index(CONTROLLER_GATE), edited.index(LOADER))
+        # Execute the generated bootstrap with independent loader/network/storage
+        # counters. This is a logic test, not evidence of legacy revocation.
+        js = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const source = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+for (const [kind, expected] of [['none', 1], ['unavailable', 1], ['controlled', 0], ['getter-error', 0]]) {
+  let loads = 0, refused = false;
+  const navigator = kind === 'unavailable' ? {} : {serviceWorker: {controller: kind === 'controlled' ? {} : null}};
+  if (kind === 'getter-error') Object.defineProperty(navigator, 'serviceWorker', {get(){throw Error('inaccessible')}});
+  try {
+    vm.runInNewContext(source, {
+      navigator, URL, document: {baseURI: 'https://cutover.example.invalid/'},
+      _flutter: {loader: {load(){loads++}}},
+    });
+  } catch (e) { refused = true; if(kind==='controlled') assert.match(e.message, /IAMINA_CUTOVER_CONTROLLED_DOCUMENT_REFUSED/); }
+  assert.equal(loads, expected, kind);
+  assert.equal(refused, expected === 0, kind);
+}
+"""
+        subprocess.run(["node", "-e", js], input=json.dumps(edited),
+                       text=True, check=True, timeout=15)
 
     def test_reject_compiled_drift(self):
         with self.assertRaises(AssertionError):

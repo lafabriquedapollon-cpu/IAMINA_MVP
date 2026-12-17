@@ -1,0 +1,913 @@
+name: IAMINA CONV-03 isolated common SHA
+on:
+  push:
+    branches: [integration/d1-d5-d10-resolved]
+permissions:
+  contents: read
+concurrency:
+  group: convergence-03-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Exact candidate source and workflow-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code e9ab811cddbede9a897d3c854401d6fc7085ecc5 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          python3 - <<'PY'
+          import ast, subprocess
+          from pathlib import Path
+          paths = [*Path("backend").rglob("*.py"), *Path("scripts").rglob("*.py")]
+          assert len(paths) >= 900
+          for p in paths:
+              ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          assert not any(p and (Path(p).name.startswith(".env") or p.endswith((".pem", ".p12", ".pfx", ".sqlite", ".sqlite3"))) for p in tracked)
+          print("SOURCE_CONTRACT_PASS", len(paths))
+          PY
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py' -q
+  flutter-regression:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Attest source and pin SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code e9ab811cddbede9a897d3c854401d6fc7085ecc5 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: D5 independent Decimal oracles
+        run: |
+          set -euo pipefail
+          python3 scripts/d5_01_verify_oracles.py
+          python3 scripts/d5_05_verify_display_oracles.py
+      - name: Full Flutter static and VM regression
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub --no-fatal-infos
+          flutter test --no-pub --reporter expanded
+
+  pg16-security:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-r2-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Attest source
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing requirements and report resolved versions
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m pip freeze
+      - name: Guard isolated database and validate schema
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci'
+          test ! -e ../.env
+          python manage.py shell -c "from django.db import connection; assert connection.vendor == 'postgresql'; assert connection.settings_dict['HOST'] == '127.0.0.1'; assert connection.settings_dict['NAME'] == 'iamina_phase1_ci'; connection.ensure_connection(); assert 160000 <= connection.pg_version < 170000; print('R2_PG16_ISOLATED_PASS')"
+          python manage.py check
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+      - name: Targeted synthetic health regression
+        run: python -m pytest diabetes/tests/test_health_endpoint.py --tb=short -q
+      - name: Targeted synthetic PostgreSQL and egress regressions
+        run: |
+          python -m pytest --tb=short -q \
+            diabetes/tests/test_entries.py \
+            diabetes/tests/test_d7_profile_http_isolation.py \
+            core/tests/test_ai_egress_boundary_gate.py
+
+  # Fail-closed scope selection. Only draft, cumulative non-product changes
+  # may defer macOS; ready-for-review or explicit full qualification reruns it.
+      - name: D1 D3 D8 synthetic PostgreSQL regression
+        run: |
+          set -euo pipefail
+          python -m pytest -q core/tests/test_d3_feature_intents.py core/tests/test_d3_feature_intents_http.py core/tests/test_account_consent_identity_safety.py core/tests/test_d1_test_access.py core/tests/test_d2_notifications.py
+          IAMINA_D1_REAL_REDIS_CI=1 python -m pytest -v core/tests/test_d1_prf_authority_candidate.py core/tests/test_d1_http_quarantine.py core/tests/test_d1_vault_inventory.py core/tests/test_d1_session_proof.py core/tests/test_d1_session_http.py core/tests/test_d1_webauthn_verifier.py core/tests/test_d1_webauthn_identity.py core/tests/test_d1_account_birth.py core/tests/test_d1_provision_authority.py core/tests/test_d1_webauthn_http.py
+          python ../scripts/check_cutover_lab_schema.py
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium webkit
+          python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
+
+  d1-linux-storage:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-phase1-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Attest exact source and isolated phase branch
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+      - name: D1 candidate archive cryptographic regression
+        run: |
+          node --test frontend/tool/d1_archive_candidate.test.mjs
+          node --test frontend/test_node/w01_proxy.test.js
+          node --test frontend/tool/d1_checkpoint_crypto.test.mjs frontend/tool/d1_clinical_session_candidate.test.mjs
+          node --test frontend/tool/d1_prf_possession_candidate.test.mjs
+          node --test frontend/tool/d1_patient_journal_codec.test.mjs
+      - name: D1 real browser encrypted archive restart and SQLite integrity
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          # Official Playwright image: browser binaries + OS dependencies,
+          # pinned to the 1.55.0 registry manifest, never apt on the runner.
+          image='mcr.microsoft.com/playwright/python@sha256:640d578aae63cfb632461d1b0aecb01414e4e020864ac3dd45a868dc0eff3078'
+          timeout 300s docker pull --platform linux/amd64 "$image"
+          docker image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}'
+          timeout 600s docker run --rm --init --ipc=host --platform linux/amd64 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/work,readonly" \
+            --workdir /work --env EXPECTED_SHA --env PYTHONDONTWRITEBYTECODE=1 \
+            --entrypoint /bin/bash "$image" -c '
+              set -euo pipefail
+              python -m pip install --disable-pip-version-check --timeout 30 --retries 2 playwright==1.55.0
+              python -c "import importlib.metadata as m; assert m.version(\"playwright\") == \"1.55.0\""
+              python frontend/tool/d1_opfs_capability_probe.py
+              archive_status=0
+              portable_status=0
+              D1_LINUX_CAPABILITY_GATE=1 python frontend/tool/d1_archive_browser_probe.py || archive_status=$?
+              python frontend/tool/d1_portable_browser_probe.py || portable_status=$?
+              echo "D1_TRANSPORT_STATUS opfs_idb=$archive_status portable=$portable_status"
+              test "$archive_status" -eq 0
+              test "$portable_status" -eq 0
+                  D1_PRF_ENGINE=chromium python frontend/tool/d1_prf_counter_browser_probe.py
+              '
+
+
+  # One build per target, on Linux. Both browser engines verify the same bytes.
+
+  d1-macos-storage:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest macOS source and browser environment
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          sw_vers
+          python -m venv "$RUNNER_TEMP/d1-macos-venv"
+          "$RUNNER_TEMP/d1-macos-venv/bin/python" -m pip install playwright==1.55.0
+          "$RUNNER_TEMP/d1-macos-venv/bin/python" -m playwright install chromium webkit
+      - name: Probe OPFS capability and verify encrypted archive restart
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/d1-macos-venv/bin/python" frontend/tool/d1_opfs_capability_probe.py
+          "$RUNNER_TEMP/d1-macos-venv/bin/python" frontend/tool/d1_archive_browser_probe.py
+          D1_PRF_ENGINE=webkit "$RUNNER_TEMP/d1-macos-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
+
+  # Web-only qualification: this runner is needed for the reference WebKit
+  # browser engine, not a native macOS application or separate product target.
+  # Linux WebKit port failures remain recorded; explicit diagnostic-all mode
+  # reproduces them without substituting them for Safari-target evidence.
+
+  d10-qualification:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Independent gates so a keyboard or engine failure does not hide
+        # other evidence. WebKit covers pre-admission only.
+        include:
+          - gate: actual-local-chromium
+            case: fr-390x844-keyboard-habits
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '1'
+            habits: '1'
+            keyboard: '1'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-390x844-country-keyboard
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '1'
+          - gate: actual-local-webkit
+            case: fr-390x844-webkit-pre-admission
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: webkit
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-768x1024-polish
+            lang: fr
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: fr-1440x1000-polish
+            lang: fr
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-390x844-polish
+            lang: en
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-768x1024-polish
+            lang: en
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: en-1440x1000-polish
+            lang: en
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-390x844-polish
+            lang: ar
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-768x1024-polish
+            lang: ar
+            width: '768'
+            height: '1024'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: actual-local-chromium
+            case: ar-1440x1000-polish
+            lang: ar
+            width: '1440'
+            height: '1000'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+          - gate: component-risks
+            case: polish-component-risks
+            lang: fr
+            width: '390'
+            height: '844'
+            engine: chromium
+            lifecycle: '0'
+            habits: '0'
+            keyboard: '0'
+            country_keyboard: '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      D10_LIFECYCLE: ${{ matrix.lifecycle }}
+      D10_HABITS: ${{ matrix.habits }}
+      D10_ENGINE: ${{ matrix.engine }}
+      D10_KEYBOARD: ${{ matrix.keyboard }}
+      D10_COUNTRY_KEYBOARD: ${{ matrix.country_keyboard }}
+      D10_LANG: ${{ matrix.lang }}
+      D10_WIDTH: ${{ matrix.width }}
+      D10_HEIGHT: ${{ matrix.height }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest isolated B2-B2-C1 diff and pin Flutter
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d10-b2-actual-proof"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code e9ab811cddbede9a897d3c854401d6fc7085ecc5 "$EXPECTED_SHA" -- . ':!.github/workflows/convergence-03.yml'
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          python3 -m py_compile frontend/tool/d10_b2_actual_app_probe.py
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.pub-cache/hosted/pub.dev
+          key: iamina-pub-v1-${{ runner.os }}-${{ runner.arch }}-cc0734ac716fbb8b90f3f9db8020958b1553afa7-${{ hashFiles('frontend/pubspec.lock') }}
+      - name: Prepare exact dependencies
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+      - name: Targeted component risk reproduction
+        if: matrix.gate == 'component-risks'
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub lib/features/journal/widgets/meal_capture_panel.dart lib/services/consent_service.dart lib/features/dashboard/widgets/add_log_sheet.dart test/features/d10_b2_risk_regression_test.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/analyze.log"
+          flutter test --no-pub --reporter expanded test/features/d10_b2_risk_regression_test.dart test/features/meal_capture_panel_test.dart test/services/consent_service_test.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/risk-tests.log"
+          flutter analyze --no-pub lib/features/navigation/main_shell.dart lib/features/journal/edit_log_screen.dart lib/features/journal/widgets/post_save_receipt.dart test/features/d10_c_polish_test.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/polish-analyze.log"
+          flutter test --no-pub --reporter expanded test/features/d10_c_polish_test.dart test/features/journal/d17_post_save_receipt_info_test.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/polish-tests.log"
+      - name: Compile real application entrypoint with read-only observation
+        if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub test/tool/d10_b2/actual_app_observer.dart | tee "$RUNNER_TEMP/d10-b2-actual-proof/analyze.log"
+          flutter build web --release --no-pub --no-web-resources-cdn \
+            --dart-define=IAMINA_OFFLINE_DEMO=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false \
+            --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=false \
+            --dart-define=ENABLE_FIREBASE_MIGRATION=false \
+            --dart-define=IAMINA_AUDIT_ACCESS=false \
+            --dart-define=IAMINA_D1_CUTOVER_CANDIDATE=false \
+            --dart-define=API_BASE_URL=http://127.0.0.1:9 \
+            --target=test/tool/d10_b2/actual_app_observer.dart \
+            --output="$RUNNER_TEMP/d10-b2-actual-web" | tee "$RUNNER_TEMP/d10-b2-actual-proof/build.log"
+          test -s "$RUNNER_TEMP/d10-b2-actual-web/iamina_app_lock.js"
+          test -s "$RUNNER_TEMP/d10-b2-actual-web/drift_worker.js"
+          test -s "$RUNNER_TEMP/d10-b2-actual-web/sqlite3.wasm"
+          git diff --exit-code -- pubspec.lock
+      - name: Stage attested local fonts and browser
+        if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
+        run: |
+          set -euo pipefail
+          ln -s "$RUNNER_TEMP/d10-b2-actual-web" "$RUNNER_TEMP/d9-a-web"
+          ln -s "$RUNNER_TEMP/d10-b2-actual-proof" "$RUNNER_TEMP/d9-a-proof"
+          python3 frontend/tool/d9_b_prepare_fonts.py
+          python3 -m venv "$RUNNER_TEMP/d10-b2-venv"
+          "$RUNNER_TEMP/d10-b2-venv/bin/python" -m pip install playwright==1.55.0
+          "$RUNNER_TEMP/d10-b2-venv/bin/python" -m playwright install --with-deps "$D10_ENGINE"
+      - name: Real app local enrollment and meal capture
+        if: matrix.gate == 'actual-local-chromium' || matrix.gate == 'actual-local-webkit'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/d10-b2-venv/bin/python" frontend/tool/d10_b2_actual_app_probe.py
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d10-b2-c2-${{ matrix.case }}-${{ github.sha }}
+          path: ${{ runner.temp }}/d10-b2-actual-proof/
+          if-no-files-found: warn
+          retention-days: 14
+
+  d22-ergonomics:
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            runner: ubuntu-24.04
+          - engine: webkit
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      EXPECTED_SHA: ${{ github.sha }}
+      D4_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Attest source and pin Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git merge-base --is-ancestor 17ce5ba5af2c1b08d7d2001ec863ea63de443169 "$EXPECTED_SHA"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build same full-page synthetic harness before and after
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter gen-l10n
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d22-after"
+          file=lib/features/dashboard/widgets/glucose_half_dial_input.dart
+          before=17ce5ba5af2c1b08d7d2001ec863ea63de443169
+          test "$(git rev-parse "$before:frontend/$file")" = 6394deda2c158dbff2dddba1d68a2a4e749459df
+          trap 'git restore --source="$EXPECTED_SHA" -- "$file"' EXIT
+          git show "$before:frontend/$file" > "$file"
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d4_ac_browser_probe.dart --output="$RUNNER_TEMP/d22-before"
+          git restore --source="$EXPECTED_SHA" -- "$file"
+          trap - EXIT
+          git diff --exit-code -- "$file" pubspec.lock
+      - name: Install pinned browser harness
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/d22-venv"
+          "$RUNNER_TEMP/d22-venv/bin/python" -m pip install playwright==1.55.0 Pillow==11.3.0
+          if [[ "$D4_ENGINE" = chromium ]]; then
+            "$RUNNER_TEMP/d22-venv/bin/python" -m playwright install --with-deps chromium
+          else
+            "$RUNNER_TEMP/d22-venv/bin/python" -m playwright install webkit
+          fi
+      - name: Verify exact input, touch, steppers and paired captures
+        env:
+          D22_BEFORE_WEB: ${{ runner.temp }}/d22-before
+          D22_AFTER_WEB: ${{ runner.temp }}/d22-after
+        run: |
+          "$RUNNER_TEMP/d22-venv/bin/python" frontend/tool/d22_ergonomics_probe.py
+      - name: Preserve D22 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d22-erg-${{ matrix.engine }}-${{ github.sha }}
+          path: ${{ runner.temp }}/d22-erg-proof/
+          if-no-files-found: error
+          retention-days: 14
+
+  common-sha-gate:
+    needs: [source, flutter-regression, pg16-security, d1-linux-storage, d1-macos-storage, d10-qualification, d22-ergonomics]
+    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SOURCE: ${{ needs.source.result }}
+      FLUTTER: ${{ needs.flutter-regression.result }}
+      PG16: ${{ needs.pg16-security.result }}
+      D1_LINUX: ${{ needs.d1-linux-storage.result }}
+      D1_MACOS: ${{ needs.d1-macos-storage.result }}
+      D10: ${{ needs.d10-qualification.result }}
+      D22: ${{ needs.d22-ergonomics.result }}
+      EXPECTED_SHA: ${{ github.sha }}
+    steps:
+      - name: All scheduled common SHA jobs must succeed
+        run: |
+          set -euo pipefail
+          for gate in SOURCE FLUTTER PG16 D1_LINUX D1_MACOS D10 D22; do
+            echo "$gate=${!gate}"
+            test "${!gate}" = success
+          done
+          echo "CONV03_INITIAL_REGRESSION_PASS source=$EXPECTED_SHA"
+
+  companion-accessibility-delta:
+    # This one exact transition is NOT a new common-SHA certification.
+    # Fail closed on any unexpected source, parent or changed path.
+    if: ${{ github.event.before == '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+          ref: ${{ github.sha }}
+      - name: Attest exact delta and pinned Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce
+          test "$(git rev-parse HEAD^^)" = ae2718fb93095d262baae6aca777fc99b9997029
+          test "$(git rev-parse HEAD^^^)" = f1360d56ecd348de1f96e5f5a69f45731c530c30
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/l10n/app_localizations.dart frontend/lib/l10n/app_localizations_ar.dart frontend/lib/l10n/app_localizations_en.dart frontend/lib/l10n/app_localizations_fr.dart)"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/lib/l10n/app_localizations.dart frontend/lib/l10n/app_localizations_ar.dart frontend/lib/l10n/app_localizations_en.dart frontend/lib/l10n/app_localizations_fr.dart frontend/test/features/chat/companion_copy_selection_test.dart)"
+          git diff --exit-code f1360d56ecd348de1f96e5f5a69f45731c530c30 HEAD -- backend vercel.json frontend/vercel.json backend/vercel.json frontend/pubspec.yaml frontend/pubspec.lock 'frontend/lib/l10n/*.arb'
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; historical proof 48769902637 retained only for applicable unchanged scope"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Focused semantics, explicit copy and urgency regression
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter gen-l10n
+          git diff --exit-code
+          flutter analyze --no-pub --no-fatal-infos lib/features/companion/companion_conversation_screen.dart test/features/chat/companion_copy_selection_test.dart
+          flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart
+          git diff --exit-code
+          echo "COMPANION_ACCESSIBILITY_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-exact-quantity-delta:
+    # Pure numerical candidate; no runtime admission or clinical certification.
+    if: ${{ github.event.before == '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          ref: ${{ github.sha }}
+      - name: Attest exact unwired D5 scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = fd136f612973f8accb0782f7e76daba1f4efbf7c
+          test "$(git rev-parse HEAD^^)" = 5ce8cd74df7853c7b1446db67f6fde016ce7dcf0
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
+          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/contracts/glucose_quantity_candidate.py scripts/tests/test_d5_07_unification_preparation.py)"
+          test "$(git rev-parse HEAD:backend/diabetes/contracts/glucose_quantity_candidate.py)" = dde2e2c393c3efbb2e45559a31db00003fbee8b3
+          test "$(git rev-parse HEAD:scripts/tests/test_d5_07_unification_preparation.py)" = 3a12238f1368a8db9d23b8bb4d26ae081bab08ea
+          test "$(git rev-parse HEAD:frontend/test/fixtures/d5_01_glucose_oracles.json)" = 3ecddaf75da4360ea4ccc66afaee9b2d831f696d
+          test "$(git rev-parse HEAD:frontend/test/fixtures/d5_05_display_oracles.json)" = 4c6b7a26a558e29168bd2fa71bbe725f52e0d55c
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; prior accessibility proof 50088247604 unchanged scope"
+      - name: Existing independent oracles and pure candidate tests
+        run: |
+          set -euo pipefail
+          python3 scripts/d5_01_verify_oracles.py
+          python3 scripts/d5_05_verify_display_oracles.py
+          python3 -m unittest discover -s scripts/tests -p test_d5_07_unification_preparation.py -v
+          git diff --exit-code
+          echo "D5_EXACT_QUANTITY_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-boundary-codec-delta:
+    # Numeric fixture partition and existing codec only; no persistence or admission.
+    if: ${{ github.event.before == 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+          ref: ${{ github.sha }}
+      - name: Attest exact isolated scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = cae6d9c270d95f9f28420effdf2a96a71f25cf4f
+          test "$(git rev-parse HEAD^^)" = ef05022c370c01585f03d4501e969c30a648fc74
+          test "$(git rev-parse HEAD^^^)" = f0d81d5050f014c56ed6c4cff41c531c253df082
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart frontend/test/fixtures/d5_11_boundaries_fixture.dart scripts/d5_11_verify_boundary_codec.py)"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/contracts/glucose_boundary_candidate.py frontend/lib/core/domain/glucose_boundary_candidate.dart frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart frontend/test/fixtures/d5_11_boundaries.json frontend/test/fixtures/d5_11_boundaries_fixture.dart scripts/d5_11_verify_boundary_codec.py)"
+          test "$(git rev-parse HEAD:frontend/test/fixtures/d5_11_boundaries.json)" = 7540a3ca513913dca9491c6d884088f2678d9bb3
+          test "$(git rev-parse HEAD:frontend/lib/core/domain/glucose_quantity_storage_envelope.dart)" = 12f326dac032fa56a29e85dc34455e2fd1781fed
+          test "$(git rev-parse HEAD:backend/diabetes/contracts/glucose_quantity_candidate.py)" = dde2e2c393c3efbb2e45559a31db00003fbee8b3
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; no persistence or clinical authority"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Python exact partition and bounded v1 predicate
+        run: |
+          set -euo pipefail
+          python -m pip install 'Django>=5.1'
+          python -m django --version
+          PYTHONPATH=backend python scripts/d5_11_verify_boundary_codec.py
+      - name: Pin Flutter
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Dart VM and Chrome real codec and boundary parity
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+          git diff --exit-code
+          flutter test --no-pub --reporter expanded test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          flutter test --no-pub --platform chrome --reporter expanded test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          git diff --exit-code
+          echo "D5_BOUNDARY_CODEC_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-storage-read-delta:
+    # Candidate DDL and records on ephemeral PG16 only; no runtime admission.
+    if: ${{ github.event.before == '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d5_12_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d5_12_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: d5-ci-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      IAMINA_D1_HTTP_MODE: quarantine
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+          ref: ${{ github.sha }}
+      - name: Attest exact storage-only scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 4aff7464363e348b29e4e0403a18c822fb9e8a23
+          test "$(git rev-parse HEAD^^)" = c3a46eff5a6bb437ad3386f498aff0659e05d994
+          test "$(git rev-parse HEAD^^^)" = 556a6b0aa743549f92fb558668f47002924c0c52
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_isolation.py backend/diabetes/services/d5_dev_snapshot.py scripts/d5_12_verify_isolated_storage.py)"
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci'
+          test "$IAMINA_D1_HTTP_MODE" = quarantine
+          test -z "${VERCEL:-}"
+          test ! -e .env && test ! -e backend/.env
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; migration candidate deliberately CI-only"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing backend requirements
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Prove pre-DDL refusal then apply isolated candidate
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python manage.py shell -c "from django.db import connection; from diabetes.services.d5_dev_isolation import require_isolated_dev; require_isolated_dev(connection)"
+          python manage.py migrate diabetes 0035 --noinput
+          python - <<'PY'
+          import django
+          django.setup()
+          from unittest.mock import patch
+          import os
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
+          from diabetes.services.d5_dev_isolation import require_isolated_dev
+          require_isolated_dev(connection)
+          target = [('diabetes', '0036_d5_exact_glucose_candidate')]
+          def column():
+              with connection.cursor() as cur:
+                  return {c.name for c in connection.introspection.get_table_description(cur, 'diabetes_logentry')}
+          before = column()
+          assert 'glucose_quantity_evidence' not in before
+          with patch.dict(os.environ, {'VERCEL': '1'}):
+              try:
+                  MigrationExecutor(connection).migrate(target)
+              except RuntimeError as exc:
+                  assert 'isolated DEV required' in str(exc)
+              else:
+                  raise AssertionError('migration guard did not refuse')
+          assert column() == before
+          assert ('diabetes', '0036_d5_exact_glucose_candidate') not in MigrationExecutor(connection).loader.applied_migrations
+          print('D5_PRE_DDL_REFUSAL_PASS')
+          PY
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+          python manage.py check
+      - name: Synthetic exact writes and owner-scoped reads
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python ../scripts/d5_12_verify_isolated_storage.py
+          git diff --exit-code
+          echo "D5_STORAGE_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-confirmation-candidate-delta:
+    # Pure draft/envelope contract only. No vault or admission changes.
+    if: ${{ github.event.before == 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          ref: ${{ github.sha }}
+      - name: Attest pure confirmation scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 0ceac148ba8a8a2ee36b20a3d028e4da87c78f31
+          test "$(git rev-parse HEAD^^)" = eaa3458cb816e72722791ba3b4c8c065cc4d3388
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
+          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/core/domain/d5_glucose_confirmation_candidate.dart frontend/test/core/domain/d5_glucose_confirmation_candidate_test.dart)"
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; UI/vault admission remains HOLD"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Pure explicit confirmation on VM and Chrome
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+          git diff --exit-code
+          flutter analyze --no-pub --no-fatal-infos lib/core/domain/d5_glucose_confirmation_candidate.dart test/core/domain/d5_glucose_confirmation_candidate_test.dart
+          flutter test --no-pub --reporter expanded test/core/domain/d5_glucose_confirmation_candidate_test.dart test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          flutter test --no-pub --platform chrome --reporter expanded test/core/domain/d5_glucose_confirmation_candidate_test.dart test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          git diff --exit-code
+          echo "D5_CONFIRMATION_CANDIDATE_PASS source=$GITHUB_SHA"

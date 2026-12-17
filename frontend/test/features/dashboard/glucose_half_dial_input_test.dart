@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:amina/features/dashboard/widgets/glucose_half_dial_input.dart';
 import 'package:flutter/material.dart';
+import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -128,10 +129,24 @@ void main() {
         expect(find.byKey(const Key('glucose-half-dial-guide-note')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // UX3: no plus or minus controls remain. The center input and arc
-        // are the only primary entry surfaces.
-        expect(find.byKey(const Key('glucose-half-dial-plus')), findsNothing);
-        expect(find.byKey(const Key('glucose-half-dial-minus')), findsNothing);
+        // D22-ERG: precise steps outside the arc. The number stays above it.
+        final plus = find.byKey(const Key('glucose-half-dial-plus'));
+        final minus = find.byKey(const Key('glucose-half-dial-minus'));
+        expect(plus, findsOneWidget);
+        expect(minus, findsOneWidget);
+        for (final control in [plus, minus]) {
+          expect(tester.getSize(control).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
+        }
+        expect(tester.getRect(find.byKey(const Key('glucose-input'))).bottom,
+            lessThan(tester.getRect(find.byKey(const Key('glucose-half-dial-arc'))).top));
+        await tester.tap(plus);
+        await tester.pump();
+        expect(mgdl, 141);
+        expect(controller.text, '141');
+        await tester.tap(minus);
+        await tester.pump();
+        expect(mgdl, 140);
         expect(find.byKey(const Key('glucose-half-dial-slider')), findsNothing);
 
         await tester.tap(find.byKey(const Key('glucose-half-dial-unit-toggle')));
@@ -139,6 +154,14 @@ void main() {
         expect(unit, 'mmol/L');
         expect(controller.text, '7.8');
         expect(mgdl, 140);
+        await tester.tap(plus);
+        await tester.pump();
+        expect(mgdl, closeTo(141.8, 1e-8));
+        expect(controller.text, '7.9');
+        await tester.tap(minus);
+        await tester.pump();
+        expect(mgdl, closeTo(140, 1e-8));
+        expect(controller.text, '7.8');
 
         await tester.tap(find.byKey(const Key('glucose-half-dial-unit-toggle')));
         await tester.pump();
@@ -146,7 +169,7 @@ void main() {
         expect(controller.text, '140');
         expect(mgdl, 140);
 
-        // Precision keyboard remains directly inside the colored semicircle.
+        // Precision keyboard remains directly above the colored semicircle.
         await tester.enterText(find.byKey(const Key('glucose-input')), '135');
         await tester.pump();
         expect(controller.text, '135');
@@ -181,9 +204,64 @@ void main() {
         await tester.pump();
         expect(controller.text, '123');
         expect(mgdl, 123);
+        for (final input in ['', '0', '39', '321']) {
+          await tester.enterText(find.byKey(const Key('glucose-input')), input);
+          await tester.pump();
+          expect(tester.widget<IconButton>(plus).onPressed, isNull);
+          expect(tester.widget<IconButton>(minus).onPressed, isNull);
+          expect(controller.text, input);
+        }
+        await tester.enterText(find.byKey(const Key('glucose-input')), '40');
+        await tester.pump();
+        expect(tester.widget<IconButton>(minus).onPressed, isNull);
+        expect(tester.widget<IconButton>(plus).onPressed, isNotNull);
+        await tester.enterText(find.byKey(const Key('glucose-input')), '320');
+        await tester.pump();
+        expect(tester.widget<IconButton>(plus).onPressed, isNull);
+        expect(tester.widget<IconButton>(minus).onPressed, isNotNull);
         expect(tester.takeException(), isNull);
       },
     );
+  }
+
+  for (final lang in ['fr', 'ar']) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('D22 physical guides follow the track in $lang at $scale',
+          (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = TextEditingController(text: '126');
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(MaterialApp(
+          locale: Locale(lang),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: Scaffold(body: SingleChildScrollView(
+            child: GlucoseHalfDialInput(
+              controller: controller, unit: 'mg/dL', valueMgdl: 126,
+              onTextChanged: (_) {}, onValueSelected: (_) {}, onToggleUnit: () {},
+            ),
+          )),
+        ));
+        await tester.pumpAndSettle();
+        final low = find.byKey(const Key('glucose-half-dial-low-guide'));
+        final high = find.byKey(const Key('glucose-half-dial-high-guide'));
+        final arc = tester.getRect(find.byKey(const Key('glucose-half-dial-arc')));
+        expect(tester.widget<Text>(low).data, '70 mg/dL');
+        expect(tester.widget<Text>(high).data, '180 mg/dL');
+        expect(tester.widget<Text>(low).textDirection, TextDirection.ltr);
+        expect(tester.widget<Text>(high).textDirection, TextDirection.ltr);
+        expect(tester.getRect(low).right, lessThanOrEqualTo(arc.center.dx));
+        expect(tester.getRect(high).left, greaterThanOrEqualTo(arc.center.dx));
+        expect(tester.takeException(), isNull);
+      });
+    }
   }
 
   testWidgets('iPhone vertical swipe on arc edits value WITHOUT scrolling page',
@@ -242,6 +320,14 @@ void main() {
     expect(reading, isNot(140));
     expect(double.parse(controller.text), reading);
 
+    // The empty interior must not change the reading or claim scrolling.
+    final beforeInterior = reading;
+    await tester.dragFrom(center - const Offset(0, 20), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(reading, beforeInterior);
+    expect(page.position.pixels, greaterThan(30));
+    page.position.jumpTo(0);
+    await tester.pump();
     // Scrolling from OUTSIDE the dial must still work normally.
     await tester.drag(
         find.byKey(const Key('d22-outside-dial')),

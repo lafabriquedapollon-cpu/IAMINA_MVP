@@ -110,11 +110,19 @@ void requireUnlockedPatientSyncTransport(
 }
 
 /// Patient-controlled consent is not clinical data synchronization.
-/// Only the exact versioned-consent endpoint may pass the Pilot A gate.
+/// Only account control endpoints may pass the Pilot A gate.
 /// Authentication epoch and app-lock checks still apply independently.
-void requirePilotClinicalTransport(Uri url, bool Function()? allowed) {
+void requirePilotClinicalTransport(Uri url, bool Function()? allowed, {String? method}) {
   final path = url.path;
   final isConsentControl = path == '/api/v1/account/consent';
+  // D3 preferences are account controls, not clinical sync or AI activation.
+  // Restrict the exception to the exact GET and three PUT operations.
+  const d3Path = '/api/v1/account/ai-feature-intents';
+  final isD3PreferenceControl =
+      (method == 'GET' && path == d3Path) ||
+      (method == 'PUT' && const [
+        '$d3Path/photo', '$d3Path/companion', '$d3Path/habits',
+      ].contains(path));
   // D2 is account-owned, code-only and non-clinical. It may use the patient
   // account control plane, but still requires authenticated epoch and unlock.
   final isD2AccountNotifications = path == '/api/v1/account/notifications' ||
@@ -123,7 +131,8 @@ void requirePilotClinicalTransport(Uri url, bool Function()? allowed) {
       path.startsWith('/api/v1/') &&
       !path.startsWith('/api/v1/auth/') &&
       !isConsentControl &&
-      !isD2AccountNotifications) {
+      !isD2AccountNotifications &&
+      !isD3PreferenceControl) {
     throw StateError('Clinical transport disabled: local-only pilot');
   }
 }
@@ -141,9 +150,11 @@ class AuthInterceptor implements Interceptor {
   FutureOr<Response<BodyType>> intercept<BodyType>(
     Chain<BodyType> chain,
   ) async {
-    requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport);
+    requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport,
+        method: chain.request.method);
     final token = await readForStableAuthEpoch(authService.getIdToken);
-    requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport);
+    requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport,
+        method: chain.request.method);
     // This executes AFTER any async credential lookup and immediately before
     // the Chopper chain is allowed to dispatch the medical request.
     requireUnlockedPatientSyncTransport(
@@ -191,7 +202,8 @@ class RetryInterceptor implements Interceptor {
     Chain<BodyType> chain,
   ) async {
     final epoch = AuthEpoch.value;
-    requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport);
+    requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport,
+        method: chain.request.method);
     requireUnlockedPatientSyncTransport(
       chain.request.url, canUsePatientSyncTransport,
     );
@@ -209,7 +221,8 @@ class RetryInterceptor implements Interceptor {
           'Bearer $newToken',
           override: true,
         );
-        requirePilotClinicalTransport(retryRequest.url, canUseClinicalTransport);
+        requirePilotClinicalTransport(retryRequest.url, canUseClinicalTransport,
+            method: retryRequest.method);
         requireUnlockedPatientSyncTransport(
           retryRequest.url, canUsePatientSyncTransport,
         );
@@ -224,7 +237,8 @@ class RetryInterceptor implements Interceptor {
     while (_isServerError(response.statusCode) && attempt < _maxRetries) {
       await Future.delayed(Duration(seconds: 1 << attempt));
       requireCurrentAuthEpoch(epoch);
-      requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport);
+      requirePilotClinicalTransport(chain.request.url, canUseClinicalTransport,
+        method: chain.request.method);
       requireUnlockedPatientSyncTransport(
         chain.request.url, canUsePatientSyncTransport,
       );

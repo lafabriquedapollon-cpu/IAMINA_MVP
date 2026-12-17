@@ -8,6 +8,32 @@ import 'package:mocktail/mocktail.dart';
 class _Auth extends Mock implements AuthService {}
 
 void main() {
+  test('D3 exact account controls do not open clinical transport', () {
+    const root = '/api/v1/account/ai-feature-intents';
+    for (final entry in [
+      ('GET', root),
+      for (final feature in ['photo', 'companion', 'habits'])
+        ('PUT', '$root/$feature'),
+    ]) {
+      final uri = Uri.parse(entry.$2);
+      expect(() => requirePilotClinicalTransport(uri, () => false,
+          method: entry.$1), returnsNormally);
+      expect(() => requireUnlockedPatientSyncTransport(uri, () => false),
+          throwsStateError);
+    }
+    for (final entry in [
+      ('PUT', root), ('POST', root), ('DELETE', root),
+      ('GET', '$root/photo'), ('PUT', '$root/unknown'),
+      ('PUT', '$root/photo/extra'), ('GET', '$root/'),
+      ('GET', '/api/v1/logs'), ('POST', '/api/v1/ai/chat'),
+    ]) {
+      expect(() => requirePilotClinicalTransport(Uri.parse(entry.$2),
+          () => false, method: entry.$1), throwsStateError);
+    }
+    expect(() => requirePilotClinicalTransport(Uri.parse(root), () => false),
+        throwsStateError);
+  });
+
   test('Pilot A defaults to local only and preserves synthetic data in memory',
       () async {
     final auth = _Auth();

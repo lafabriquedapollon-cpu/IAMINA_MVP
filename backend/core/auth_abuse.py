@@ -23,6 +23,8 @@ class RateLimitRule:
 
 
 _DEFAULT_RULES = {
+    "d1_probe_ip": RateLimitRule(limit=30, window_seconds=600),
+    "d1_probe_account": RateLimitRule(limit=8, window_seconds=600),
     "login_ip": RateLimitRule(limit=20, window_seconds=600),
     "login_account": RateLimitRule(limit=10, window_seconds=600),
     "register_ip": RateLimitRule(limit=10, window_seconds=3600),
@@ -132,3 +134,22 @@ def enforce_auth_abuse_limit(request, action: str, *, identity: str | None = Non
             _hash_identifier("account", normalized_identity),
             now=now,
         )
+
+
+
+def enforce_d1_probe_ip(request) -> None:
+    """Do not trust arbitrary forwarded headers at the new proof boundary."""
+    raw = request.META.get("REMOTE_ADDR", "")
+    try:
+        remote = ipaddress.ip_address(raw).compressed
+    except (ValueError, TypeError):
+        remote = "unknown"
+    _consume("d1_probe_ip", _hash_identifier("ip", remote), now=timezone.now())
+
+
+def enforce_d1_probe_account(owner_id: int) -> None:
+    """Use the verified native owner, never a request-supplied identifier."""
+    if type(owner_id) is not int or owner_id <= 0:
+        raise ValueError("invalid D1 probe identity")
+    _consume("d1_probe_account", _hash_identifier("account", str(owner_id)),
+             now=timezone.now())

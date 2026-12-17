@@ -58,6 +58,12 @@ const _screenRegistry = <_RtlScreenEntry>[
     widget: 'ProfileScreen',
     source: 'lib/features/profile/profile_screen.dart',
   ),
+  // /profile remains a compatibility redirect to /settings.
+  _RtlScreenEntry(
+    route: '/settings',
+    widget: 'ProfileScreen',
+    source: 'lib/features/profile/profile_screen.dart',
+  ),
   _RtlScreenEntry(
     route: '/dashboard',
     widget: 'DashboardScreen',

@@ -1573,17 +1573,32 @@ I5_CLINICAL = r"""async ({a,b})=>{
     durableAck:true,lostAckRecovered:true,otherTablesUnchanged:true,ownerIsolation:true};
 }"""
 I5_CLINICAL_RESTART = r"""async ({a,b})=>{
-  const api=await import('/d1_admission_candidate.mjs');
-  const result=[];
-  for(const [owner,secret] of [[900001,a],[900002,b]]){
-    await window.d1BoundLogin(owner);
-    const p=await window.d1BoundProof(owner);
-    const s=await api.admitBound(owner,window.d1BoundEpoch(),p,secret);
-    result.push(await s.readTreatment());
-    await s.retire();
+  let stage='import', index=-1;
+  try {
+    const api=await import('/d1_admission_candidate.mjs');
+    const result=[];
+    for(const [owner,secret] of [[900001,a],[900002,b]]){
+      index++;
+      stage='login'; await window.d1BoundLogin(owner);
+      stage='proof'; const p=await window.d1BoundProof(owner);
+      stage='admission'; const s=await api.admitBound(owner,window.d1BoundEpoch(),p,secret);
+      stage='read'; result.push(await s.readTreatment());
+      stage='retire'; await s.retire();
+    }
+    stage='projection';
+    return result.map(x=>({revision:x.revision,owner:x.declaration.owner,
+      generation:x.declaration.generation,state:x.declaration.state}));
+  } catch(error) {
+    // Diagnostic allowlist only; do not print arbitrary browser exceptions.
+    const reasons=['Bound authority retired','Admission fence retired',
+      'Admission fence changed','Vault changed during admission',
+      'Admission store unavailable','Admission store blocked',
+      'Admission transaction failed','Strict durability unavailable',
+      'Archive authentication failed','Durable revocation unconfirmed',
+      'vault_admission_identity_required','vault_admission_retired'];
+    const reason=reasons.findIndex(v=>String(error).includes(v));
+    throw new Error('I5_RESTART_DIAG:'+index+':'+stage+':'+reason);
   }
-  return result.map(x=>({revision:x.revision,owner:x.declaration.owner,
-    generation:x.declaration.generation,state:x.declaration.state}));
 }"""
 
 
@@ -1683,10 +1698,12 @@ def exercise_clinical_store(browser_type,profile,locale,origin):
             assert not blocked and not errors
         finally:
             ctx.close()
-        stage="restart"
+        stage="restart-open-context"
         ctx,page,blocked,errors=open_context(browser_type,profile,locale,origin)
         try:
+            stage="restart-evaluate"
             restored=page.evaluate(I5_CLINICAL_RESTART,{"a":secrets[0],"b":secrets[1]})
+            stage="restart-oracle"
             assert restored==[{"revision":3,"owner":900001,"generation":2,"state":"unsure"},
                 {"revision":2,"owner":900002,"generation":1,"state":"none_declared"}]
             stage="storage-after-restart"
@@ -1696,7 +1713,12 @@ def exercise_clinical_store(browser_type,profile,locale,origin):
         finally:
             ctx.close()
         return {**result,"restart":True,"storageBefore":before_storage,"storageAfter":after_storage}
-    except Exception:
+    except Exception as error:
+        import re
+        detail=re.search(r"I5_RESTART_DIAG:(?:-1|0|1):(?:import|login|proof|admission|read|retire|projection):(?:-1|1[01]|[0-9])(?![0-9])",str(error))
+        safe={"stage":stage,"exceptionType":type(error).__name__,
+              "detail":detail.group(0) if detail else "unclassified"}
+        print("I5_CLINICAL_DIAG "+json.dumps(safe),flush=True)
         raise RuntimeError("D1 clinical store qualification failed at "+stage) from None
     finally:
         secrets=None

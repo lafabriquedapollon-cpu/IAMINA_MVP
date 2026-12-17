@@ -549,6 +549,7 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
 
   Widget _buildPrivacySection(AppLocalizations l10n) {
     final consent = context.watch<ConsentService>();
+    final d3Preferences = context.watch<D3PreferencesAccess?>();
     final consentLabel = consent.hasWithdrawalPending
         ? _profileUiText(context, fr: 'Retrait du consentement en attente',
             en: 'Consent withdrawal pending', ar: 'سحب الموافقة قيد الانتظار')
@@ -585,6 +586,8 @@ extension _ProfileScreenPresentation on _ProfileScreenState {
           ar: 'الموافقة وحدها لا تؤكد توفر خدمات الذكاء الاصطناعي.'),
           style: TextStyle(color: AminaVisualLanguage.secondary(context),
             fontSize: 12, height: 1.4)),
+        if (d3Preferences != null)
+          D3ProfilePreferencesTile(access: d3Preferences),
         Consumer<ConsentService>(
           builder: (context, consent, _) {
             if (!consent.hasConsent && !consent.hasWithdrawalPending) {

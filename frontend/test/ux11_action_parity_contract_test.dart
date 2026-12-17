@@ -33,7 +33,13 @@ void main() {
       final shell = File(
         'lib/features/navigation/main_shell.dart',
       ).readAsStringSync();
-      expect(shell, contains("label: (l10n) => l10n.profile"));
+      expect(shell, contains("route: '/settings'"));
+      expect(shell, contains("'ar' => 'الإعدادات'"));
+      expect(shell, contains("'en' => 'Settings'"));
+      expect(shell, contains("_ => 'Paramètres'"));
+      final router = File('lib/routes/app_router.dart').readAsStringSync();
+      expect(router, contains("path: '/profile'"));
+      expect(router, contains("state.uri.replace(path: '/settings')"));
       expect(shell, contains('mobile-nav-add'));
     },
   );

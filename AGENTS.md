@@ -136,7 +136,9 @@ A diabetes-specific skill is an execution procedure, never a clinical authority 
 
 ## Validation
 
-Run the narrowest focused tests first, then the relevant regression suite.
+**Incremental CI recovery — mandatory:** After a RED result, rerun only the failed jobs/cases and the tests whose behavior, dependencies, configuration or evidence are directly affected by the correction. Never restart an entire battery by habit. Keep successful jobs and cases as evidence when their tested source, dependencies, environment and assertions remain applicable; record their original SHA/run/artifact, the new diff and the non-impact justification. For an unchanged SHA and transient failure, prefer rerunning failed jobs only. For a new SHA, use a scoped job/matrix/case selector or a dedicated diagnostic lane; rebuild only when required for a trustworthy artifact, otherwise reuse a verified compatible artifact with provenance. If impact is uncertain, expand just the necessary regression scope. Never skip a newly affected risk, weaken assertions, or treat skipped/not-run tests as fresh PASS. Full required FUE, security, release and post-merge gates remain mandatory at the appropriate closeout, not after every intermediate fix.
+
+Run the narrowest focused tests first, then only the relevant regression suite.
 
 Baseline for mixed changes:
 

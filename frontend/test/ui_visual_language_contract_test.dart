@@ -96,12 +96,18 @@ void main() {
   test('visual certification harnesses stay isolated from production main', () {
     final main = _read('lib/main.dart');
     final golden = _read('test/ui_visual_screenshot_test.dart');
-    final nativeWorkflow = _read('../.github/workflows/ui-screenshot-audit.yml');
+    final nativeWorkflow = _read('../ci-disabled/github-workflows/ui-screenshot-audit.yml');
     final browserMain = _read('lib/ui_browser_audit_main.dart');
     final browserWorkflow = _read(
-      '../.github/workflows/ui-browser-screenshot.yml',
+      '../ci-disabled/github-workflows/ui-browser-screenshot.yml',
     );
 
+    // Preserve archived workflow checks without reactivating old CI.
+    expect(File('../.github/workflows/ui-screenshot-audit.yml').existsSync(), isFalse);
+    expect(File('../.github/workflows/ui-browser-screenshot.yml').existsSync(), isFalse);
+    final webGate = _read('../.github/workflows/d10-b2-fue-a.yml');
+    expect(webGate, contains('frontend/tool/d10_b2_actual_app_probe.py'));
+    expect(webGate, contains('--target=test/tool/d10_b2/actual_app_observer.dart'));
     expect(main, isNot(contains('await db.seedDemoData()')));
     expect(main, isNot(contains('ui_browser_audit_main.dart')));
 

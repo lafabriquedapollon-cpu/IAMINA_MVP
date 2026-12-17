@@ -60,7 +60,19 @@ INSTALLED_APPS = [
     'diabetes.apps.DiabetesConfig',
 ]
 
+# D1 preparatory HTTP quarantine. Never activate on a live deployment until
+# patient safety, account rights, rollback and old deployments are qualified.
+# Only the exact explicit legacy mode preserves current behavior.
+IAMINA_D1_HTTP_MODE = os.environ.get('IAMINA_D1_HTTP_MODE', 'legacy')
+# Exact immutable Web origin for the disabled-by-default admission transport.
+IAMINA_D1_WEB_ORIGIN = os.environ.get('IAMINA_D1_WEB_ORIGIN', '')
+
+# Future AI preferences only; independent of provider activation. The D1 HTTP
+# quarantine continues to take precedence. Default off on every target.
+D3_FEATURE_INTENTS_API_ENABLED = os.environ.get('D3_FEATURE_INTENTS_API_ENABLED', 'false') == 'true'
+
 MIDDLEWARE = [
+    'core.middleware.d1_http_quarantine.D1HttpQuarantineMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',

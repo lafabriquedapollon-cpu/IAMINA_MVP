@@ -24,6 +24,8 @@ import '../../services/consent_evidence_store.dart';
 import '../../services/d7_consent_withdrawal.dart';
 import '../../services/locale_preference_service.dart';
 import '../../services/sync_service.dart';
+import 'd3_profile_preferences_tile.dart';
+import '../../services/d3_preferences_access.dart';
 import 'medical_treatment_declaration_v1.dart';
 import 'medical_treatment_multi_selector.dart';
 

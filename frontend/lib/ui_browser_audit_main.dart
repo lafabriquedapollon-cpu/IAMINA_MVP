@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -42,7 +43,9 @@ import 'services/companion_service.dart';
 import 'services/consent_service.dart';
 import 'services/consent_evidence_store.dart';
 import 'services/locale_preference_service.dart';
-import 'services/meal_food_favorites_repository.dart';
+import 'data/drift/patient_vault_scope.dart';
+import 'services/local_meal_personalization_store.dart';
+import 'services/patient_meal_session.dart';
 import 'services/modules_provider.dart';
 import 'services/sync_service.dart';
 
@@ -147,15 +150,19 @@ class _BrowserFirstUseCompanionService extends CompanionService {
       );
 }
 
-class _BrowserMealFavoritesRepository implements MealFoodFavoritesRepository {
-  Set<String> _ids = <String>{'whole_grain_bread'};
+// Synthetic audit entrypoint only: preferences never touch real vault storage.
+class _BrowserMealPreferences implements LocalMealPreferenceStorage {
+  final values = <String, String>{
+    'iamina.meal_food_favorites.v2.amina_vault_v1_native_734':
+        jsonEncode(<String>['whole_grain_bread']),
+  };
 
   @override
-  Future<Set<String>> load() async => Set<String>.from(_ids);
+  Future<String?> read(String key) async => values[key];
 
   @override
-  Future<void> save(Set<String> ids) async {
-    _ids = Set<String>.from(ids);
+  Future<void> write(String key, String value) async {
+    values[key] = value;
   }
 }
 
@@ -488,14 +495,29 @@ class _BrowserMealPickerSurface extends StatefulWidget {
 }
 
 class _BrowserMealPickerSurfaceState extends State<_BrowserMealPickerSurface> {
-  final _favorites = _BrowserMealFavoritesRepository();
+  final _allowed = ValueNotifier<bool>(true);
+  late final PatientMealSession _meals;
   final List<String> _selectedIds = <String>[];
   bool _searchSeeded = false;
 
   @override
   void initState() {
     super.initState();
+    _meals = PatientMealSession(
+      scope: PatientVaultScope.nativeDjango(734),
+      admissionChanges: _allowed,
+      canUseVault: () => _allowed.value,
+      storage: _BrowserMealPreferences(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _seedSearch());
+  }
+
+  @override
+  void dispose() {
+    _allowed.value = false;
+    _meals.dispose();
+    _allowed.dispose();
+    super.dispose();
   }
 
   void _seedSearch() {
@@ -548,15 +570,17 @@ class _BrowserMealPickerSurfaceState extends State<_BrowserMealPickerSurface> {
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(color: AminaTheme.divider(context)),
                     ),
-                    child: MealCapturePanel(
-                      selectedIds: _selectedIds,
-                      canUsePhotoRecognition: false,
-                      favoritesRepository: _favorites,
-                      onChanged: (ids) => setState(() {
-                        _selectedIds
-                          ..clear()
-                          ..addAll(ids);
-                      }),
+                    child: ChangeNotifierProvider<PatientMealSession>.value(
+                      value: _meals,
+                      child: MealCapturePanel(
+                        selectedIds: _selectedIds,
+                        canUsePhotoRecognition: false,
+                        onChanged: (ids) => setState(() {
+                          _selectedIds
+                            ..clear()
+                            ..addAll(ids);
+                        }),
+                      ),
                     ),
                   ),
                 ),

@@ -8,7 +8,9 @@ import 'package:amina/data/drift/database.dart';
 import 'package:amina/features/journal/widgets/meal_capture_panel.dart';
 import 'package:amina/features/journal/widgets/nutrition_portion_editor.dart';
 import 'package:amina/l10n/app_localizations.dart';
-import 'package:amina/services/meal_food_favorites_repository.dart';
+import 'package:amina/data/drift/patient_vault_scope.dart';
+import 'package:amina/services/local_meal_personalization_store.dart';
+import 'package:amina/services/patient_meal_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
@@ -34,14 +36,23 @@ class FixtureHistory implements AppDatabase {
   }
 }
 
-class FixtureFavorites implements MealFoodFavoritesRepository {
-  FixtureFavorites(bool seeded) : ids = seeded ? {'rice'} : {};
-  Set<String> ids;
+// Memory-only fixture using the current scoped admission contract.
+class FixtureFavorites implements LocalMealPreferenceStorage {
+  FixtureFavorites(bool seeded) {
+    values[favoritesKey] = jsonEncode(seeded ? ['rice'] : <String>[]);
+  }
+  static const favoritesKey =
+      'iamina.meal_food_favorites.v2.amina_vault_v1_native_734';
+  final values = <String, String>{};
+  Set<String> get ids =>
+      (jsonDecode(values[favoritesKey] ?? '[]') as List).cast<String>().toSet();
+
   @override
-  Future<Set<String>> load() async => Set.of(ids);
+  Future<String?> read(String key) async => values[key];
+
   @override
-  Future<void> save(Set<String> next) async {
-    ids = Set.of(next);
+  Future<void> write(String key, String value) async {
+    values[key] = value;
   }
 }
 
@@ -58,6 +69,8 @@ class Before extends StatefulWidget {
 class _BeforeState extends State<Before> {
   late List<String> selected;
   late FixtureFavorites favorites;
+  final allowed = ValueNotifier<bool>(true);
+  late final PatientMealSession meals;
   final history = FixtureHistory();
   Map<String, MealPortionSelection> portions = {};
   @override
@@ -65,6 +78,20 @@ class _BeforeState extends State<Before> {
     super.initState();
     selected = widget.scenario == 'selected' ? ['fries','rice'] : [];
     favorites = FixtureFavorites(widget.scenario == 'favorite');
+    meals = PatientMealSession(
+      scope: PatientVaultScope.nativeDjango(734),
+      admissionChanges: allowed,
+      canUseVault: () => allowed.value,
+      storage: favorites,
+    );
+  }
+
+  @override
+  void dispose() {
+    allowed.value = false;
+    meals.dispose();
+    allowed.dispose();
+    super.dispose();
   }
 
   @override
@@ -95,14 +122,16 @@ class _BeforeState extends State<Before> {
                     'Aperçu de test — données fictives uniquement',
                     key: const ValueKey('fixture')),
                   const SizedBox(height: 16),
-                  MealCapturePanel(selectedIds: selected,
-                    onChanged: (value) => setState(() => selected = value),
-                    favoritesRepository: favorites,
-                    canUsePhotoRecognition: false,
-                    photoRecognition: () async {
-                      forbiddenCalls++;
-                      throw UnsupportedError('Photo forbidden');
-                    }),
+                  ChangeNotifierProvider<PatientMealSession>.value(
+                    value: meals,
+                    child: MealCapturePanel(selectedIds: selected,
+                      onChanged: (value) => setState(() => selected = value),
+                      canUsePhotoRecognition: false,
+                      photoRecognition: () async {
+                        forbiddenCalls++;
+                        throw UnsupportedError('Photo forbidden');
+                      }),
+                  ),
                   if (selected.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     NutritionPortionEditor(selectedFoodIds: selected,
