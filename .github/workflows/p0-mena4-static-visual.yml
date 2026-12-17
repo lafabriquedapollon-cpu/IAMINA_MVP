@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 9feb428aa242dcfb34be5e2caa5fb11d9541e96c
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/test/features/chat/companion_copy_selection_test.dart)"
+          test "$(git rev-parse HEAD^)" = b6698cec1f0509c7c3bd902e20bf00639fd5b212
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/test/features/chat/companion_copy_selection_test.dart)"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"

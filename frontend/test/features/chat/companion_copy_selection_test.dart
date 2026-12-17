@@ -30,77 +30,83 @@ void main() {
       testWidgets('decision #16 selectable replies ${locale.languageCode} ${width.toInt()}',
           (tester) async {
         final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(width, 900);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
+        try {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(width, 900);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
 
-        await tester.pumpWidget(MaterialApp(
-          locale: locale,
-          supportedLocales: const [Locale('fr'), Locale('en'), Locale('ar')],
-          localizationsDelegates: const [
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          home: CompanionConversationScreen(service: _SyntheticReply()),
-        ));
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const Key('companion-chat-input')),
-          'Question de test / سؤال',
-        );
-        await tester.tap(find.byKey(const Key('companion-chat-send')));
-        await tester.pumpAndSettle();
-        final selectables = tester.widgetList<SelectableText>(
-          find.descendant(
-            of: find.byKey(const Key('companion-chat-message-list')),
-            matching: find.byType(SelectableText),
-          ),
-        ).toList();
-        expect(selectables.map((w) => w.data), contains('Question de test / سؤال'));
-        expect(selectables.map((w) => w.data), contains('Réponse synthétique — نص عربي'));
-        final reply = find.byKey(const Key('companion-assistant-reply-semantics'));
-        expect(reply, findsOneWidget);
-        expect(tester.getSemantics(reply).label, 'Réponse synthétique — نص عربي');
-        expect(find.descendant(of: reply, matching: find.byType(SelectableText)), findsOneWidget);
-        expect(tester.takeException(), isNull);
+          await tester.pumpWidget(MaterialApp(
+            locale: locale,
+            supportedLocales: const [Locale('fr'), Locale('en'), Locale('ar')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: CompanionConversationScreen(service: _SyntheticReply()),
+          ));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('companion-chat-input')),
+            'Question de test / سؤال',
+          );
+          await tester.tap(find.byKey(const Key('companion-chat-send')));
+          await tester.pumpAndSettle();
+          final selectables = tester.widgetList<SelectableText>(
+            find.descendant(
+              of: find.byKey(const Key('companion-chat-message-list')),
+              matching: find.byType(SelectableText),
+            ),
+          ).toList();
+          expect(selectables.map((w) => w.data), contains('Question de test / سؤال'));
+          expect(selectables.map((w) => w.data), contains('Réponse synthétique — نص عربي'));
+          final reply = find.byKey(const Key('companion-assistant-reply-semantics'));
+          expect(reply, findsOneWidget);
+          expect(tester.getSemantics(reply).label, 'Réponse synthétique — نص عربي');
+          expect(find.descendant(of: reply, matching: find.byType(SelectableText)), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
       });
     }
   }
 
   testWidgets('accessible assistant reply preserves explicit selection and copy', (tester) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final copies = <String>[];
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') {
-        copies.add((call.arguments as Map)['text'] as String);
-      }
-      if (call.method == 'Clipboard.hasStrings') return {'value': copies.isNotEmpty};
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    await tester.pumpWidget(MaterialApp(
-      home: CompanionConversationScreen(service: _SyntheticReply()),
-    ));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('companion-chat-input')), 'Bonjour');
-    await tester.tap(find.byKey(const Key('companion-chat-send')));
-    await tester.pumpAndSettle();
-    expect(copies, isEmpty);
-    final editor = tester.state<EditableTextState>(find.descendant(
-      of: find.byKey(const Key('companion-assistant-bubble')),
-      matching: find.byType(EditableText),
-    ));
-    expect(editor.widget.readOnly, isTrue);
-    editor.selectAll(SelectionChangedCause.keyboard);
-    editor.copySelection(SelectionChangedCause.keyboard);
-    await tester.pump();
-    expect(copies, ['Réponse synthétique — نص عربي']);
-    expect(tester.takeException(), isNull);
+    try {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final copies = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copies.add((call.arguments as Map)['text'] as String);
+        }
+        if (call.method == 'Clipboard.hasStrings') return {'value': copies.isNotEmpty};
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.pumpWidget(MaterialApp(
+        home: CompanionConversationScreen(service: _SyntheticReply()),
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('companion-chat-input')), 'Bonjour');
+      await tester.tap(find.byKey(const Key('companion-chat-send')));
+      await tester.pumpAndSettle();
+      expect(copies, isEmpty);
+      final editor = tester.state<EditableTextState>(find.descendant(
+        of: find.byKey(const Key('companion-assistant-bubble')),
+        matching: find.byType(EditableText),
+      ));
+      expect(editor.widget.readOnly, isTrue);
+      editor.selectAll(SelectionChangedCause.keyboard);
+      editor.copySelection(SelectionChangedCause.keyboard);
+      await tester.pump();
+      expect(copies, ['Réponse synthétique — نص عربي']);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('urgent alert keeps readable live-region label alongside selectable text', (tester) async {
