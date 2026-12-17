@@ -1,0 +1,125 @@
+name: P0-MENA-4 static synthetic visual diagnostic
+on:
+  push:
+    branches: [qualification/p0-mena4-static-visual-20261217]
+permissions:
+  contents: read
+jobs:
+  static-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Attest source and pin Flutter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 73c2d3a13594d1ed3f4ac409da1b6601eaf1ee37
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-static-visual.yml'
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build existing visual-only fixture
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build web --release --no-pub --no-web-resources-cdn --target=lib/ui_companion_chat_e2e_main.dart --dart-define=API_BASE_URL=http://127.0.0.1:1 --dart-define=ENABLE_FIREBASE_MIGRATION=false
+          git diff --exit-code
+          python3 - <<'PY'
+          from pathlib import Path
+          anchor="const IAMINA_HOSTED_REVIEW ="
+          source=Path("web/flutter_bootstrap.js").read_text()
+          artifact=Path("build/web/flutter_bootstrap.js")
+          original=artifact.read_text()
+          assert source.count(anchor)==original.count(anchor)==1
+          prefix,suffix=original.split(anchor,1)
+          assert (anchor+suffix).rstrip()==source[source.index(anchor):].rstrip()
+          assert "_flutter.loader.load" in prefix
+          artifact.write_text(prefix+"\n// Disposable static visual diagnostic, no service worker startup.\n")
+          PY
+      - name: Browser accessibility and screenshot diagnostic
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/visual-venv"
+          source "$RUNNER_TEMP/visual-venv/bin/activate"
+          pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps chromium
+          PYTHONPATH=frontend/tool python - <<'PY'
+          import hashlib,json,os,threading
+          from http.server import ThreadingHTTPServer
+          from playwright.sync_api import sync_playwright,expect
+          from d2_guest_browser_probe import Handler,PROOF,WEB,enable_semantics,shot
+          from h4_egress_guard import static_request_allowed,attach_direct_transport_guard
+          from h4_websocket_guard import attach_websocket_guard
+          PROOF.mkdir(parents=True,exist_ok=True)
+          expected="Réponse locale limitée."
+          disclosure="Réponse locale limitée — IA externe non utilisée"
+          results=[]
+          with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+              thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+              origin=f"http://127.0.0.1:{server.server_port}"
+              try:
+                  with sync_playwright() as pw:
+                      browser=pw.chromium.launch(headless=True)
+                      try:
+                          for w,h in [(390,844),(1180,860)]:
+                              blocked=[];errors=[]
+                              with browser.new_context(locale="fr-FR",viewport={"width":w,"height":h},device_scale_factor=1,service_workers="block") as ctx:
+                                  def guard(route):
+                                      if static_request_allowed(route.request,(origin,)):
+                                          route.continue_()
+                                      else:
+                                          blocked.append("non_static_request");route.abort()
+                                  ctx.route("**/*",guard)
+                                  attach_websocket_guard(ctx,blocked)
+                                  attach_direct_transport_guard(ctx,blocked)
+                                  page=ctx.new_page()
+                                  page.on("pageerror",lambda e:errors.append(str(e)[:200]))
+                                  page.goto(origin+"/?p1-proof=1",wait_until="domcontentloaded")
+                                  enable_semantics(page)
+                                  field=page.get_by_role("textbox")
+                                  expect(field).to_have_count(1,timeout=30000)
+                                  before=shot(page,f"static-{w}-before")
+                                  field.click()
+                                  page.keyboard.insert_text("Bonjour IAMINA")
+                                  page.get_by_role("button",name="Envoyer le message",exact=True).click()
+                                  row={"width":w,"height":h,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":hashlib.sha256((WEB/"main.dart.js").read_bytes()).hexdigest(),"before":before}
+                                  try:
+                                      expect(page.get_by_text(disclosure,exact=True).first).to_be_visible(timeout=15000)
+                                      row["disclosure_visible"]=True
+                                  except AssertionError:
+                                      row["disclosure_visible"]=False
+                                  finally:
+                                      row["after"]=shot(page,f"static-{w}-after",require_complete=False)
+                                      snapshot=page.locator("body").aria_snapshot(timeout=10000)
+                                      (PROOF/f"static-{w}-aria.txt").write_text(snapshot)
+                                      row["aria_contains_exact_sentence"]=expected in snapshot
+                                      row["exact_dom_text_count"]=page.get_by_text(expected,exact=True).count()
+                                      row["exact_accessible_label_count"]=page.get_by_label(expected,exact=True).count()
+                                      row["blocked"]=blocked
+                                      row["errors"]=errors
+                                      results.append(row)
+                                      (PROOF/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+                                  print("STATIC_VISUAL_DIAGNOSTIC",json.dumps(row,ensure_ascii=False),flush=True)
+                                  assert not blocked and not errors
+                                  assert row["disclosure_visible"]
+                                  assert row["after"]["complete"]
+                      finally:
+                          browser.close()
+              finally:
+                  server.shutdown();thread.join(timeout=5)
+          assert len(results)==2
+          print("STATIC_DIAGNOSTIC_CAPTURED; visual review required; no integrated clinical PASS")
+          PY
+      - name: Retain static visual evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: static-companion-visual-${{ github.sha }}
+          path: ${{ runner.temp }}/d2-browser-proof/
+          if-no-files-found: warn
+          retention-days: 14
