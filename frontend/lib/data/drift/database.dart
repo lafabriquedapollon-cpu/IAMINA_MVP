@@ -431,6 +431,17 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
+  Future<int> countClinicalLogs() async {
+    final count = logEntries.id.count();
+    final query = selectOnly(logEntries)..addColumns([count]);
+    query.where(logEntries.syncStatus.equals(documentUndoConflictStatus).not());
+    return (await query.getSingle()).read(count) ?? 0;
+  }
+
+  Future<LogEntryData?> getClinicalLogById(int id) =>
+      (select(logEntries)..where((row) => row.id.equals(id) &
+          row.syncStatus.equals(documentUndoConflictStatus).not())).getSingleOrNull();
+
   Future<int> countLogs() {
     return logEntries.count().getSingle();
   }

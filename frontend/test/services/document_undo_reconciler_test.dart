@@ -135,6 +135,9 @@ void main() {
       bloodSugar: drift.Value(140))), throwsStateError);
     await expectLater(db.deleteLog(id), throwsStateError);
     expect((await db.getDocumentUndoConflicts()).single.clientUuid, a);
+    expect(await db.getClinicalLogById(id), isNull);
+    expect(await db.countClinicalLogs(), 1);
+    expect(await db.countLogs(), 2);
     final start = DateTime.utc(2026, 8, 19);
     final end = DateTime.utc(2026, 8, 21);
     expect((await db.getRecentLogs()).map((r) => r.clientUuid), [b]);

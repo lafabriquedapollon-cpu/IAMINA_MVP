@@ -44,6 +44,7 @@ class _EditLogScreenState extends State<EditLogScreen> {
   DateTime _selectedTime = DateTime.now();
   bool _mealExpanded = false;
   bool _loading = true;
+  bool _unavailable = false;
   bool _versionedReadOnly = false;
   D5DevCapture? _devPort;
   LogEntryData? _versionedRow;
@@ -72,10 +73,10 @@ class _EditLogScreenState extends State<EditLogScreen> {
   Future<void> _loadLog() async {
     final db = context.read<AppDatabase>();
     final profile = context.read<PatientProfileData?>();
-    final log = await db.getLogById(widget.logId);
+    final log = await db.getClinicalLogById(widget.logId);
     if (!mounted) return;
     if (log == null) {
-      setState(() => _loading = false);
+      setState(() { _unavailable = true; _loading = false; });
       return;
     }
     if (log.syncStatus == 'd5_candidate_local') {
@@ -152,7 +153,11 @@ class _EditLogScreenState extends State<EditLogScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _versionedReadOnly ? _versionedEditor(l10n) : SafeArea(
+          : _unavailable ? Center(child: Text(switch (Localizations.localeOf(context).languageCode) {
+              'fr' => 'Mesure indisponible pour modification.',
+              'ar' => 'القياس غير متاح للتعديل.',
+              _ => 'Reading unavailable for editing.',
+            })) : _versionedReadOnly ? _versionedEditor(l10n) : SafeArea(
               child: SingleChildScrollView(
                 padding: EdgeInsetsDirectional.fromSTEB(
                   20,

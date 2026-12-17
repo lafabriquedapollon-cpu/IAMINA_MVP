@@ -45,7 +45,7 @@ class _AISummaryScreenState extends State<AISummaryScreen> {
 
   Future<void> _initialize() async {
     final db = context.read<AppDatabase>();
-    final count = await db.countLogs();
+    final count = await db.countClinicalLogs();
     if (!mounted) return;
     setState(() => _hasLocalLogs = count > 0);
     await _fetchData();

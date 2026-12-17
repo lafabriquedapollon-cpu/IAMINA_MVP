@@ -1,0 +1,111 @@
+name: D11-05 real Web undo qualification
+on:
+  push:
+    branches: [qualification/d11-02-pulper-pg-20261215]
+    paths:
+      - '.github/workflows/d11-05-undo-web.yml'
+      - 'frontend/tool/d11_undo_web_probe.dart'
+      - 'frontend/tool/d11_undo_web_probe.py'
+      - 'qualification/d11/undo_web_seed.py'
+permissions:
+  contents: read
+jobs:
+  undo-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d11_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: d11-ci-fixture-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d11_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: d11-ci-synthetic-not-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgresql://postgres:d11-ci-fixture-only@127.0.0.1:5432/iamina_d11_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Attest isolated candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = '91722487206ee81326f0e641af0e6eeb67276fa0'
+          python - <<'PY'
+          import json
+          for path in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
+              assert json.load(open(path))['git']['deploymentEnabled'] is False
+          PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt 'reportlab>=4.2,<5' xlwt==1.3.0 playwright==1.55.0
+          python -m playwright install --with-deps chromium webkit
+      - name: Pin Flutter
+        run: |
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build test-only Web entry
+        working-directory: frontend
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub tool/d11_undo_web_probe.dart
+          flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d11_undo_web_probe.dart --output="$RUNNER_TEMP/d11-undo-web"
+      - name: Real browser and backend witness
+        run: |
+          set -euo pipefail
+          export D11_TOKEN_FILE="$RUNNER_TEMP/d11-undo-fixture.json"
+          cd backend
+          python manage.py migrate --noinput
+          python manage.py shell -c "exec(open('../qualification/d11/undo_web_seed.py').read())"
+          python manage.py runserver 127.0.0.1:8000 --noreload > "$RUNNER_TEMP/d11-undo-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$D11_TOKEN_FILE"' EXIT
+          for i in $(seq 1 40); do
+            if curl --noproxy '*' -fsS -o /dev/null http://127.0.0.1:8000/api/docs; then break; fi
+            sleep 1
+          done
+          kill -0 "$pid"
+          cd ../frontend
+          python tool/d11_undo_web_probe.py
+          cd ../backend
+          python manage.py shell -c "import json,os; from diabetes.models import LogEntry; from diabetes.models.lab_report import DocumentUndoReading; from django.db import connection; assert connection.vendor=='postgresql' and connection.pg_version>=160000; fixtures=json.load(open(os.environ['D11_TOKEN_FILE'])); assert all(DocumentUndoReading.objects.filter(patient_id=f['patient'],client_uuid=f['undone']).exists() and not LogEntry.objects.filter(client_uuid=f['undone']).exists() and LogEntry.objects.filter(patient_id=f['patient'],client_uuid=f['survivor']).count()==1 for f in fixtures.values()); print('D11_UNDO_PG_WITNESS_PASS 2/2')"
