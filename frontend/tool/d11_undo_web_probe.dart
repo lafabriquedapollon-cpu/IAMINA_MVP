@@ -18,7 +18,8 @@ import 'package:flutter/widgets.dart';
 @JS('d11UndoRun')
 external set runJs(JSFunction value);
 @JS('d11UndoResult')
-external set resultJs(JSString value);
+external set resultJs(JSFunction value);
+String _result = 'READY';
 
 class SyntheticAuth extends AuthService {
   SyntheticAuth(this.bearer);
@@ -102,9 +103,9 @@ Future<void> run(String raw) async {
     final foreign = await lookupDocumentUndoStatus(otherClient, patientId: other,
       clientUuids: [undone], isSessionActive: () => true);
     require(foreign.undoneIds.isEmpty);
-    resultJs = 'PASS'.toJS;
+    _result = 'PASS';
   } catch (error) {
-    resultJs = 'FAIL:${error.runtimeType}'.toJS;
+    _result = 'FAIL:${error.runtimeType}';
   } finally {
     sync?.dispose();
     await db?.close();
@@ -113,7 +114,9 @@ Future<void> run(String raw) async {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  resultJs = 'READY'.toJS;
+  runApp(const Directionality(textDirection: TextDirection.ltr,
+    child: Center(child: Text('D11 synthetic qualification'))));
+  resultJs = (() => _result.toJS).toJS;
   runJs = ((JSString raw) {
     unawaited(run(raw.toDart));
   }).toJS;

@@ -65,7 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '91722487206ee81326f0e641af0e6eeb67276fa0'
+          test "$(git rev-parse HEAD^)" = '8091819321083ace1685a23f5afd74129038105e'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           python - <<'PY'
           import json
           for path in ('vercel.json','frontend/vercel.json','backend/vercel.json'):
@@ -90,6 +91,12 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub tool/d11_undo_web_probe.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=tool/d11_undo_web_probe.dart --output="$RUNNER_TEMP/d11-undo-web"
+      - name: Reuse pinned local QA resources
+        run: |
+          set -euo pipefail
+          ln -s "$RUNNER_TEMP/d11-undo-web" "$RUNNER_TEMP/d9-a-web"
+          D9B_PHASE=1 EXPECTED_SHA="$GITHUB_SHA" python frontend/tool/d9_b_prepare_fonts.py
+          git diff --exit-code
       - name: Real browser and backend witness
         run: |
           set -euo pipefail
