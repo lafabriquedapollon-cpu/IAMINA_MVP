@@ -1,8 +1,12 @@
 """D11-05 independent support protection; entirely synthetic data."""
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest import skipUnless
 from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase
+from django.db import close_old_connections, connection, connections
+from django.test import Client, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from diabetes.models import DocumentReadingLink, LabReport, LogEntry
@@ -13,6 +17,7 @@ from diabetes.services.documents.store import persist
 from diabetes.tests.test_api import create_patient
 
 DATA = b"timestamp,glucose,unit\n2026-08-20T08:15:00Z,126,mg/dL\n"
+EQUIVALENT = b"timestamp,glucose,unit\n2026-08-20T09:15:00+01:00,126,mg/dL\n"
 LEGACY = b"Device Timestamp,Glucose Value,Glucose Unit\n20-08-2026 08:15,126,mg/dL\n"
 
 
@@ -125,7 +130,7 @@ class UndoProtectionTest(TestCase):
         self.assertEqual(DocumentUndoReceipt.objects.filter(patient=self.patient).count(), 1)
         self.assertEqual(DocumentUndoReading.objects.filter(patient=self.patient).count(), 1)
         data = {"client_uuid": str(row.client_uuid), "logged_at": row.logged_at.isoformat(),
-                "blood_sugar": 126, "source": "import"}
+                "blood_sugar": 126, "source": "manual"}
         self.assertEqual(self.client.post("/api/v1/logs", data=data,
                          content_type="application/json").status_code, 409)
         batch = self.client.post("/api/v1/logs/batch", data=[data], content_type="application/json")
@@ -134,7 +139,9 @@ class UndoProtectionTest(TestCase):
         self.assertIn("document_reading_undone", batch.json()["errors"][0])
         output = ingest(DATA, "synthetic.csv", "text/csv")
         self.assertEqual(persist(output, self.patient, "old").errors, ["document_source_undone"])
-        other_output = ingest(DATA + b"\n", "other.csv", "text/csv")
+        other_output = ingest(EQUIVALENT, "other.csv", "text/csv")
+        self.assertFalse(other_output.errors, other_output.errors)
+        self.assertTrue(other_output.is_usable)
         self.assertEqual(persist(other_output, self.patient, "old-other").errors,
                          ["document_reading_undone"])
         with timezone.override("UTC"):
@@ -149,7 +156,9 @@ class UndoProtectionTest(TestCase):
     def test_undo_shared_then_last_source(self):
         row = self.document()
         original = DocumentReadingLink.objects.get(reading=row).report
-        output = ingest(DATA + b"\n", "overlap.csv", "text/csv")
+        output = ingest(EQUIVALENT, "overlap.csv", "text/csv")
+        self.assertFalse(output.errors, output.errors)
+        self.assertTrue(output.is_usable)
         second = persist(output, self.patient, "overlap")
         self.assertTrue(second.ok, second.errors)
         first_receipt = undo_document(patient_id=self.patient.pk, report_id=original.pk)
@@ -190,3 +199,58 @@ class UndoProtectionTest(TestCase):
         self.assertTrue(LogEntry.objects.filter(pk=row.pk).exists())
         self.assertTrue(LogEntry.objects.filter(pk=foreign.pk).exists())
         self.assertFalse(DocumentUndoReceipt.objects.filter(patient=self.patient).exists())
+
+
+@skipUnless(connection.vendor == "postgresql", "requires PostgreSQL row locks")
+class UndoPostgresRaceTest(TransactionTestCase):
+    def setUp(self):
+        self.patient = create_patient("d11-undo-race", "d11-undo-race@example.invalid")
+        self.output = ingest(DATA, "race.csv", "text/csv")
+        result = persist(self.output, self.patient, "race")
+        self.assertTrue(result.ok, result.errors)
+        self.report_id = result.lab_report_id
+        self.uuid = LogEntry.objects.get(patient=self.patient).client_uuid
+
+    def parallel(self, a, b):
+        barrier = Barrier(2)
+
+        def worker(operation):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                return operation()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(worker, operation) for operation in (a, b)]
+            return [future.result(timeout=20) for future in futures]
+
+    def undo(self):
+        return undo_document(patient_id=self.patient.pk, report_id=self.report_id)
+
+    def assert_erased_once(self):
+        self.assertFalse(LogEntry.objects.filter(patient=self.patient).exists())
+        self.assertFalse(LabReport.objects.filter(patient=self.patient).exists())
+        self.assertEqual(DocumentUndoReceipt.objects.filter(patient=self.patient).count(), 1)
+        self.assertEqual(DocumentUndoReading.objects.filter(patient=self.patient, client_uuid=self.uuid).count(), 1)
+
+    def test_concurrent_undo_is_idempotent(self):
+        a, b = self.parallel(self.undo, self.undo)
+        self.assertEqual(a.pk, b.pk)
+        self.assertEqual(a.removed_readings, 1)
+        self.assert_erased_once()
+
+    def test_concurrent_same_document_replay_cannot_resurrect(self):
+        def replay():
+            actor = User.objects.get(pk=self.patient.pk)
+            return persist(self.output, actor, "replay")
+
+        receipt, replay_result = self.parallel(self.undo, replay)
+        self.assertEqual(receipt.removed_readings, 1)
+        if replay_result.ok:
+            self.assertEqual(replay_result.lab_report_id, self.report_id)
+            self.assertEqual(replay_result.glucose_readings_saved, 0)
+        else:
+            self.assertEqual(replay_result.errors, ["document_source_undone"])
+        self.assert_erased_once()
