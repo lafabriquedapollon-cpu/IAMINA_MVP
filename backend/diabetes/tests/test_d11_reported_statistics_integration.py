@@ -260,3 +260,62 @@ def test_unqualified_aggregate_signatures_refuse_without_model_or_storage(owner_
     assert not confirm(client,p["batch_id"],"0"*64)["ok"]
     assert preview(client,data,"confirm=true").status_code==422
     no_writes()
+
+
+@pytest.mark.parametrize("mutation", [
+    "value", "unit", "source-ref", "review", "status", "source-hash",
+    "proof-version", "proof-shape", "missing-period", "unknown-field",
+    "extra-property", "false-evidence", "invalid-unit-shape",
+], ids=str)
+def test_stored_aggregate_integrity_at_list_and_export(owner_client, mutation):
+    owner, other, client = owner_client
+    p = preview(client, _pdf("\n".join(EN))).json()
+    stats = p["reported_statistics"]
+    assert confirm(client, p["batch_id"], stats["review_sha256"])["ok"]
+    report = LabReport.objects.get(patient=owner)
+    assert client.get("/api/v1/documents/").json()[0]["reported_statistics"] == stats
+    assert build_document_portability_export(owner)["reports"][0]["reported_statistics"] == stats
+    proof = report.extraction_provenance
+    data = proof["reported_statistics"]
+    fields = data["fields"]
+    if mutation == "value": fields["gmi"]["value"] = "8.1"
+    if mutation == "unit": fields["mean_glucose"]["unit"] = "mmol/L"
+    if mutation == "source-ref": fields["gmi"]["source_ref"] = "text:L0008"
+    if mutation == "review": data["review_sha256"] = "0"*64
+    if mutation == "status": data["status"] = "clinical_authority"
+    if mutation == "source-hash": data["source_sha256"] = "0"*64
+    if mutation == "proof-version": proof["extractor_version"] = "1"
+    if mutation == "proof-shape": proof = ["invalid"]
+    if mutation == "missing-period": fields.pop("period_start")
+    if mutation == "unknown-field": fields["hba1c_pct"] = dict(fields["gmi"])
+    if mutation == "extra-property": data["raw_text"] = "synthetic extra data"
+    if mutation == "false-evidence": fields["gmi"]["evidence_verified"] = False
+    if mutation == "invalid-unit-shape": fields["gmi"]["unit"] = []
+    # These schema violations must also fail with a recomputed checksum.
+    if mutation in {"status", "source-hash", "missing-period", "unknown-field",
+                    "extra-property", "false-evidence", "invalid-unit-shape"}:
+        payload = {k:v for k,v in data.items() if k != "review_sha256"}
+        data["review_sha256"] = hashlib.sha256(json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+    LabReport.objects.filter(pk=report.pk).update(extraction_provenance=proof)
+    listed = client.get("/api/v1/documents/")
+    assert listed.status_code == 200
+    assert listed.json()[0]["reported_statistics"] is None
+    assert "reported_statistics" not in build_document_portability_export(owner)["reports"][0]
+    assert LabReport.objects.get(pk=report.pk).extraction_provenance == proof
+    client.force_login(other)
+    assert client.get("/api/v1/documents/").json() == []
+    assert build_document_portability_export(other)["reports"] == []
+    assert LabReport.objects.count() == 1 and not LogEntry.objects.exists()
+
+
+def test_stored_partial_aggregate_remains_exact(owner_client):
+    owner, _, client = owner_client
+    p = preview(client, _pdf("\n".join([*EN[:3], EN[6]]))).json()
+    stats = p["reported_statistics"]
+    assert set(stats["fields"]) == {"period_start", "period_end", "gmi"}
+    assert confirm(client, p["batch_id"], stats["review_sha256"])["ok"]
+    assert client.get("/api/v1/documents/").json()[0]["reported_statistics"] == stats
+    assert build_document_portability_export(owner)["reports"][0]["reported_statistics"] == stats
+    assert not LogEntry.objects.exists()

@@ -204,6 +204,13 @@ def reported_statistics_blocker(output):
     return None
 
 
+def _review_digest(payload):
+    """Canonical integrity checksum, not an authentication signature."""
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+
+
 def statistics_snapshot(record):
     """Bounded JSON contract: decimal strings and original source references."""
     provenance = record.fields[0].provenance
@@ -218,18 +225,67 @@ def statistics_snapshot(record):
             for f in record.fields
         },
     }
-    payload["review_sha256"] = hashlib.sha256(json.dumps(
-        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")).hexdigest()
+    payload["review_sha256"] = _review_digest(payload)
     return payload
 
 
+_STORED_FIELD_UNITS = {
+    "period_start": {None}, "period_end": {None}, "method": {None},
+    "mean_glucose": {"mg/dL", "mmol/L"},
+    "coverage": {"%"}, "gmi": {"%"}, "cv": {"%"},
+    "tir": {"%"}, "tar": {"%"}, "tbr": {"%"},
+    "tir_lower": {"mg/dL", "mmol/L"}, "tir_upper": {"mg/dL", "mmol/L"},
+    "tar_threshold": {"mg/dL", "mmol/L"}, "tbr_threshold": {"mg/dL", "mmol/L"},
+    "tar_comparator": {None}, "tbr_comparator": {None},
+}
+
+
 def stored_statistics_snapshot(report):
+    """Fail closed on damaged/unsupported snapshots at both list and export.
+
+    The source bytes were intentionally discarded. A checksum detects a changed
+    snapshot, not a malicious writer able to replace the data and its checksum.
+    Do not re-label or repair an untrusted stored record.
+    """
     if report.document_type != REPORTED_STATISTICS_TYPE or report.source_format != "pdf":
         return None
-    proof = report.extraction_provenance or {}
+    proof = report.extraction_provenance
+    if not isinstance(proof, dict):
+        return None
+    digest = report.source_sha256
+    if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or proof.get("source_sha256") != digest
+            or proof.get("extractor") != "diabetes.reported_statistics"
+            or proof.get("extractor_version") != REPORTED_STATISTICS_VERSION
+            or proof.get("schema_version") != REPORTED_STATISTICS_SCHEMA):
+        return None
     data = proof.get("reported_statistics")
-    if (not isinstance(data, dict) or data.get("schema_version") != REPORTED_STATISTICS_SCHEMA
-            or data.get("source_sha256") != report.source_sha256):
+    if (not isinstance(data, dict)
+            or set(data) != {"status", "schema_version", "source_sha256", "fields", "review_sha256"}
+            or data["status"] != "reported_by_document"
+            or data["schema_version"] != REPORTED_STATISTICS_SCHEMA
+            or data["source_sha256"] != digest):
+        return None
+    fields = data["fields"]
+    if (not isinstance(fields, dict) or not fields.keys() <= _STORED_FIELD_UNITS.keys()
+            or not {"period_start", "period_end"} <= fields.keys()
+            or not _METRICS & fields.keys()):
+        return None
+    for code, field in fields.items():
+        if (not isinstance(field, dict)
+                or set(field) != {"value", "raw_value", "unit", "source_ref", "evidence_verified"}
+                or not isinstance(field["value"], str)
+                or not isinstance(field["raw_value"], str)
+                or not field["value"] or not field["raw_value"]
+                or (field["unit"] is not None and not isinstance(field["unit"], str))
+                or field["unit"] not in _STORED_FIELD_UNITS[code]
+                or not isinstance(field["source_ref"], str)
+                or not re.fullmatch(r"text:L[0-9]{4,5}", field["source_ref"])
+                or field["evidence_verified"] is not True):
+            return None
+    review = data["review_sha256"]
+    payload = {key: value for key, value in data.items() if key != "review_sha256"}
+    if (not isinstance(review, str) or not re.fullmatch(r"[0-9a-f]{64}", review)
+            or review != _review_digest(payload)):
         return None
     return data
