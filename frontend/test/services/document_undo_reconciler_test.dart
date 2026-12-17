@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'package:amina/data/drift/database.dart';
+import 'package:amina/services/sync_service.dart';
+import 'package:mocktail/mocktail.dart';
+import '../mocks.dart';
 import 'package:amina/data/drift/local_backup.dart';
 import 'package:amina/data/drift/dashboard_trend_queries.dart';
 import 'package:amina/features/journal/journal_queries.dart';
@@ -163,6 +166,91 @@ void main() {
     await LocalBackup.restoreVaultJson(db, current);
     expect(await db.getLogById(id), before);
     expect(await db.getPendingLogs(), isEmpty);
+  });
+
+  test('new native vault requires online verification and preserves undone backup values', () async {
+    await db.into(db.patientProfiles).insert(PatientProfilesCompanion.insert(
+      userId: const drift.Value(42), updatedAt: DateTime.utc(2026, 8, 20),
+    ));
+    await insert(a);
+    await insert(b, status: 'synced');
+    final raw = await LocalBackup.exportVaultJson(db);
+    final target = AppDatabase.testPatientVault(
+      NativeDatabase.memory(), PatientVaultScope.nativeDjango(42),
+    );
+    addTearDown(target.close);
+    await expectLater(LocalBackup.restoreVaultJson(target, raw), throwsStateError);
+    expect(await target.countLogs(), 0);
+    await expectLater(LocalBackup.restoreVaultJson(target, raw,
+      lookupUndoStatus: (patient, ids) async => receipt(43, ids, [a]),
+      isSessionActive: () => true,
+    ), throwsStateError);
+    expect(await target.countLogs(), 0);
+    await LocalBackup.restoreVaultJson(target, raw,
+      lookupUndoStatus: (patient, ids) async => receipt(patient, ids, [a]),
+      isSessionActive: () => true,
+    );
+    expect((await target.getDocumentUndoConflicts()).single.clientUuid, a);
+    expect((await target.getDocumentUndoConflicts()).single.bloodSugar, 126);
+    expect((await target.getRecentLogs()).single.clientUuid, b);
+    expect(await target.getPendingLogs(), isEmpty);
+  });
+
+  test('native restore refuses a response after session retirement', () async {
+    await db.into(db.patientProfiles).insert(PatientProfilesCompanion.insert(
+      userId: const drift.Value(42), updatedAt: DateTime.utc(2026, 8, 20),
+    ));
+    await insert(a);
+    final raw = await LocalBackup.exportVaultJson(db);
+    final target = AppDatabase.testPatientVault(
+      NativeDatabase.memory(), PatientVaultScope.nativeDjango(42),
+    );
+    addTearDown(target.close);
+    await expectLater(LocalBackup.restoreVaultJson(target, raw,
+      lookupUndoStatus: (patient, ids) async {
+        active = false;
+        return receipt(patient, ids, []);
+      },
+      isSessionActive: () => active,
+    ), throwsStateError);
+    expect(await target.countLogs(), 0);
+  });
+
+  test('native sync checks all rows before upload and never sends tombstones', () async {
+    await insert(a);
+    await insert(b);
+    await insert(c, status: 'synced');
+    final api = MockApiClient();
+    when(() => api.canSyncClinicalData).thenReturn(true);
+    when(() => api.batchSyncLogs(any())).thenAnswer((_) async => [b]);
+    final sender = SyncService(db, api,
+      documentUndoLookup: (patient, ids) async {
+        expect(ids, [a,b,c]);
+        return receipt(patient, ids, [a,c]);
+      },
+    );
+    addTearDown(sender.dispose);
+    await sender.syncPendingLogs();
+    final payload = verify(() => api.batchSyncLogs(captureAny())).captured.single
+        as List<Map<String,dynamic>>;
+    expect(payload.map((r) => r['client_uuid']), [b]);
+    expect((await db.getDocumentUndoConflicts()).map((r) => r.clientUuid).toSet(), {a,c});
+    expect(sender.state.value, SyncUiState.error);
+  });
+
+  test('native sync refuses upload when verification is unavailable', () async {
+    final id = await insert(a);
+    final api = MockApiClient();
+    when(() => api.canSyncClinicalData).thenReturn(true);
+    final sender = SyncService(db, api,
+      failureLogger: (_, _, _) {},
+      documentUndoLookup: (_, _) async => throw StateError('synthetic outage'),
+    );
+    addTearDown(sender.dispose);
+    await sender.syncPendingLogs();
+    verifyNever(() => api.batchSyncLogs(any()));
+    expect((await db.getLogById(id))!.syncAttempts, 0);
+    expect(sender.state.value, SyncUiState.error);
   });
 
 }

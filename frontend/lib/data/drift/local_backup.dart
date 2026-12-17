@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import 'database.dart';
+import 'document_undo_reconciler.dart' show DocumentUndoLookup;
+import '../../services/sync_api_contract.dart';
 import 'patient_treatment_declaration_store.dart';
 
 /// Versioned local-first backup/restore for IAMINA's Drift-owned pilot data.
@@ -84,8 +86,10 @@ final class LocalBackup {
 
   static Future<void> restoreVaultJson(
     AppDatabase db,
-    String rawBackup,
-  ) async {
+    String rawBackup, {
+    DocumentUndoLookup? lookupUndoStatus,
+    bool Function()? isSessionActive,
+  }) async {
     final scope = db.patientVaultScope;
     if (scope == null) {
       throw StateError('A scoped backup requires a scoped destination.');
@@ -143,13 +147,16 @@ final class LocalBackup {
       _validatedTreatmentDeclarationRow(row);
     }
     root['formatVersion'] = formatVersion;
-    return _restoreRows(db, root, declarations: declarations);
+    return _restoreRows(db, root, declarations: declarations,
+      lookupUndoStatus: lookupUndoStatus, isSessionActive: isSessionActive);
   }
 
   static Future<void> _restoreRows(
     AppDatabase db,
     Map<String, dynamic> root, {
     List<Map<String, dynamic>> declarations = const [],
+    DocumentUndoLookup? lookupUndoStatus,
+    bool Function()? isSessionActive,
   }) async {
 
     if (root['formatVersion'] != formatVersion) {
@@ -174,7 +181,7 @@ final class LocalBackup {
 
     // Decode every row before opening the destructive transaction. A malformed
     // payload therefore cannot clear a healthy local database.
-    final logs = _rows(root, 'logEntries')
+    var logs = _rows(root, 'logEntries')
         .map(LogEntryData.fromJson)
         .toList(growable: false);
     final profiles = _rows(root, 'patientProfiles')
@@ -202,7 +209,53 @@ final class LocalBackup {
       throw StateError('Restore owner mismatch; original data preserved.');
     }
 
+    // A native restore is a new source of potentially stale rows, even when
+    // the destination has never observed the server tombstones. Do not admit
+    // unverified readings offline or interpret a missing receipt as clean.
+    final patientId = db.patientVaultScope?.nativeDjangoUserId;
+    final candidates = logs.where((row) =>
+        row.syncStatus != documentUndoConflictStatus).toList();
+    final requiresProbe = patientId != null && candidates.isNotEmpty;
+    void requireRestoreSession() {
+      if (requiresProbe && (isSessionActive?.call() != true ||
+          db.patientVaultScope?.nativeDjangoUserId != patientId)) {
+        throw StateError('Native backup verification unavailable.');
+      }
+    }
+    if (patientId != null && candidates.isNotEmpty) {
+      requireRestoreSession();
+      if (lookupUndoStatus == null) {
+        throw StateError('Native backup requires fresh undo verification.');
+      }
+      final ids = candidates.map((row) => row.clientUuid).toList();
+      if (ids.toSet().length != ids.length) {
+        throw const FormatException('Duplicate backup UUID.');
+      }
+      final undone = <String>{};
+      for (var offset = 0; offset < ids.length; offset += 200) {
+        requireRestoreSession();
+        final page = documentUndoRequestIds(ids.skip(offset).take(200));
+        final receipt = await lookupUndoStatus(patientId, page);
+        requireRestoreSession();
+        if (receipt.patientId != patientId ||
+            receipt.checkedIds.length != page.length ||
+            !receipt.checkedIds.containsAll(page) ||
+            !receipt.checkedIds.containsAll(receipt.undoneIds)) {
+          throw StateError('Invalid backup undo verification.');
+        }
+        undone.addAll(receipt.undoneIds);
+      }
+      logs = [for (final row in logs)
+        if (undone.contains(row.clientUuid))
+          if (row.syncStatus == 'd5_candidate_local')
+            throw StateError('Versioned reading conflicts with document undo.')
+          else
+            row.copyWith(syncStatus: documentUndoConflictStatus, errorSync: true)
+        else row];
+    }
+
     await db.transaction(() async {
+      requireRestoreSession();
       // Never let an older backup erase a known server-confirmed undo or a
       // locally retained independent edit. Refuse before any destructive write.
       // This is a same-vault guard, not freshness proof for a new device.
@@ -211,6 +264,7 @@ final class LocalBackup {
       if (conflicts.any((row) => incomingByUuid[row.clientUuid] != row)) {
         throw StateError('Backup would overwrite a document undo conflict.');
       }
+      requireRestoreSession();
       await db.customStatement('DELETE FROM patient_treatment_declarations_v1');
       await db.delete(db.logEntries).go();
       await db.delete(db.patientProfiles).go();
@@ -279,6 +333,7 @@ final class LocalBackup {
         reminders.length,
         db.reminders.count().getSingle(),
       );
+      requireRestoreSession();
     });
   }
 

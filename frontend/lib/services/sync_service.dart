@@ -6,6 +6,8 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
 import '../data/drift/database.dart';
+import '../data/drift/document_undo_reconciler.dart';
+import 'document_undo_transport.dart';
 import '../data/drift/patient_treatment_declaration_store.dart';
 import 'auth_epoch.dart';
 import 'api_client.dart';
@@ -37,6 +39,8 @@ class SyncService {
   final ApiClient _apiClient;
   final SyncFailureLogger _failureLogger;
   final bool Function()? _canUseNetwork;
+  final DocumentUndoLookup? _documentUndoLookup;
+  bool _logSyncRunning = false;
   final Connectivity _connectivity = Connectivity();
   // One synchronizer is bound to one auth epoch: a retired session may never
   // upload its pending medical rows under a new patient's bearer.
@@ -63,8 +67,10 @@ class SyncService {
     this._apiClient, {
     SyncFailureLogger? failureLogger,
     bool Function()? canUseNetwork,
+    DocumentUndoLookup? documentUndoLookup,
   }) : _failureLogger = failureLogger ?? _defaultFailureLogger,
-       _canUseNetwork = canUseNetwork;
+       _canUseNetwork = canUseNetwork,
+       _documentUndoLookup = documentUndoLookup;
 
   static void _defaultFailureLogger(
     String operation,
@@ -84,7 +90,7 @@ class SyncService {
       state.value = SyncUiState.localOnly;
       return;
     }
-    unawaited(_resumeTreatmentOnAuthenticatedStartup());
+    unawaited(resumeAfterUnlock());
     _connectivitySubscription = _connectivity.onConnectivityChanged.listen((
       results,
     ) {
@@ -313,10 +319,47 @@ class SyncService {
   }
 
   Future<void> syncPendingLogs() async {
-    if (!_sessionActive || isSyncing.value) return;
+    if (!_sessionActive || _logSyncRunning || isSyncing.value) return;
+    _logSyncRunning = true;
+    try {
+      await _syncPendingLogsOnce();
+    } finally {
+      _logSyncRunning = false;
+    }
+  }
+
+  Future<void> _syncPendingLogsOnce() async {
+    if (!_sessionActive) return;
     if (!_apiClient.canSyncClinicalData) {
       state.value = SyncUiState.localOnly;
       return;
+    }
+
+    // Reconcile even already-synced rows before native clinical egress.
+    // A missing/malformed receipt is not permission to send stale readings.
+    final owner = _db.patientVaultScope?.nativeDjangoUserId;
+    if (owner != null) {
+      try {
+        final reconciler = DocumentUndoReconciler(
+          db: _db, patientId: owner, isSessionActive: () => _sessionActive,
+          lookup: _documentUndoLookup ?? (patient, ids) => lookupDocumentUndoStatus(
+            _apiClient, patientId: patient, clientUuids: ids,
+            isSessionActive: () => _sessionActive,
+          ),
+        );
+        var after = 0;
+        while (_sessionActive) {
+          final page = await reconciler.reconcilePage(afterId: after);
+          if (!_sessionActive) return;
+          if (page.checked < 200) break;
+          after = page.lastId;
+        }
+      } catch (error, stackTrace) {
+        if (!_sessionActive) return;
+        state.value = SyncUiState.error;
+        _failureLogger('document_undo_preflight', error.runtimeType.toString(), stackTrace);
+        return;
+      }
     }
 
     // An explicit retry must remain usable and testable without consulting a
