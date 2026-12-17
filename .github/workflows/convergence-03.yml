@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -39,7 +39,7 @@ jobs:
           PY
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -q
   flutter-regression:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -74,7 +74,7 @@ jobs:
           flutter test --no-pub --reporter expanded
 
   pg16-security:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -178,7 +178,7 @@ jobs:
           python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
 
   d1-linux-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -267,7 +267,7 @@ jobs:
   # One build per target, on Linux. Both browser engines verify the same bytes.
 
   d1-macos-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -302,7 +302,7 @@ jobs:
   # reproduces them without substituting them for Safari-target evidence.
 
   d10-qualification:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     strategy:
       fail-fast: false
       matrix:
@@ -525,7 +525,7 @@ jobs:
           retention-days: 14
 
   d22-ergonomics:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     strategy:
       fail-fast: false
       matrix:
@@ -600,7 +600,7 @@ jobs:
 
   common-sha-gate:
     needs: [source, flutter-regression, pg16-security, d1-linux-storage, d1-macos-storage, d10-qualification, d22-ergonomics]
-    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -698,23 +698,24 @@ jobs:
 
   d5-boundary-codec-delta:
     # Numeric fixture partition and existing codec only; no persistence or admission.
-    if: ${{ github.event.before == 'f0d81d5050f014c56ed6c4cff41c531c253df082' }}
+    if: ${{ github.event.before == 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
           ref: ${{ github.sha }}
       - name: Attest exact isolated scope
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = ef05022c370c01585f03d4501e969c30a648fc74
-          test "$(git rev-parse HEAD^^)" = f0d81d5050f014c56ed6c4cff41c531c253df082
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
-          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/contracts/glucose_boundary_candidate.py frontend/lib/core/domain/glucose_boundary_candidate.dart frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart frontend/test/fixtures/d5_11_boundaries.json scripts/d5_11_verify_boundary_codec.py)"
+          test "$(git rev-parse HEAD^)" = cae6d9c270d95f9f28420effdf2a96a71f25cf4f
+          test "$(git rev-parse HEAD^^)" = ef05022c370c01585f03d4501e969c30a648fc74
+          test "$(git rev-parse HEAD^^^)" = f0d81d5050f014c56ed6c4cff41c531c253df082
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart frontend/test/fixtures/d5_11_boundaries_fixture.dart scripts/d5_11_verify_boundary_codec.py)"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/contracts/glucose_boundary_candidate.py frontend/lib/core/domain/glucose_boundary_candidate.dart frontend/test/core/domain/d5_11_glucose_boundary_candidate_test.dart frontend/test/fixtures/d5_11_boundaries.json frontend/test/fixtures/d5_11_boundaries_fixture.dart scripts/d5_11_verify_boundary_codec.py)"
           test "$(git rev-parse HEAD:frontend/test/fixtures/d5_11_boundaries.json)" = 7540a3ca513913dca9491c6d884088f2678d9bb3
           test "$(git rev-parse HEAD:frontend/lib/core/domain/glucose_quantity_storage_envelope.dart)" = 12f326dac032fa56a29e85dc34455e2fd1781fed
           test "$(git rev-parse HEAD:backend/diabetes/contracts/glucose_quantity_candidate.py)" = dde2e2c393c3efbb2e45559a31db00003fbee8b3
@@ -742,8 +743,7 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter gen-l10n
           git diff --exit-code
-          fixture="$(cat test/fixtures/d5_11_boundaries.json)"
-          flutter test --no-pub --reporter expanded --dart-define="D5_11_FIXTURES=$fixture" test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
-          flutter test --no-pub --platform chrome --reporter expanded --dart-define="D5_11_FIXTURES=$fixture" test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          flutter test --no-pub --reporter expanded test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          flutter test --no-pub --platform chrome --reporter expanded test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
           git diff --exit-code
           echo "D5_BOUNDARY_CODEC_DELTA_PASS source=$GITHUB_SHA"

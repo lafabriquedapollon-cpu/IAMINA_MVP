@@ -18,7 +18,14 @@ FIXTURES = Path(__file__).resolve().parents[1] / "frontend/test/fixtures/d5_11_b
 
 class D5BoundaryCodecCandidate(unittest.TestCase):
     def test_shared_exact_partition_and_v1_token(self):
-        cases = json.loads(FIXTURES.read_text())
+        source = FIXTURES.read_text(encoding="utf-8")
+        expected_dart = "// Generated from d5_11_boundaries.json; verified byte-for-byte in CI.\nconst d5BoundaryFixtureJson = r'''" + source + "''';\n"
+        self.assertEqual(
+            FIXTURES.with_name("d5_11_boundaries_fixture.dart").read_text(encoding="utf-8"),
+            expected_dart,
+            "compiled Dart fixture must exactly match canonical JSON",
+        )
+        cases = json.loads(source)
         self.assertEqual(len(cases), 53)
         v1_count = 0
         accepted = 0

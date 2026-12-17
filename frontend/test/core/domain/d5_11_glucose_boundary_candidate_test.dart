@@ -5,7 +5,9 @@ import 'package:amina/features/dashboard/widgets/add_log_sheet.dart'
     show classifyGlucoseEntrySafety;
 import 'package:flutter_test/flutter_test.dart';
 
-const input = String.fromEnvironment('D5_11_FIXTURES');
+import '../../fixtures/d5_11_boundaries_fixture.dart';
+
+const input = d5BoundaryFixtureJson;
 void main() {
   test('shared exact partition, canonical v1 and precision probes', () {
     expect(input, isNotEmpty);
