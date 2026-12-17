@@ -1,9 +1,17 @@
+import 'package:amina/data/drift/database.dart';
 import 'package:amina/features/companion/companion_conversation_screen.dart';
+import 'package:amina/features/dashboard/widgets/add_log_sheet.dart';
+import 'package:amina/features/journal/add_log_screen.dart';
+import 'package:amina/l10n/app_localizations.dart';
+import 'package:amina/modules/diabetes_module.dart';
 import 'package:amina/services/companion_service.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
 class _SyntheticReply extends CompanionService {
   final bool urgent;
@@ -25,6 +33,66 @@ class _SyntheticReply extends CompanionService {
 }
 
 void main() {
+  for (final locale in const [Locale('fr'), Locale('ar')]) {
+    testWidgets('companion handoff opens the real module entry with explicit unit ${locale.languageCode}', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final entry = diabetesModule.fullScreenRoutes.singleWhere((route) => route.path == '/ajouter');
+      final router = GoRouter(
+        initialLocation: '/companion/chat',
+        routes: [
+          GoRoute(
+            path: '/companion/chat',
+            builder: (context, state) => CompanionConversationScreen(service: _SyntheticReply()),
+          ),
+          GoRoute(path: entry.path, builder: (context, state) => entry.builder(state)),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          Provider<AppDatabase>.value(value: db),
+          Provider<PatientProfileData?>.value(value: null),
+        ],
+        child: MaterialApp.router(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final action = find.byKey(const Key('companion-record-glucose'));
+      expect(action, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(action).onPressed, isNotNull);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      final form = find.byType(AddLogScreen);
+      expect(form, findsOneWidget);
+      expect(tester.widget<AddLogScreen>(form).requireExplicitUnit, isTrue);
+      expect(tester.widget<AddLogSheet>(find.byType(AddLogSheet)).requireExplicitUnit, isTrue);
+      expect(find.byKey(const Key('handoff-unit-mg')), findsOneWidget);
+      expect(find.byKey(const Key('handoff-unit-mmol')), findsOneWidget);
+      expect(find.byKey(const Key('glucose-input')), findsNothing);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('save-log-button'))).onPressed, isNull);
+      expect(await db.select(db.logEntries).get(), isEmpty);
+      router.go('/ajouter');
+      await tester.pumpAndSettle();
+      expect(tester.widget<AddLogScreen>(form).requireExplicitUnit, isFalse);
+      expect(tester.widget<AddLogSheet>(find.byType(AddLogSheet)).requireExplicitUnit, isFalse);
+      expect(find.byKey(const Key('handoff-unit-mg')), findsNothing);
+      expect(find.byKey(const Key('glucose-input')), findsOneWidget);
+      expect(await db.select(db.logEntries).get(), isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   for (final locale in const [Locale('fr'), Locale('en'), Locale('ar')]) {
     for (final width in const [390.0, 768.0, 1280.0]) {
       testWidgets('decision #16 selectable replies ${locale.languageCode} ${width.toInt()}',

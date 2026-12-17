@@ -1,11 +1,11 @@
-name: P0-MENA-4 static synthetic visual diagnostic
+name: P0-MENA-4 standard module navigation qualification
 on:
   push:
     branches: [qualification/p0-mena4-static-visual-20261217]
 permissions:
   contents: read
 jobs:
-  static-visual:
+  module-navigation:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -17,124 +17,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = fa0864fc1abd49e56ceb2ad08b7e63e68cca36c5
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/lib/features/dashboard/widgets/add_log_sheet.dart frontend/lib/features/journal/add_log_screen.dart frontend/lib/modules/diabetes_module.dart frontend/test/features/add_log_sheet_test.dart)"
+          test "$(git rev-parse HEAD^)" = bd570e8a12083c15f186e1c6b2ac7ef27f8ce84b
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/test/features/chat/companion_copy_selection_test.dart)"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Build existing visual-only fixture
+      - name: Qualify existing module route without backend or remote identity
         working-directory: frontend
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
-          flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart test/companion_accessibility_semantics_test.dart test/services/companion_service_chat_test.dart test/features/add_log_sheet_test.dart test/features/d4_a_save_once_test.dart
-          flutter build web --release --no-pub --no-web-resources-cdn --target=lib/ui_companion_chat_e2e_main.dart --dart-define=API_BASE_URL=http://127.0.0.1:1 --dart-define=ENABLE_FIREBASE_MIGRATION=false
+          flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart --plain-name 'companion handoff opens the real module entry with explicit unit'
           git diff --exit-code
-          python3 - <<'PY'
-          from pathlib import Path
-          anchor="const IAMINA_HOSTED_REVIEW ="
-          source=Path("web/flutter_bootstrap.js").read_text()
-          artifact=Path("build/web/flutter_bootstrap.js")
-          original=artifact.read_text()
-          assert source.count(anchor)==original.count(anchor)==1
-          prefix,suffix=original.split(anchor,1)
-          assert (anchor+suffix).rstrip()==source[source.index(anchor):].rstrip()
-          assert "_flutter.loader.load" in prefix
-          artifact.write_text(prefix+"\n// Disposable static visual diagnostic, no service worker startup.\n")
-          PY
-      - name: Browser accessibility and screenshot diagnostic
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/visual-venv"
-          source "$RUNNER_TEMP/visual-venv/bin/activate"
-          pip install playwright==1.55.0 Pillow==11.3.0
-          python -m playwright install --with-deps chromium
-          PYTHONPATH=frontend/tool python - <<'PY'
-          import hashlib,json,os,threading
-          from http.server import ThreadingHTTPServer
-          from urllib.parse import urlsplit
-          from playwright.sync_api import sync_playwright,expect
-          from d2_guest_browser_probe import Handler,PROOF,WEB,enable_semantics,shot
-          from h4_egress_guard import static_request_allowed,attach_direct_transport_guard
-          from h4_websocket_guard import attach_websocket_guard
-          PROOF.mkdir(parents=True,exist_ok=True)
-          expected="رد محلي محدود."
-          disclosure="رد محلي محدود — لم يُستخدم الذكاء الاصطناعي الخارجي"
-          results=[]
-          with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
-              thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-              origin=f"http://127.0.0.1:{server.server_port}"
-              try:
-                  with sync_playwright() as pw:
-                      browser=pw.chromium.launch(headless=True)
-                      try:
-                          for w,h in [(390,844),(768,1024),(1280,900)]:
-                              blocked=[];errors=[]
-                              with browser.new_context(locale="ar-MA",viewport={"width":w,"height":h},device_scale_factor=1,service_workers="block") as ctx:
-                                  def guard(route):
-                                      if static_request_allowed(route.request,(origin,)):
-                                          route.continue_()
-                                      else:
-                                          blocked.append("non_static_request");route.abort()
-                                          url=urlsplit(route.request.url)
-                                          print("STATIC_BLOCKED_KIND", route.request.resource_type, "local" if url.netloc==urlsplit(origin).netloc else "external", "font_host" if url.hostname in ("fonts.gstatic.com","fonts.googleapis.com") else "other_host", flush=True)
-                                  ctx.route("**/*",guard)
-                                  attach_websocket_guard(ctx,blocked)
-                                  attach_direct_transport_guard(ctx,blocked)
-                                  page=ctx.new_page()
-                                  page.on("pageerror",lambda e:errors.append(str(e)[:200]))
-                                  page.goto(origin+"/?p1-proof=1&locale=ar",wait_until="domcontentloaded")
-                                  enable_semantics(page)
-                                  field=page.get_by_role("textbox",name="اكتب إلى IAMINA…",exact=True)
-                                  expect(field).to_have_count(1,timeout=30000)
-                                  send=page.get_by_role("button",name="إرسال الرسالة",exact=True)
-                                  expect(send).to_be_visible()
-                                  field_box=field.bounding_box(); send_box=send.bounding_box()
-                                  assert field_box and send_box
-                                  rtl_controls=send_box["x"] < field_box["x"]
-                                  before=shot(page,f"static-{w}-before")
-                                  field.click()
-                                  page.keyboard.insert_text("مرحبا")
-                                  send.click()
-                                  row={"locale":"ar","rtl_controls":rtl_controls,"width":w,"height":h,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":hashlib.sha256((WEB/"main.dart.js").read_bytes()).hexdigest(),"before":before}
-                                  try:
-                                      expect(page.get_by_role("group",name=disclosure,exact=True)).to_have_count(1,timeout=15000)
-                                      expect(page.get_by_role("group",name=disclosure,exact=True)).to_be_visible(timeout=15000)
-                                      row["disclosure_visible"]=True
-                                  except AssertionError:
-                                      row["disclosure_visible"]=False
-                                  finally:
-                                      row["after"]=shot(page,f"static-{w}-after",require_complete=False)
-                                      snapshot=page.locator("body").aria_snapshot(timeout=10000)
-                                      (PROOF/f"static-{w}-aria.txt").write_text(snapshot)
-                                      row["aria_contains_exact_sentence"]=expected in snapshot
-                                      row["exact_dom_text_count"]=page.get_by_text(expected,exact=True).count()
-                                      row["exact_accessible_label_count"]=page.get_by_label(expected,exact=True).count()
-                                      reply=page.get_by_role("group",name=expected,exact=True)
-                                      row["exact_reply_group_count"]=reply.count()
-                                      row["exact_reply_group_visible"]=reply.count()==1 and reply.is_visible()
-                                      row["blocked"]=blocked
-                                      row["errors"]=errors
-                                      results.append(row)
-                                      (PROOF/"matrix.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
-                                  print("STATIC_VISUAL_DIAGNOSTIC",json.dumps(row,ensure_ascii=False),flush=True)
-                                  assert not blocked and not errors
-                                  assert row["after"]["complete"]
-                      finally:
-                          browser.close()
-              finally:
-                  server.shutdown();thread.join(timeout=5)
-          assert len(results)==3
-          assert all(r["rtl_controls"] for r in results), "RTL send position failed"
-          assert all(r["disclosure_visible"] for r in results), "Accessible provenance gate failed"
-          assert all(r["aria_contains_exact_sentence"] and r["exact_accessible_label_count"]==1 and r["exact_reply_group_count"]==1 and r["exact_reply_group_visible"] for r in results), "Exact reply missing or ambiguous in browser accessibility tree"
-          print("STATIC_AR_RTL_REPLY_ACCESSIBILITY_PASS 3/3; visual review required; no integrated clinical PASS")
-          PY
-      - name: Retain static visual evidence even on failure
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: static-companion-visual-${{ github.sha }}
-          path: ${{ runner.temp }}/d2-browser-proof/
-          if-no-files-found: warn
-          retention-days: 14
