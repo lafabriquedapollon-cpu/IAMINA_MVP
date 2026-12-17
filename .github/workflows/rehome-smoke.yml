@@ -292,6 +292,10 @@ jobs:
             test ! -e assets/fonts/d9_local
           fi
 
+      - name: D22 graphics and journal input regressions
+        run: |
+          flutter test --no-pub --reporter expanded test/features/dashboard/glucose_half_dial_input_test.dart test/add_log_frosted_polish_test.dart test/features/dashboard/add_log_finite_post_d22_contract_test.dart test/features/add_log_sheet_test.dart
+
       - name: D3 consent intent UI and scope retirement, without transport activation
         run: |
           set -euo pipefail

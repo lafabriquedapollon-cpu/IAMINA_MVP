@@ -308,6 +308,7 @@ class AddLogGlucoseCard extends StatelessWidget {
         child: ClipRRect(
           borderRadius: radius,
           child: BackdropFilter(
+            enabled: false,
             filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
             child: AnimatedContainer(
               key: const Key('glucose-glass-card'),

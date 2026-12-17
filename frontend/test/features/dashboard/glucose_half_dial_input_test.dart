@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:amina/features/dashboard/widgets/glucose_half_dial_input.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -263,6 +264,70 @@ void main() {
       });
     }
   }
+
+  testWidgets('D22 fixed track does not repaint on selection changes',
+      (tester) async {
+    final controller = TextEditingController(text: '140');
+    addTearDown(controller.dispose);
+    double reading = 140;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: StatefulBuilder(builder: (context, set) => GlucoseHalfDialInput(
+          controller: controller,
+          unit: 'mg/dL',
+          valueMgdl: reading,
+          onTextChanged: (_) {},
+          onValueSelected: (v) => set(() {
+            reading = v;
+            controller.text = v.round().toString();
+          }),
+          onToggleUnit: () {},
+        )),
+      )),
+    ));
+    final track = find.byKey(const Key('glucose-half-dial-arc'));
+    final cursor = find.byKey(const Key('glucose-half-dial-cursor'));
+    final trackBoundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const Key('glucose-half-dial-static-layer')));
+    final cursorBoundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const Key('glucose-half-dial-cursor-layer')));
+    // The boundary counters include parent-only painting. Inspect the
+    // actual recorded picture instead: retaining it means no re-recording.
+    Object recordedPicture(RenderRepaintBoundary boundary) {
+      final layer = boundary.debugLayer!;
+      final pictureLayer = layer.firstChild! as PictureLayer;
+      expect(pictureLayer.picture, isNotNull);
+      return pictureLayer.picture!;
+    }
+    final oldTrackPainter = tester.widget<CustomPaint>(track).painter!;
+    final oldCursorPainter = tester.widget<CustomPaint>(cursor).painter!;
+    final trackBefore = recordedPicture(trackBoundary);
+    var cursorBefore = recordedPicture(cursorBoundary);
+    final bounds = tester.getRect(track);
+    final center = Offset(bounds.center.dx, bounds.bottom - 18);
+    final radius = math.min(bounds.width / 2 - 30, bounds.height - 35);
+    for (final fraction in [.18, .45, .79]) {
+      final angle = math.pi + math.pi * fraction;
+      await tester.tapAt(center + Offset(
+          radius * math.cos(angle), radius * math.sin(angle)));
+      await tester.pump();
+      expect(reading, d22DialMgdlForFraction(fraction).roundToDouble());
+      expect(double.parse(controller.text), reading);
+      expect(recordedPicture(trackBoundary), same(trackBefore));
+      final cursorAfter = recordedPicture(cursorBoundary);
+      expect(cursorAfter, isNot(same(cursorBefore)));
+      cursorBefore = cursorAfter;
+    }
+    expect(tester.widget<CustomPaint>(track).painter!
+        .shouldRepaint(oldTrackPainter), isFalse);
+    expect(tester.widget<CustomPaint>(cursor).painter!
+        .shouldRepaint(oldCursorPainter), isTrue);
+    // Positive control: a real paint must be detected by this oracle.
+    trackBoundary.markNeedsPaint();
+    await tester.pump();
+    expect(recordedPicture(trackBoundary), isNot(same(trackBefore)));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('iPhone vertical swipe on arc edits value WITHOUT scrolling page',
       (tester) async {
