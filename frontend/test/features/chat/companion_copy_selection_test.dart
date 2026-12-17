@@ -1,6 +1,7 @@
 import 'package:amina/features/companion/companion_conversation_screen.dart';
 import 'package:amina/services/companion_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -28,6 +29,8 @@ void main() {
     for (final width in const [390.0, 768.0, 1280.0]) {
       testWidgets('decision #16 selectable replies ${locale.languageCode} ${width.toInt()}',
           (tester) async {
+        final semantics = tester.ensureSemantics();
+        addTearDown(semantics.dispose);
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(width, 900);
         addTearDown(tester.view.resetDevicePixelRatio);
@@ -58,10 +61,47 @@ void main() {
         ).toList();
         expect(selectables.map((w) => w.data), contains('Question de test / سؤال'));
         expect(selectables.map((w) => w.data), contains('Réponse synthétique — نص عربي'));
+        final reply = find.byKey(const Key('companion-assistant-reply-semantics'));
+        expect(reply, findsOneWidget);
+        expect(tester.getSemantics(reply).label, 'Réponse synthétique — نص عربي');
+        expect(find.descendant(of: reply, matching: find.byType(SelectableText)), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
   }
+
+  testWidgets('accessible assistant reply preserves explicit selection and copy', (tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final copies = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copies.add((call.arguments as Map)['text'] as String);
+      }
+      if (call.method == 'Clipboard.hasStrings') return {'value': copies.isNotEmpty};
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(MaterialApp(
+      home: CompanionConversationScreen(service: _SyntheticReply()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('companion-chat-input')), 'Bonjour');
+    await tester.tap(find.byKey(const Key('companion-chat-send')));
+    await tester.pumpAndSettle();
+    expect(copies, isEmpty);
+    final editor = tester.state<EditableTextState>(find.descendant(
+      of: find.byKey(const Key('companion-assistant-bubble')),
+      matching: find.byType(EditableText),
+    ));
+    expect(editor.widget.readOnly, isTrue);
+    editor.selectAll(SelectionChangedCause.keyboard);
+    editor.copySelection(SelectionChangedCause.keyboard);
+    await tester.pump();
+    expect(copies, ['Réponse synthétique — نص عربي']);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('urgent alert keeps readable live-region label alongside selectable text', (tester) async {
     await tester.pumpWidget(MaterialApp(

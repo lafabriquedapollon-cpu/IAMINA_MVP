@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = d5c7e5a965123c6c9b635cac7f660054034473d7
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-static-visual.yml'
+          test "$(git rev-parse HEAD^)" = 9feb428aa242dcfb34be5e2caa5fb11d9541e96c
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/test/features/chat/companion_copy_selection_test.dart)"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -27,6 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
+          flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart test/companion_accessibility_semantics_test.dart test/services/companion_service_chat_test.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=lib/ui_companion_chat_e2e_main.dart --dart-define=API_BASE_URL=http://127.0.0.1:1 --dart-define=ENABLE_FIREBASE_MIGRATION=false
           git diff --exit-code
           python3 - <<'PY'
@@ -113,7 +114,8 @@ jobs:
                   server.shutdown();thread.join(timeout=5)
           assert len(results)==2
           assert all(r["disclosure_visible"] for r in results), "Accessible provenance gate failed"
-          print("STATIC_DIAGNOSTIC_CAPTURED; visual review required; exact reply accessibility remains separately reported; no integrated clinical PASS")
+          assert all(r["aria_contains_exact_sentence"] for r in results), "Exact reply missing in browser accessibility tree"
+          print("STATIC_REPLY_ACCESSIBILITY_PASS 2/2; visual review required; no integrated clinical PASS")
           PY
       - name: Retain static visual evidence even on failure
         if: always()
