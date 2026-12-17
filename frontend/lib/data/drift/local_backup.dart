@@ -71,7 +71,7 @@ final class LocalBackup {
     }
     final root = _asMap(jsonDecode(rawBackup), 'backup root');
     if (root['vaultName'] != null) {
-      throw FormatException('Scoped data cannot be imported as legacy data');
+      throw const FormatException('Scoped data cannot be imported as legacy data');
     }
     final existingDeclarations = await db.customSelect(
       'SELECT user_id FROM patient_treatment_declarations_v1 LIMIT 1',
@@ -93,7 +93,7 @@ final class LocalBackup {
     final root = _asMap(jsonDecode(rawBackup), 'backup root');
     if (root['formatVersion'] != scopedFormatVersion ||
         root['vaultName'] != scope.databaseName) {
-      throw FormatException('Backup vault identity mismatch');
+      throw const FormatException('Backup vault identity mismatch');
     }
     // Check owner before touching even a single destination row. Restoring
     // old unscoped backup requires an explicit, separate recovery flow.
@@ -102,7 +102,7 @@ final class LocalBackup {
     if (profiles.length > 1 ||
         profiles.any((row) => row['userId'] != owner) ||
         (profiles.isEmpty && _hasUnownedClinicalRows(root))) {
-      throw FormatException('Backup does not match its patient vault owner');
+      throw const FormatException('Backup does not match its patient vault owner');
     }
     final legacyV10 = root['schemaVersion'] == 10 &&
         db.schemaVersion == 11 && root['treatmentDeclarations'] == null;
@@ -112,7 +112,7 @@ final class LocalBackup {
         db.schemaVersion == 12;
     if (!legacyV10 && root['schemaVersion'] == 11 &&
         root['treatmentDeclarations'] == null) {
-      throw FormatException('D7 declarations missing from patient backup');
+      throw const FormatException('D7 declarations missing from patient backup');
     }
     if (legacyV10 || olderV11) {
       final existingDeclarations = await db.customSelect(
@@ -138,7 +138,7 @@ final class LocalBackup {
           ];
     for (final row in declarations) {
       if (row['user_id'] != owner || profiles.isEmpty) {
-        throw FormatException('Foreign patient treatment declaration');
+        throw const FormatException('Foreign patient treatment declaration');
       }
       _validatedTreatmentDeclarationRow(row);
     }

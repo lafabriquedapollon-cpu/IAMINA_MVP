@@ -140,13 +140,17 @@ class SyncService {
       final profile = await _apiClient.getProfile();
       if (!_sessionActive || profile == null) return;
       if (profile['treatment_declaration_source'] != 'patient_declared' ||
-          profile['treatment_declaration_version'] != 1) return;
+          profile['treatment_declaration_version'] != 1) {
+        return;
+      }
       final status = profile['treatment_declaration_state'];
       final codes = profile['treatment_declarations'];
       final timestamp = profile['treatment_declaration_updated_at'];
       if (status is! String || codes is! List ||
           codes.any((item) => item is! String) ||
-          timestamp is! String) return;
+          timestamp is! String) {
+        return;
+      }
       // Remote CAS evidence must be timezone-aware, exactly like the
       // acknowledgement path. A naive timestamp is not server proof.
       final updatedAt = verifiedServerTreatmentRevision(profile);
@@ -175,7 +179,9 @@ class SyncService {
       return false;
     }
     if (!_sessionActive || _treatmentSyncing ||
-        _db.patientVaultScope?.nativeDjangoUserId == null) return false;
+        _db.patientVaultScope?.nativeDjangoUserId == null) {
+      return false;
+    }
     _treatmentSyncing = true;
     try {
       final store = PatientTreatmentDeclarationStore(_db);
