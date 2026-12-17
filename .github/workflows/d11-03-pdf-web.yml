@@ -68,21 +68,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 7
       - name: Attest reported statistics UI delta and no deployment
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 'deffd0b2cd2658e982205236f51457e18be822d1'
+          test "$(git rev-parse HEAD^)" = '6ba170e6472261ea027a608039a50f6199bc8c7e'
           diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_pdf_browser_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^)" = 'c10db3d59fdc7e2855ecbe5d1e5a24d1624485e7'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/tool/d11_pdf_browser_probe.py) <(git diff --name-only HEAD^^ HEAD^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^)" = '44038491e56b98d7f73cbe73896b418a7e511776'
-          test "$(git rev-parse HEAD^^^^)" = 'ba688c19fa4399e74e2dff503c19fac92d247b5c'
-          test "$(git rev-parse HEAD^^^^^)" = 'ea9d4ed48d7b24b8b27f2646d13d72412446039c'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/test/features/documents/d11_document_clock_test.dart) <(git diff --name-only HEAD^^^ HEAD^^ | LC_ALL=C sort)
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_browser_probe.dart) <(git diff --name-only HEAD^^^^ HEAD^^^ | LC_ALL=C sort)
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-web.yml frontend/lib/core/localization/document_import_localized_copy.dart frontend/lib/data/models/document_models.dart frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/lib/services/api_client.dart frontend/test/features/documents/d11_document_clock_test.dart frontend/tool/d11_browser_probe.dart frontend/tool/d11_pdf_browser_probe.py qualification/d11/pdf_browser_verify.py) <(git diff --name-only HEAD^^^^^ HEAD^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^)" = 'deffd0b2cd2658e982205236f51457e18be822d1'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_pdf_browser_probe.py) <(git diff --name-only HEAD^^ HEAD^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^)" = 'c10db3d59fdc7e2855ecbe5d1e5a24d1624485e7'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/tool/d11_pdf_browser_probe.py) <(git diff --name-only HEAD^^^ HEAD^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^)" = '44038491e56b98d7f73cbe73896b418a7e511776'
+          test "$(git rev-parse HEAD^^^^^)" = 'ba688c19fa4399e74e2dff503c19fac92d247b5c'
+          test "$(git rev-parse HEAD^^^^^^)" = 'ea9d4ed48d7b24b8b27f2646d13d72412446039c'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/test/features/documents/d11_document_clock_test.dart) <(git diff --name-only HEAD^^^^ HEAD^^^ | LC_ALL=C sort)
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_browser_probe.dart) <(git diff --name-only HEAD^^^^^ HEAD^^^^ | LC_ALL=C sort)
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-web.yml frontend/lib/core/localization/document_import_localized_copy.dart frontend/lib/data/models/document_models.dart frontend/lib/features/documents/document_import_screen.dart frontend/lib/features/documents/document_import_screen_presentation.dart frontend/lib/services/api_client.dart frontend/test/features/documents/d11_document_clock_test.dart frontend/tool/d11_browser_probe.dart frontend/tool/d11_pdf_browser_probe.py qualification/d11/pdf_browser_verify.py) <(git diff --name-only HEAD^^^^^^ HEAD^^ | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'

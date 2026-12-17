@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import traceback
 from functools import partial
 from contextlib import contextmanager
 
@@ -89,6 +90,8 @@ def exercise(browser, origin, engine, lang, w, h):
     ctx.route("**/*", guard)
     page = ctx.new_page()
     attempts, request_events = [], []
+    crashed = []
+    page.on("crash", lambda _: crashed.append(True))
     # Only event types/coordinates and route names; no field values or headers.
     page.add_init_script("""window.d11PointerEvents = [];
       for (const name of ['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','click']) {
@@ -286,14 +289,30 @@ def exercise(browser, origin, engine, lang, w, h):
                 "attempts":attempts,"requests":request_events}
         print("PASS",label,flush=True)
     except Exception as exc:
-        page.screenshot(path=str(proof/f"{label}-failure.png"))
+        # Preserve the original failure even if the page or browser has died.
+        # Do not log exception messages, URLs, payloads or bearer tokens.
+        trace=[{"function":f.name,"line":f.lineno} for f in traceback.extract_tb(exc.__traceback__)
+               if Path(f.filename).name==Path(__file__).name]
+        capture_error=None
+        dialog_open=None
+        try:
+            page.screenshot(path=str(proof/f"{label}-failure.png"),timeout=5000)
+        except Exception as capture_exc:
+            capture_error=type(capture_exc).__name__
+        try:
+            if not crashed and not page.is_closed():
+                dialog_open="d11-source-clock-analyze" in ui()
+        except Exception:
+            pass
         # No browser payloads, tokens or raw document bytes in reports.
         result={"case":label,"status":"FAIL","source":os.environ["GITHUB_SHA"],
                 "frames":frames,"network":network,"blocked_count":len(blocked),
                 "browser_error_count":len(errors),"failure_type":type(exc).__name__,
                 "attempts":attempts,"requests":request_events,
-                "dialog_open": "d11-source-clock-analyze" in ui()}
-        print("FAIL",label,type(exc).__name__,json.dumps({"requests":request_events,"last_attempt":attempts[-1] if attempts else None,"dialog_open":result["dialog_open"],"blocked_count":len(blocked)}),flush=True)
+                "dialog_open":dialog_open,"page_crashed":bool(crashed),
+                "failure_trace":trace,"failure_capture_error":capture_error,
+                "last_frame":frames[-1]["file"] if frames else None}
+        print("FAIL",label,type(exc).__name__,json.dumps({"requests":request_events,"last_attempt":attempts[-1] if attempts else None,"dialog_open":dialog_open,"blocked_count":len(blocked),"page_crashed":bool(crashed),"failure_trace":trace,"failure_capture_error":capture_error,"last_frame":result["last_frame"]}),flush=True)
         raise
     finally:
         if "result" in locals():
@@ -302,16 +321,19 @@ def exercise(browser, origin, engine, lang, w, h):
 
 failures = []
 with serve() as origin, sync_playwright() as pw:
-    for engine in ("chromium","webkit"):
-        browser=getattr(pw,engine).launch()
+    # Isolate browser processes, not just contexts. Run the unexplained failure
+    # first; every case still runs once, with its own synthetic fixture.
+    ordered=sorted(cases,key=lambda case:case!=("webkit","ar",390,844))
+    for engine,lang,w,h in ordered:
+        browser=None
         try:
-            for e,lang,w,h in cases:
-                if e==engine:
-                    try:
-                        exercise(browser,origin,e,lang,w,h)
-                    except Exception as exc:
-                        failures.append((e,lang,w,h,type(exc).__name__))
+            browser=getattr(pw,engine).launch()
+            exercise(browser,origin,engine,lang,w,h)
+        except Exception as exc:
+            failures.append((engine,lang,w,h,type(exc).__name__))
+            print("CASE_ERROR",engine,lang,w,h,type(exc).__name__,flush=True)
         finally:
-            browser.close()
+            if browser is not None:
+                browser.close()
 assert not failures, failures
 print("D11_PDF_BROWSER_REAL_HTTP_PASS 12/12",flush=True)
