@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -39,7 +39,7 @@ jobs:
           PY
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -q
   flutter-regression:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -74,7 +74,7 @@ jobs:
           flutter test --no-pub --reporter expanded
 
   pg16-security:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -178,7 +178,7 @@ jobs:
           python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
 
   d1-linux-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -267,7 +267,7 @@ jobs:
   # One build per target, on Linux. Both browser engines verify the same bytes.
 
   d1-macos-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -302,7 +302,7 @@ jobs:
   # reproduces them without substituting them for Safari-target evidence.
 
   d10-qualification:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     strategy:
       fail-fast: false
       matrix:
@@ -525,7 +525,7 @@ jobs:
           retention-days: 14
 
   d22-ergonomics:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     strategy:
       fail-fast: false
       matrix:
@@ -600,7 +600,7 @@ jobs:
 
   common-sha-gate:
     needs: [source, flutter-regression, pg16-security, d1-linux-storage, d1-macos-storage, d10-qualification, d22-ergonomics]
-    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' && github.event.before != 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -874,3 +874,40 @@ jobs:
           PYTHONPATH=. python ../scripts/d5_12_verify_isolated_storage.py
           git diff --exit-code
           echo "D5_STORAGE_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-confirmation-candidate-delta:
+    # Pure draft/envelope contract only. No vault or admission changes.
+    if: ${{ github.event.before == 'eaa3458cb816e72722791ba3b4c8c065cc4d3388' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          ref: ${{ github.sha }}
+      - name: Attest pure confirmation scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 0ceac148ba8a8a2ee36b20a3d028e4da87c78f31
+          test "$(git rev-parse HEAD^^)" = eaa3458cb816e72722791ba3b4c8c065cc4d3388
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
+          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml frontend/lib/core/domain/d5_glucose_confirmation_candidate.dart frontend/test/core/domain/d5_glucose_confirmation_candidate_test.dart)"
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; UI/vault admission remains HOLD"
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Pure explicit confirmation on VM and Chrome
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+          git diff --exit-code
+          flutter analyze --no-pub --no-fatal-infos lib/core/domain/d5_glucose_confirmation_candidate.dart test/core/domain/d5_glucose_confirmation_candidate_test.dart
+          flutter test --no-pub --reporter expanded test/core/domain/d5_glucose_confirmation_candidate_test.dart test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          flutter test --no-pub --platform chrome --reporter expanded test/core/domain/d5_glucose_confirmation_candidate_test.dart test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
+          git diff --exit-code
+          echo "D5_CONFIRMATION_CANDIDATE_PASS source=$GITHUB_SHA"
