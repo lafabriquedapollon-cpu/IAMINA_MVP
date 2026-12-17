@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = b6698cec1f0509c7c3bd902e20bf00639fd5b212
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/test/features/chat/companion_copy_selection_test.dart)"
+          test "$(git rev-parse HEAD^)" = fb6ac1f89e6920a573be93464bf1a61cf8fa87cf
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-static-visual.yml'
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -90,7 +90,8 @@ jobs:
                                   page.get_by_role("button",name="Envoyer le message",exact=True).click()
                                   row={"width":w,"height":h,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":hashlib.sha256((WEB/"main.dart.js").read_bytes()).hexdigest(),"before":before}
                                   try:
-                                      expect(page.get_by_role("textbox",name=disclosure,exact=True)).to_be_visible(timeout=15000)
+                                      expect(page.get_by_role("group",name=disclosure,exact=True)).to_have_count(1,timeout=15000)
+                                      expect(page.get_by_role("group",name=disclosure,exact=True)).to_be_visible(timeout=15000)
                                       row["disclosure_visible"]=True
                                   except AssertionError:
                                       row["disclosure_visible"]=False
@@ -101,6 +102,9 @@ jobs:
                                       row["aria_contains_exact_sentence"]=expected in snapshot
                                       row["exact_dom_text_count"]=page.get_by_text(expected,exact=True).count()
                                       row["exact_accessible_label_count"]=page.get_by_label(expected,exact=True).count()
+                                      reply=page.get_by_role("group",name=expected,exact=True)
+                                      row["exact_reply_group_count"]=reply.count()
+                                      row["exact_reply_group_visible"]=reply.count()==1 and reply.is_visible()
                                       row["blocked"]=blocked
                                       row["errors"]=errors
                                       results.append(row)
@@ -114,7 +118,7 @@ jobs:
                   server.shutdown();thread.join(timeout=5)
           assert len(results)==2
           assert all(r["disclosure_visible"] for r in results), "Accessible provenance gate failed"
-          assert all(r["aria_contains_exact_sentence"] for r in results), "Exact reply missing in browser accessibility tree"
+          assert all(r["aria_contains_exact_sentence"] and r["exact_accessible_label_count"]==1 and r["exact_reply_group_count"]==1 and r["exact_reply_group_visible"] for r in results), "Exact reply missing or ambiguous in browser accessibility tree"
           print("STATIC_REPLY_ACCESSIBILITY_PASS 2/2; visual review required; no integrated clinical PASS")
           PY
       - name: Retain static visual evidence even on failure
