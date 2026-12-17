@@ -127,7 +127,12 @@ def exercise(browser, origin, engine, lang, w, h):
         rect=control(key,enabled)
         for _ in range(5):
             x,y=rect["x"]+rect["w"]/2,rect["y"]+rect["h"]/2
-            if 0<=x<w and 0<=y<h:
+            # The AGP review is inside a clipped scroll region above a fixed footer.
+            # Its render box may be inside the window but outside the hit-test region.
+            bottom=h
+            if key=="d11-aggregate-review":
+                bottom=control("d11-confirm-import")["y"]-8
+            if 0<=x<w and 0<=y<bottom and (key!="d11-aggregate-review" or rect["y"]+rect["h"]<=bottom):
                 before=page.evaluate("window.d11PointerEvents.length")
                 attempt={"key":key,"x":x,"y":y,"input":"touch" if w<1000 else "mouse","event_index":before}
                 attempts.append(attempt)
@@ -139,7 +144,7 @@ def exercise(browser, origin, engine, lang, w, h):
                 attempt["events"]=page.evaluate("i=>window.d11PointerEvents.slice(i)",before)
                 return
             page.mouse.move(w/2,h/2)
-            page.mouse.wheel(0, min(450,max(-450,y-h/2)))
+            page.mouse.wheel(0, min(450,max(-450,y-bottom/2)))
             page.wait_for_timeout(200)
             rect=control(key,enabled)
         raise AssertionError(("not reachable",key,rect))
