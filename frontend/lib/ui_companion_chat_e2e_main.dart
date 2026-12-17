@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/theme/app_theme.dart';
 import 'features/companion/companion_conversation_screen.dart';
 import 'services/auth_service.dart';
 import 'services/companion_service.dart';
@@ -47,7 +48,11 @@ void main() {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(useMaterial3: true, fontFamily: 'Inter'),
+      theme: ThemeData(
+        useMaterial3: true,
+        fontFamily: 'Inter',
+        fontFamilyFallback: arabic ? kOfflineFontFallbacks : null,
+      ),
       home: CompanionConversationScreen(
         service: isP1Proof
             ? _SyntheticP1FallbackService(arabic: arabic)

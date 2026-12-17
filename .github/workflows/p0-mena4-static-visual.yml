@@ -17,7 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 8bf2ab261086b732fdf12368094b5b1cf193dc41
+          test "$(git rev-parse HEAD^)" = c55680d12f69f4e32e2b361a1f078cd415ae66a7
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/ui_companion_chat_e2e_main.dart)"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
@@ -52,6 +52,7 @@ jobs:
           PYTHONPATH=frontend/tool python - <<'PY'
           import hashlib,json,os,threading
           from http.server import ThreadingHTTPServer
+          from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright,expect
           from d2_guest_browser_probe import Handler,PROOF,WEB,enable_semantics,shot
           from h4_egress_guard import static_request_allowed,attach_direct_transport_guard
@@ -75,6 +76,8 @@ jobs:
                                           route.continue_()
                                       else:
                                           blocked.append("non_static_request");route.abort()
+                                          url=urlsplit(route.request.url)
+                                          print("STATIC_BLOCKED_KIND", route.request.resource_type, "local" if url.netloc==urlsplit(origin).netloc else "external", "font_host" if url.hostname in ("fonts.gstatic.com","fonts.googleapis.com") else "other_host", flush=True)
                                   ctx.route("**/*",guard)
                                   attach_websocket_guard(ctx,blocked)
                                   attach_direct_transport_guard(ctx,blocked)
