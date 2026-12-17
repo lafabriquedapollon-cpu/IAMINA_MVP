@@ -15,6 +15,7 @@ from amina.vercel_session_auth import SessionAuth
 from core.observability import EVT_LOG_CREATED, track
 from diabetes.contracts import log_entry as log_input
 from diabetes.models import LogEntry
+from diabetes.models.lab_report import DocumentUndoReading
 from diabetes.services.documents.undo import reading_was_undone
 from diabetes.services.clinical.observation_erasure import (
     reconcile_personal_response_memory_after_source_erasure,
@@ -27,6 +28,8 @@ from diabetes.services.session_cache import invalidate as _invalidate_ctx
 from .kpis import invalidate_kpi_cache as _invalidate_kpis
 from .schemas import (
     BatchSyncResponse,
+    DocumentUndoStatusRequest,
+    DocumentUndoStatusResponse,
     Error,
     LogEntryCreateSchema,
     LogEntrySchema,
@@ -211,6 +214,22 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
     if inserted_new_source and not mutated_existing_source:
         _refresh_clinical_twin_after_source_write(request.user.id)
     return {"synced_ids": synced_uuids, "errors": errors}
+
+
+@router.post("/logs/document-undo-status", response=DocumentUndoStatusResponse, auth=_LOGS_AUTH)
+def document_undo_status(request, data: DocumentUndoStatusRequest):
+    """Check only caller-provided UUIDs, never enumerate another patient's ledger."""
+    patient_id = request.user.pk
+    with transaction.atomic():
+        User.objects.select_for_update().only("pk").get(pk=patient_id)
+        undone = set(DocumentUndoReading.objects.filter(
+            patient_id=patient_id, client_uuid__in=data.client_uuids,
+        ).values_list("client_uuid", flat=True))
+    return DocumentUndoStatusResponse(
+        patient_id=patient_id,
+        checked_ids=data.client_uuids,
+        undone_ids=[value for value in data.client_uuids if value in undone],
+    )
 
 
 @router.get("/logs/{log_id}", response=LogEntrySchema, auth=_LOGS_AUTH)

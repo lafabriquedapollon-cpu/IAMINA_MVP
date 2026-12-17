@@ -153,6 +153,45 @@ class UndoProtectionTest(TestCase):
         self.assertFalse(LabReport.objects.filter(patient=self.patient).exists())
         self.assertTrue(persist(output, self.other, "other-patient").ok)
 
+    def test_typed_undo_status_checks_only_exact_owned_uuids(self):
+        import uuid
+        row = self.document()
+        report = DocumentReadingLink.objects.get(reading=row).report
+        retained = LogEntry.objects.create(patient=self.patient, source="manual",
+            blood_sugar=129, client_uuid=uuid.uuid4())
+        unknown = str(uuid.uuid4())
+        undo_document(patient_id=self.patient.pk, report_id=report.pk)
+        url = "/api/v1/logs/document-undo-status"
+        ids = [str(retained.client_uuid), str(row.client_uuid), unknown]
+        response = self.client.post(url, data={"client_uuids": ids},
+                                    content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {
+            "patient_id": self.patient.pk, "checked_ids": ids,
+            "undone_ids": [str(row.client_uuid)],
+        })
+        self.client.force_login(self.other)
+        response = self.client.post(url, data={"client_uuids": ids},
+                                    content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "patient_id": self.other.pk, "checked_ids": ids, "undone_ids": [],
+        })
+        self.client.logout()
+        response = self.client.post(url, data={"client_uuids": ids},
+                                    content_type="application/json")
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_typed_undo_status_rejects_unbounded_or_ambiguous_requests(self):
+        import uuid
+        url = "/api/v1/logs/document-undo-status"
+        value = str(uuid.uuid4())
+        for ids in ([], [value, value], ["invalid"], [str(uuid.uuid4()) for _ in range(201)]):
+            with self.subTest(size=len(ids)):
+                response = self.client.post(url, data={"client_uuids": ids},
+                                            content_type="application/json")
+                self.assertEqual(response.status_code, 422)
+
     def test_undo_shared_then_last_source(self):
         row = self.document()
         original = DocumentReadingLink.objects.get(reading=row).report

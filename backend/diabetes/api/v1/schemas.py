@@ -228,6 +228,23 @@ class PaginatedLogsResponse(Schema):
     items: List["LogEntrySchema"]
 
 
+class DocumentUndoStatusRequest(Schema):
+    client_uuids: List[UUID] = Field(min_length=1, max_length=200)
+
+    @field_validator("client_uuids")
+    @classmethod
+    def validate_unique_uuids(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("duplicate client UUID")
+        return value
+
+
+class DocumentUndoStatusResponse(Schema):
+    patient_id: int
+    checked_ids: List[UUID]
+    undone_ids: List[UUID]
+
+
 class BatchSyncResponse(Schema):
     synced_ids: List[UUID]
     errors: List[str] = []
