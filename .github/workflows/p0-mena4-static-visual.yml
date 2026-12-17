@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = fb6ac1f89e6920a573be93464bf1a61cf8fa87cf
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/p0-mena4-static-visual.yml'
+          test "$(git rev-parse HEAD^)" = 8bf2ab261086b732fdf12368094b5b1cf193dc41
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/ui_companion_chat_e2e_main.dart)"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -57,8 +57,8 @@ jobs:
           from h4_egress_guard import static_request_allowed,attach_direct_transport_guard
           from h4_websocket_guard import attach_websocket_guard
           PROOF.mkdir(parents=True,exist_ok=True)
-          expected="Réponse locale limitée."
-          disclosure="Réponse locale limitée — IA externe non utilisée"
+          expected="رد محلي محدود."
+          disclosure="رد محلي محدود — لم يُستخدم الذكاء الاصطناعي الخارجي"
           results=[]
           with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
               thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -67,9 +67,9 @@ jobs:
                   with sync_playwright() as pw:
                       browser=pw.chromium.launch(headless=True)
                       try:
-                          for w,h in [(390,844),(1180,860)]:
+                          for w,h in [(390,844),(768,1024),(1280,900)]:
                               blocked=[];errors=[]
-                              with browser.new_context(locale="fr-FR",viewport={"width":w,"height":h},device_scale_factor=1,service_workers="block") as ctx:
+                              with browser.new_context(locale="ar-MA",viewport={"width":w,"height":h},device_scale_factor=1,service_workers="block") as ctx:
                                   def guard(route):
                                       if static_request_allowed(route.request,(origin,)):
                                           route.continue_()
@@ -80,15 +80,20 @@ jobs:
                                   attach_direct_transport_guard(ctx,blocked)
                                   page=ctx.new_page()
                                   page.on("pageerror",lambda e:errors.append(str(e)[:200]))
-                                  page.goto(origin+"/?p1-proof=1",wait_until="domcontentloaded")
+                                  page.goto(origin+"/?p1-proof=1&locale=ar",wait_until="domcontentloaded")
                                   enable_semantics(page)
-                                  field=page.get_by_role("textbox")
+                                  field=page.get_by_role("textbox",name="اكتب إلى IAMINA…",exact=True)
                                   expect(field).to_have_count(1,timeout=30000)
+                                  send=page.get_by_role("button",name="إرسال الرسالة",exact=True)
+                                  expect(send).to_be_visible()
+                                  field_box=field.bounding_box(); send_box=send.bounding_box()
+                                  assert field_box and send_box
+                                  rtl_controls=send_box["x"] < field_box["x"]
                                   before=shot(page,f"static-{w}-before")
                                   field.click()
-                                  page.keyboard.insert_text("Bonjour IAMINA")
-                                  page.get_by_role("button",name="Envoyer le message",exact=True).click()
-                                  row={"width":w,"height":h,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":hashlib.sha256((WEB/"main.dart.js").read_bytes()).hexdigest(),"before":before}
+                                  page.keyboard.insert_text("مرحبا")
+                                  send.click()
+                                  row={"locale":"ar","rtl_controls":rtl_controls,"width":w,"height":h,"source_sha":os.environ["GITHUB_SHA"],"build_sha256":hashlib.sha256((WEB/"main.dart.js").read_bytes()).hexdigest(),"before":before}
                                   try:
                                       expect(page.get_by_role("group",name=disclosure,exact=True)).to_have_count(1,timeout=15000)
                                       expect(page.get_by_role("group",name=disclosure,exact=True)).to_be_visible(timeout=15000)
@@ -116,10 +121,11 @@ jobs:
                           browser.close()
               finally:
                   server.shutdown();thread.join(timeout=5)
-          assert len(results)==2
+          assert len(results)==3
+          assert all(r["rtl_controls"] for r in results), "RTL send position failed"
           assert all(r["disclosure_visible"] for r in results), "Accessible provenance gate failed"
           assert all(r["aria_contains_exact_sentence"] and r["exact_accessible_label_count"]==1 and r["exact_reply_group_count"]==1 and r["exact_reply_group_visible"] for r in results), "Exact reply missing or ambiguous in browser accessibility tree"
-          print("STATIC_REPLY_ACCESSIBILITY_PASS 2/2; visual review required; no integrated clinical PASS")
+          print("STATIC_AR_RTL_REPLY_ACCESSIBILITY_PASS 3/3; visual review required; no integrated clinical PASS")
           PY
       - name: Retain static visual evidence even on failure
         if: always()
