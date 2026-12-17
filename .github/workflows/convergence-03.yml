@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -39,7 +39,7 @@ jobs:
           PY
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -q
   flutter-regression:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -74,7 +74,7 @@ jobs:
           flutter test --no-pub --reporter expanded
 
   pg16-security:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -178,7 +178,7 @@ jobs:
           python -m pytest -q -s core/tests/test_d1_prf_transport_candidate.py
 
   d1-linux-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -267,7 +267,7 @@ jobs:
   # One build per target, on Linux. Both browser engines verify the same bytes.
 
   d1-macos-storage:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -302,7 +302,7 @@ jobs:
   # reproduces them without substituting them for Safari-target evidence.
 
   d10-qualification:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     strategy:
       fail-fast: false
       matrix:
@@ -525,7 +525,7 @@ jobs:
           retention-days: 14
 
   d22-ergonomics:
-    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     strategy:
       fail-fast: false
       matrix:
@@ -600,7 +600,7 @@ jobs:
 
   common-sha-gate:
     needs: [source, flutter-regression, pg16-security, d1-linux-storage, d1-macos-storage, d10-qualification, d22-ergonomics]
-    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' }}
+    if: ${{ always() && github.event.before != '4a0e9c9d92ea9a7b46f24eb0abc172b9347970ce' && github.event.before != '5ce8cd74df7853c7b1446db67f6fde016ce7dcf0' && github.event.before != 'f0d81d5050f014c56ed6c4cff41c531c253df082' && github.event.before != 'cae6d9c270d95f9f28420effdf2a96a71f25cf4f' && github.event.before != '556a6b0aa743549f92fb558668f47002924c0c52' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -747,3 +747,130 @@ jobs:
           flutter test --no-pub --platform chrome --reporter expanded test/core/domain/d5_11_glucose_boundary_candidate_test.dart test/core/domain/d5_05_glucose_quantity_storage_envelope_test.dart
           git diff --exit-code
           echo "D5_BOUNDARY_CODEC_DELTA_PASS source=$GITHUB_SHA"
+
+  d5-storage-read-delta:
+    # Candidate DDL and records on ephemeral PG16 only; no runtime admission.
+    if: ${{ github.event.before == '556a6b0aa743549f92fb558668f47002924c0c52' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_d5_12_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_d5_12_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: d5-ci-synthetic-not-for-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:8000
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      IAMINA_D1_HTTP_MODE: quarantine
+      FIREBASE_CREDENTIALS_PATH: ""
+      ENABLE_FIREBASE_MIGRATION: "False"
+      GEMINI_API_KEY: ""
+      GOOGLE_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KIMI_API_KEY: ""
+      LLM_PROVIDER: fallback
+      USE_KIMI: "False"
+      MEDICAL_PILOT_MODE: "False"
+      LLM_MEDICAL_STREAMING: "False"
+      NARRATION_PROTECTED_PROVIDER_SHADOW: "False"
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: "False"
+      ALLOW_INSULIN_ADVICE: "False"
+      ALLOW_DIAGNOSIS: "False"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+          ref: ${{ github.sha }}
+      - name: Attest exact storage-only scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 4aff7464363e348b29e4e0403a18c822fb9e8a23
+          test "$(git rev-parse HEAD^^)" = c3a46eff5a6bb437ad3386f498aff0659e05d994
+          test "$(git rev-parse HEAD^^^)" = 556a6b0aa743549f92fb558668f47002924c0c52
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/convergence-03.yml"
+          test "$(git diff --name-only HEAD^^^ HEAD)" = "$(printf '%s\n' .github/workflows/convergence-03.yml backend/diabetes/fields/__init__.py backend/diabetes/fields/glucose.py backend/diabetes/migrations/0036_d5_exact_glucose_candidate.py backend/diabetes/models/entry.py backend/diabetes/services/d5_dev_exact_read.py backend/diabetes/services/d5_dev_isolation.py backend/diabetes/services/d5_dev_snapshot.py scripts/d5_12_verify_isolated_storage.py)"
+          test "$DATABASE_URL" = 'postgresql://postgres:postgres@127.0.0.1:5432/iamina_d5_12_ci'
+          test "$IAMINA_D1_HTTP_MODE" = quarantine
+          test -z "${VERCEL:-}"
+          test ! -e .env && test ! -e backend/.env
+          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "COMMON_SHA_GATE=NOT_RUN; migration candidate deliberately CI-only"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install existing backend requirements
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Prove pre-DDL refusal then apply isolated candidate
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python manage.py shell -c "from django.db import connection; from diabetes.services.d5_dev_isolation import require_isolated_dev; require_isolated_dev(connection)"
+          python manage.py migrate diabetes 0035 --noinput
+          python - <<'PY'
+          import django
+          django.setup()
+          from unittest.mock import patch
+          import os
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
+          from diabetes.services.d5_dev_isolation import require_isolated_dev
+          require_isolated_dev(connection)
+          target = [('diabetes', '0036_d5_exact_glucose_candidate')]
+          def column():
+              with connection.cursor() as cur:
+                  return {c.name for c in connection.introspection.get_table_description(cur, 'diabetes_logentry')}
+          before = column()
+          assert 'glucose_quantity_evidence' not in before
+          with patch.dict(os.environ, {'VERCEL': '1'}):
+              try:
+                  MigrationExecutor(connection).migrate(target)
+              except RuntimeError as exc:
+                  assert 'isolated DEV required' in str(exc)
+              else:
+                  raise AssertionError('migration guard did not refuse')
+          assert column() == before
+          assert ('diabetes', '0036_d5_exact_glucose_candidate') not in MigrationExecutor(connection).loader.applied_migrations
+          print('D5_PRE_DDL_REFUSAL_PASS')
+          PY
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py makemigrations --check --dry-run
+          python manage.py check
+      - name: Synthetic exact writes and owner-scoped reads
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python ../scripts/d5_12_verify_isolated_storage.py
+          git diff --exit-code
+          echo "D5_STORAGE_DELTA_PASS source=$GITHUB_SHA"
