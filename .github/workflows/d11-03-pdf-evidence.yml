@@ -97,41 +97,43 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 16
+          fetch-depth: 17
       - name: Attest exact D11-05 undo candidate delta and no deployment
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '8091819321083ace1685a23f5afd74129038105e'
+          test "$(git rev-parse HEAD^)" = '51d232af527be19c0e1fae1e49fab47e5a64cdeb'
           diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^)" = '91722487206ee81326f0e641af0e6eeb67276fa0'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/lib/data/drift/database.dart frontend/lib/features/journal/ai_summary_screen.dart frontend/lib/features/journal/edit_log_screen.dart frontend/test/services/document_undo_reconciler_test.dart frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py qualification/d11/undo_web_seed.py) <(git diff --name-only HEAD^^ HEAD^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^)" = 'b70a5dc0176c043350251ce9865fb1a3ecd4a99c'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/local_backup.dart frontend/lib/services/sync_service.dart frontend/test/services/document_undo_reconciler_test.dart) <(git diff --name-only HEAD^^^ HEAD^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^)" = '4765582fabcd0d0b3a3ca4eb9be41c5fa14cac8a'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/local_backup.dart frontend/lib/services/sync_service.dart) <(git diff --name-only HEAD^^^^ HEAD^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^)" = '72e0032d63a9ec76d7c782bfe61c9e32b45ac688'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/dashboard_trend_queries.dart frontend/lib/data/drift/database.dart frontend/lib/data/drift/document_undo_reconciler.dart frontend/lib/data/drift/local_backup.dart frontend/lib/features/journal/journal_queries.dart frontend/lib/services/sync_service.dart frontend/test/services/document_undo_reconciler_test.dart) <(git diff --name-only HEAD^^^^^ HEAD^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^)" = '795789acd0a49c711ae2b8a947e82d7d869b3363'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/document_undo_reconciler.dart frontend/lib/services/document_undo_transport.dart frontend/test/services/document_undo_reconciler_test.dart) <(git diff --name-only HEAD^^^^^^ HEAD^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^)" = '12ccdafe86ce315ce6f2b59f3b151d92d7edd3be'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/logs.py backend/diabetes/api/v1/schemas.py backend/diabetes/tests/test_d11_undo_protection.py frontend/lib/services/sync_api_contract.dart frontend/test/services/sync_api_contract_test.dart) <(git diff --name-only HEAD^^^^^^^ HEAD^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^)" = '12d566549d5a3ccb11cca0b51b5ad09c0e2c6a21'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/tests/test_d11_undo_protection.py) <(git diff --name-only HEAD^^^^^^^^ HEAD^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^)" = '9a137d7bc04696abcf2482122f8bd2e638957710'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/documents.py backend/diabetes/api/v1/imports.py backend/diabetes/api/v1/logs.py backend/diabetes/migrations/0039_document_undo_receipts.py backend/diabetes/models/lab_report.py backend/diabetes/services/documents/store.py backend/diabetes/services/documents/undo.py backend/diabetes/tests/test_d11_undo_protection.py) <(git diff --name-only HEAD^^^^^^^^^ HEAD^^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^^)" = 'bd0beaa406c19920a814f5e8926667525e6f4e82'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/imports.py backend/diabetes/api/v1/logs.py backend/diabetes/migrations/0038_logentry_document_undo_protected.py backend/diabetes/models/entry.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_undo_protection.py) <(git diff --name-only HEAD^^^^^^^^^^ HEAD^^^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^^^)" = '05b1deb1f6e0a153926dbb237516fef2f3b5bc2f'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/migrations/0037_document_reading_link.py backend/diabetes/models/__init__.py backend/diabetes/models/lab_report.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_confirmation_integration.py backend/diabetes/tests/test_pulper_idempotency.py) <(git diff --name-only HEAD^^^^^^^^^^^ HEAD^^^^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^^^^)" = 'f2840d3c733efa98d8c277c52dc65fea9c2e08d3'
-          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/store.py backend/diabetes/tests/test_pulper_idempotency.py) <(git diff --name-only HEAD^^^^^^^^^^^^ HEAD^^^^^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^^^^^)" = 'c93dd91ad9fc1fe215087de390873f9650fb2db6'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^^^^^^)" = '4ee46ea0445ff5c367bd2cf1b23906638f20080d'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_pdf_browser_probe.py) <(git diff --name-only HEAD^^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^^ | LC_ALL=C sort)
-          test "$(git rev-parse HEAD^^^^^^^^^^^^^^^)" = '3467fc3b23020b8243917cc1feffe4b796be0250'
-          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/pdf_evidence.py backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/services/documents/pulper.py backend/diabetes/tests/test_d11_pdf_http.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^^^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^)" = '8091819321083ace1685a23f5afd74129038105e'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^^ HEAD^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^)" = '91722487206ee81326f0e641af0e6eeb67276fa0'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/lib/data/drift/database.dart frontend/lib/features/journal/ai_summary_screen.dart frontend/lib/features/journal/edit_log_screen.dart frontend/test/services/document_undo_reconciler_test.dart frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py qualification/d11/undo_web_seed.py) <(git diff --name-only HEAD^^^ HEAD^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^)" = 'b70a5dc0176c043350251ce9865fb1a3ecd4a99c'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/local_backup.dart frontend/lib/services/sync_service.dart frontend/test/services/document_undo_reconciler_test.dart) <(git diff --name-only HEAD^^^^ HEAD^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^)" = '4765582fabcd0d0b3a3ca4eb9be41c5fa14cac8a'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/local_backup.dart frontend/lib/services/sync_service.dart) <(git diff --name-only HEAD^^^^^ HEAD^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^)" = '72e0032d63a9ec76d7c782bfe61c9e32b45ac688'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/dashboard_trend_queries.dart frontend/lib/data/drift/database.dart frontend/lib/data/drift/document_undo_reconciler.dart frontend/lib/data/drift/local_backup.dart frontend/lib/features/journal/journal_queries.dart frontend/lib/services/sync_service.dart frontend/test/services/document_undo_reconciler_test.dart) <(git diff --name-only HEAD^^^^^^ HEAD^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^)" = '795789acd0a49c711ae2b8a947e82d7d869b3363'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml frontend/lib/data/drift/document_undo_reconciler.dart frontend/lib/services/document_undo_transport.dart frontend/test/services/document_undo_reconciler_test.dart) <(git diff --name-only HEAD^^^^^^^ HEAD^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^)" = '12ccdafe86ce315ce6f2b59f3b151d92d7edd3be'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/logs.py backend/diabetes/api/v1/schemas.py backend/diabetes/tests/test_d11_undo_protection.py frontend/lib/services/sync_api_contract.dart frontend/test/services/sync_api_contract_test.dart) <(git diff --name-only HEAD^^^^^^^^ HEAD^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^)" = '12d566549d5a3ccb11cca0b51b5ad09c0e2c6a21'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/tests/test_d11_undo_protection.py) <(git diff --name-only HEAD^^^^^^^^^ HEAD^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^)" = '9a137d7bc04696abcf2482122f8bd2e638957710'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/documents.py backend/diabetes/api/v1/imports.py backend/diabetes/api/v1/logs.py backend/diabetes/migrations/0039_document_undo_receipts.py backend/diabetes/models/lab_report.py backend/diabetes/services/documents/store.py backend/diabetes/services/documents/undo.py backend/diabetes/tests/test_d11_undo_protection.py) <(git diff --name-only HEAD^^^^^^^^^^ HEAD^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^^)" = 'bd0beaa406c19920a814f5e8926667525e6f4e82'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/api/v1/imports.py backend/diabetes/api/v1/logs.py backend/diabetes/migrations/0038_logentry_document_undo_protected.py backend/diabetes/models/entry.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_undo_protection.py) <(git diff --name-only HEAD^^^^^^^^^^^ HEAD^^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^^^)" = '05b1deb1f6e0a153926dbb237516fef2f3b5bc2f'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/migrations/0037_document_reading_link.py backend/diabetes/models/__init__.py backend/diabetes/models/lab_report.py backend/diabetes/services/documents/store.py backend/diabetes/tests/test_d11_confirmation_integration.py backend/diabetes/tests/test_pulper_idempotency.py) <(git diff --name-only HEAD^^^^^^^^^^^^ HEAD^^^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^^^^)" = 'f2840d3c733efa98d8c277c52dc65fea9c2e08d3'
+          diff -u <(printf '%s\n' .github/workflows/d11-02-pulper-pg.yml .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/store.py backend/diabetes/tests/test_pulper_idempotency.py) <(git diff --name-only HEAD^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^^^^^)" = 'c93dd91ad9fc1fe215087de390873f9650fb2db6'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^^^^^^)" = '4ee46ea0445ff5c367bd2cf1b23906638f20080d'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-web.yml frontend/tool/d11_pdf_browser_probe.py) <(git diff --name-only HEAD^^^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^^^ | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^^^^^^^^^^^^^^^^)" = '3467fc3b23020b8243917cc1feffe4b796be0250'
+          diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml backend/diabetes/services/documents/extractors/pdf_evidence.py backend/diabetes/services/documents/extractors/reported_statistics.py backend/diabetes/services/documents/pulper.py backend/diabetes/tests/test_d11_pdf_http.py backend/diabetes/tests/test_d11_reported_statistics_integration.py) <(git diff --name-only HEAD^^^^^^^^^^^^^^^^ HEAD^^^^^^^^^^^^^^^ | LC_ALL=C sort)
           test ! -e .env
           test ! -e backend/.env
           python - <<'PY'

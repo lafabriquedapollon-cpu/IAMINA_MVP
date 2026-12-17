@@ -24,12 +24,21 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
                 context = browser.new_context(viewport={"width":390,"height":844}, service_workers="block")
                 blocked = []
                 diagnostics = []
+                stages = []
                 def safe_url(url):
                     parsed = urlsplit(url)
                     return parsed.scheme + '://' + parsed.netloc + parsed.path
                 def guard(route):
                     url = route.request.url
-                    if (url.startswith(origin + "/") or url.startswith("http://127.0.0.1:8000/api/v1/") or url.startswith(("blob:", "data:"))):
+                    if url == origin + "/__d11_undo_fixture" and route.request.method == "GET":
+                        if "fixture" in stages:
+                            route.abort()
+                            return
+                        stages.append("fixture")
+                        route.fulfill(status=200, content_type="application/json",
+                                      headers={"Cache-Control":"no-store"},
+                                      body=json.dumps(fixtures[engine]))
+                    elif (url.startswith(origin + "/") or url.startswith("http://127.0.0.1:8000/api/v1/") or url.startswith(("blob:", "data:"))):
                         route.continue_()
                     else:
                         blocked.append(safe_url(url))
@@ -37,21 +46,30 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, director
                 context.route("**/*", guard)
                 page = context.new_page()
                 # Record only categories and route paths, never bearer or body.
-                page.on("pageerror", lambda _: diagnostics.append("pageerror"))
+                def page_error(error):
+                    # Before fixture delivery, startup errors cannot contain
+                    # credentials from the fixture. Afterwards only log type.
+                    if "fixture" not in stages:
+                        message = str(error)[:300]
+                        for value in fixtures[engine].values():
+                            if isinstance(value, str):
+                                message = message.replace(value, "[redacted]")
+                        diagnostics.append("startup:" + message)
+                    else:
+                        diagnostics.append("pageerror_after_fixture")
+                page.on("pageerror", page_error)
                 page.on("console", lambda m: diagnostics.append("console:" + m.type) if m.type == "error" else None)
                 page.on("requestfailed", lambda req: diagnostics.append("failed:" + safe_url(req.url)))
                 page.on("response", lambda res: diagnostics.append(str(res.status) + ":" + safe_url(res.url)) if res.status >= 400 else None)
                 try:
                     page.goto(origin + "/", wait_until="load", timeout=60000)
-                    page.wait_for_function("typeof d11UndoRun === 'function' && typeof d11UndoResult === 'function'", timeout=60000)
-                    assert page.evaluate("d11UndoResult()") == "READY"
-                    page.evaluate("data => d11UndoRun(JSON.stringify(data))", fixtures[engine])
-                    page.wait_for_function("d11UndoResult() !== 'READY'", timeout=90000)
-                    result = page.evaluate("d11UndoResult()")
-                    assert result == "PASS", (engine, result)
+                    page.wait_for_function("document.title === 'D11_UNDO_PASS' || document.title.startsWith('D11_UNDO_FAIL:')", timeout=90000)
+                    result = page.title()
+                    assert result == "D11_UNDO_PASS", (engine, result)
+                    assert stages == ["fixture"]
                     assert not blocked, "Unexpected external egress"
                 except Exception:
-                    print("D11_UNDO_BROWSER_DIAGNOSTICS", engine, json.dumps({"blocked": blocked, "events": diagnostics}), flush=True)
+                    print("D11_UNDO_BROWSER_DIAGNOSTICS", engine, json.dumps({"blocked": blocked, "events": diagnostics, "title": page.title(), "fixture_delivered": bool(stages)}), flush=True)
                     raise
                 print("D11_UNDO_BROWSER_PASS", engine, flush=True)
                 context.close()

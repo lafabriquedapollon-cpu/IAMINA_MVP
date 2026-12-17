@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = '8091819321083ace1685a23f5afd74129038105e'
+          test "$(git rev-parse HEAD^)" = '51d232af527be19c0e1fae1e49fab47e5a64cdeb'
           diff -u <(printf '%s\n' .github/workflows/d11-03-pdf-evidence.yml .github/workflows/d11-05-undo-web.yml frontend/tool/d11_undo_web_probe.dart frontend/tool/d11_undo_web_probe.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
           python - <<'PY'
           import json
@@ -97,6 +97,22 @@ jobs:
           ln -s "$RUNNER_TEMP/d11-undo-web" "$RUNNER_TEMP/d9-a-web"
           D9B_PHASE=1 EXPECTED_SHA="$GITHUB_SHA" python frontend/tool/d9_b_prepare_fonts.py
           git diff --exit-code
+      - name: Isolate test shell from production bootstrap
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "d11-undo-web"
+          boot = root / "flutter_bootstrap.js"
+          src = boot.read_text()
+          marker = "// WebKit 26 can leave CanvasKit frames blank"
+          assert src.count(marker) == 1
+          # Retain generated Flutter loader and build config, omit product
+          # app-lock and service worker startup. Never edit repository assets.
+          boot.write_text(src.split(marker)[0] + '\n_flutter.loader.load({config:{canvasKitForceCpuOnly:true,fontFallbackBaseUrl:"./qa-font-fallback/"}});\n')
+          (root / "index.html").write_text('<!doctype html><html><head><meta charset="UTF-8"><base href="/"><title>D11_UNDO_BOOT</title></head><body><script src="flutter_bootstrap.js"></script></body></html>')
+          PY
       - name: Real browser and backend witness
         run: |
           set -euo pipefail
