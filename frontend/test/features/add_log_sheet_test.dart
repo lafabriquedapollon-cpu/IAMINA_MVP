@@ -143,6 +143,41 @@ void main() {
       );
     });
 
+    for (final locale in [const Locale('fr'), const Locale('ar')]) {
+      testWidgets('companion handoff requires explicit unit and clears changed draft ${locale.languageCode}', (tester) async {
+        _narrow(tester);
+        await tester.pumpWidget(_sheet(db, locale: locale, sheet: const AddLogSheet(requireExplicitUnit: true)));
+        await tester.pumpAndSettle();
+        final mg = find.byKey(const Key('handoff-unit-mg'));
+        final mmol = find.byKey(const Key('handoff-unit-mmol'));
+        final input = find.byKey(const Key('glucose-input'));
+        final save = find.byKey(const Key('save-log-button'));
+        expect(tester.widget<ChoiceChip>(mg).selected, isFalse);
+        expect(tester.widget<ChoiceChip>(mmol).selected, isFalse);
+        expect(input, findsNothing);
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        expect(await db.select(db.logEntries).get(), isEmpty);
+        await tester.tap(mg);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+        await tester.enterText(input, '118');
+        await tester.pumpAndSettle();
+        await tester.tap(mmol);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        expect(await db.select(db.logEntries).get(), isEmpty);
+        await tester.enterText(input, '7');
+        await tester.pumpAndSettle();
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        final logs = await db.select(db.logEntries).get();
+        expect(logs, hasLength(1));
+        expect(logs.single.bloodSugar, 126);
+        expect(find.byKey(const Key('post-save-receipt')), findsOneWidget);
+      });
+    }
+
     testWidgets('enables save only after a valid glucose value', (tester) async {
       _narrow(tester);
       await tester.pumpWidget(_sheet(db));

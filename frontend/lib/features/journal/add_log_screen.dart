@@ -15,8 +15,9 @@ String _addLogCopy(BuildContext context, String fr, String en, String ar) {
 class AddLogScreen extends StatefulWidget {
   final AddLogFocus focus;
   final D5DevCapture? devCapture;
+  final bool requireExplicitUnit;
 
-  const AddLogScreen({super.key, this.focus = AddLogFocus.none, this.devCapture});
+  const AddLogScreen({super.key, this.focus = AddLogFocus.none, this.devCapture, this.requireExplicitUnit = false});
 
   @override
   State<AddLogScreen> createState() => _AddLogScreenState();
@@ -73,6 +74,7 @@ class _AddLogScreenState extends State<AddLogScreen> {
                   isPage: true,
                   focus: effectiveFocus,
                   devCapture: widget.devCapture,
+                  requireExplicitUnit: widget.requireExplicitUnit,
                 ),
               ),
             ),

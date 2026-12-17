@@ -78,6 +78,7 @@ final ModuleConfig diabetesModule = ModuleConfig(
           ? const MedicationScreen()
           : AddLogScreen(
               focus: _focusFromState(s.uri.queryParameters['focus']),
+              requireExplicitUnit: s.uri.queryParameters['entry'] == 'companion',
             ),
     ),
     ModuleFullScreenRoute(

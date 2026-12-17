@@ -528,6 +528,15 @@ class _CompanionConversationScreenState
                       ),
                     ),
                   ),
+                OutlinedButton.icon(
+                  key: const Key('companion-record-glucose'),
+                  onPressed: waitingForReply || _voiceState != _VoiceState.idle
+                      ? null
+                      : () => GoRouter.of(context).push('/ajouter?entry=companion'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(_chatText(context, 'Noter une glycémie', 'Record glucose', 'تسجيل قراءة السكر')),
+                ),
                 _Composer(
                   controller: _controller,
                   focusNode: _inputFocusNode,

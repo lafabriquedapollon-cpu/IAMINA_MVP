@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = c55680d12f69f4e32e2b361a1f078cd415ae66a7
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/ui_companion_chat_e2e_main.dart)"
+          test "$(git rev-parse HEAD^)" = fa0864fc1abd49e56ceb2ad08b7e63e68cca36c5
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/p0-mena4-static-visual.yml frontend/lib/features/companion/companion_conversation_screen.dart frontend/lib/features/dashboard/widgets/add_log_sheet.dart frontend/lib/features/journal/add_log_screen.dart frontend/lib/modules/diabetes_module.dart frontend/test/features/add_log_sheet_test.dart)"
           git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
-          flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart test/companion_accessibility_semantics_test.dart test/services/companion_service_chat_test.dart
+          flutter test --no-pub --reporter expanded test/features/chat/companion_copy_selection_test.dart test/companion_accessibility_semantics_test.dart test/services/companion_service_chat_test.dart test/features/add_log_sheet_test.dart test/features/d4_a_save_once_test.dart
           flutter build web --release --no-pub --no-web-resources-cdn --target=lib/ui_companion_chat_e2e_main.dart --dart-define=API_BASE_URL=http://127.0.0.1:1 --dart-define=ENABLE_FIREBASE_MIGRATION=false
           git diff --exit-code
           python3 - <<'PY'

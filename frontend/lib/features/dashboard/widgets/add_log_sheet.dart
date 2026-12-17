@@ -81,6 +81,7 @@ class AddLogSheet extends StatefulWidget {
   final bool isPage;
   final AddLogFocus focus;
   final D5DevCapture? devCapture;
+  final bool requireExplicitUnit;
   final MealVoicePermissionCheck? voicePermissionCheck;
   final MealVoiceStartStream? voiceStartStream;
   final MealVoiceStop? voiceStop;
@@ -92,6 +93,7 @@ class AddLogSheet extends StatefulWidget {
     this.isPage = false,
     this.focus = AddLogFocus.none,
     this.devCapture,
+    this.requireExplicitUnit = false,
     this.voicePermissionCheck,
     this.voiceStartStream,
     this.voiceStop,
@@ -180,6 +182,7 @@ class AddLogSheetState extends State<AddLogSheet> {
   }
 
   double? _mgdlGlucose(String unit) {
+    if (widget.requireExplicitUnit && _entryUnit == null) return null;
     if (widget.devCapture != null) return _devEvidence(unit)?.canonicalMgDl;
     // Validate the selected unit even when the presentation switch cached a
     // previous canonical value. The cache cannot bypass the numeric gate.
@@ -499,6 +502,38 @@ class AddLogSheetState extends State<AddLogSheet> {
     final primaryEvent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (widget.requireExplicitUnit) ...[
+          Text(_voiceCopy('Unité affichée par ton appareil', 'Unit shown by your meter', 'الوحدة الظاهرة على جهاز القياس'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final choice in ['mg/dL', 'mmol/L'])
+              ChoiceChip(
+                key: Key(choice == 'mg/dL' ? 'handoff-unit-mg' : 'handoff-unit-mmol'),
+                label: Text(choice, textDirection: TextDirection.ltr),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                selected: _entryUnit == choice,
+                onSelected: (_) {
+                  if (_entryUnit == choice || _saving || _pendingSave != null) return;
+                  setState(() {
+                    _entryUnit = choice;
+                    _glucoseController.clear();
+                    _devUnitSwitchEvidence = null;
+                    _canonicalUnitSwitchMgdl = null;
+                    _canonicalUnitSwitchText = null;
+                  });
+                },
+              ),
+          ]),
+          Text(_voiceCopy(
+            'Si ton appareil affiche une autre unité, ne convertis pas la valeur ici.',
+            'If your meter shows another unit, do not convert the value here.',
+            'إذا أظهر جهازك وحدة أخرى، فلا تحوّل القيمة هنا.',
+          )),
+          const SizedBox(height: 12),
+        ],
+        if (!widget.requireExplicitUnit || _entryUnit != null)
         AddLogGlucoseCard(
           controller: _glucoseController,
           unit: unit,
@@ -511,7 +546,7 @@ class AddLogSheetState extends State<AddLogSheet> {
             _canonicalUnitSwitchText = null;
           }),
           onValueSelected: (mgdl) => _setGlucoseFromDial(mgdl, unit),
-          onToggleUnit: () => _changeEntryUnit(unit),
+          onToggleUnit: widget.requireExplicitUnit ? null : () => _changeEntryUnit(unit),
         ),
         const SizedBox(height: 18),
         AddLogMeasurementContext(
@@ -713,6 +748,7 @@ class AddLogSheetState extends State<AddLogSheet> {
     });
     try {
       if (_pendingSave == null) {
+        if (widget.requireExplicitUnit && (_entryUnit == null || _entryUnit != unit)) return;
         final dev = widget.devCapture;
         if (dev != null && !dev.matches(db)) return;
         final evidence = dev == null ? null : _devEvidence(unit);
@@ -820,6 +856,7 @@ class AddLogSheetState extends State<AddLogSheet> {
     _pendingReceipt = null;
     _pendingDb = null;
     _draftUuid = const Uuid().v4();
+    if (widget.requireExplicitUnit) _entryUnit = null;
     _glucoseController.clear();
     _canonicalUnitSwitchMgdl = null;
     _canonicalUnitSwitchText = null;
