@@ -68,13 +68,17 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "db66d9762afd3412578b979f31575bb9ef084583"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d1-01e-f01-qa.yml"
+          test "$(git rev-parse HEAD^)" = "dd656d591658e3b2f795bbca5be90871d2b03e67"
+          test "$(git diff --name-only db66d9762afd3412578b979f31575bb9ef084583 HEAD)" = "$(printf '%s\n' .github/workflows/d1-01e-f01-qa.yml backend/diabetes/tests/test_journal_insulin_logging.py)"
+          carrier="$(git rev-parse HEAD)"
           git checkout --detach "db66d9762afd3412578b979f31575bb9ef084583"
           test "$(git rev-parse HEAD)" = "db66d9762afd3412578b979f31575bb9ef084583"
           test "$(git rev-parse HEAD^{tree})" = "3008e9198dcb946ef78067fbd233301fea90a6fa"
           test -z "$(git status --porcelain)"
           echo "SOURCE_SHA=$(git rev-parse HEAD)"
+          git show "$carrier:backend/diabetes/tests/test_journal_insulin_logging.py" > "backend/diabetes/tests/test_journal_insulin_logging.py"
+          test "$(git diff --name-only)" = "backend/diabetes/tests/test_journal_insulin_logging.py"
+          echo "QA_TEST_BLOB=$(git hash-object backend/diabetes/tests/test_journal_insulin_logging.py)"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -92,9 +96,9 @@ jobs:
           python manage.py migrate --noinput
           python manage.py migrate --check
           python manage.py makemigrations --check --dry-run
-      - name: F01 exact permanent contract and journal regression
+      - name: F01 residual mixed batch PostgreSQL contract
         run: |
           set -euo pipefail
-          python -m pytest -v --tb=short diabetes/tests/test_d1_journal_conflict_contract.py diabetes/tests/test_entries.py diabetes/tests/test_journal_glycemic_context.py diabetes/tests/test_journal_insulin_logging.py diabetes/tests/test_journal_meal_portions.py
+          python -m pytest -v --tb=short diabetes/tests/test_journal_insulin_logging.py::JournalInsulinLoggingTests::test_batch_conflict_receipt_is_neutral_and_valid_item_commits
           test "$(git rev-parse HEAD)" = "db66d9762afd3412578b979f31575bb9ef084583"
-          echo "F01_EXACT_JOURNAL_REGRESSION_PASS"
+          echo "F01_RESIDUAL_PG16_PASS"

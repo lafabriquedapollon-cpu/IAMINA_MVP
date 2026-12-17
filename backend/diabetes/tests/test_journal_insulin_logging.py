@@ -107,3 +107,40 @@ class JournalInsulinLoggingTests(TestCase):
         existing = LogEntry.objects.get(client_uuid=client_uuid)
         self.assertEqual(existing.patient_id, other.id)
         self.assertEqual(float(existing.insulin_units), 3.0)
+
+    def test_batch_conflict_receipt_is_neutral_and_valid_item_commits(self):
+        """Synthetic PostgreSQL regression: a rejected row cannot poison its batch."""
+        from uuid import uuid4
+        from django.db import connection
+
+        self.assertEqual(connection.vendor, "postgresql")
+        self.assertTrue(160000 <= connection.pg_version < 170000)
+        conflict_uuid = uuid4()
+        valid_uuid = uuid4()
+        other = _patient("journal_f01_fixture_other")
+        existing = LogEntry.objects.create(
+            patient=other, blood_sugar=140, insulin_units=3,
+            client_uuid=conflict_uuid, source="demo",
+        )
+        before = LogEntry.objects.filter(pk=existing.pk).values().get()
+
+        response = self.client.post(
+            "/api/v1/logs/batch",
+            data=[
+                {"client_uuid": str(conflict_uuid), "blood_sugar": 120,
+                 "insulin_units": 8, "source": "demo"},
+                {"client_uuid": str(valid_uuid), "blood_sugar": 125,
+                 "source": "demo"},
+            ],
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(loads(response.content), {
+            "synced_ids": [str(valid_uuid)],
+            "errors": [f"Error syncing {conflict_uuid}: data conflict"],
+        })
+        self.assertEqual(LogEntry.objects.filter(pk=existing.pk).values().get(), before)
+        self.assertFalse(LogEntry.objects.filter(patient=self.user, client_uuid=conflict_uuid).exists())
+        valid = LogEntry.objects.get(patient=self.user, client_uuid=valid_uuid)
+        self.assertEqual(float(valid.blood_sugar), 125.0)
+        self.assertEqual(LogEntry.objects.filter(patient=self.user).count(), 1)
