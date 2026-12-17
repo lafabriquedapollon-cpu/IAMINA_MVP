@@ -162,17 +162,22 @@ class _SectionTitle extends StatelessWidget {
 class _SectionHeader extends StatelessWidget {
   final String title;
   final int? count;
-  const _SectionHeader({required this.title, this.count});
+  final Key? titleKey;
+  const _SectionHeader({required this.title, this.count, this.titleKey});
 
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      Text(
-        title,
-        style: TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-          color: AminaTheme.textPrimary(context),
+      Flexible(
+        child: Text(
+          title,
+          key: titleKey,
+          softWrap: true,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: AminaTheme.textPrimary(context),
+          ),
         ),
       ),
       if (count != null) ...[

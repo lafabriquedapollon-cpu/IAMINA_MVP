@@ -285,7 +285,8 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
     final hideUnverifiedPdf =
         (p.sourceFormat == 'pdf' || p.sourceFormat == 'pdf_scanned' || p.isReportedStatistics) &&
         !p.canConfirm;
-    return SingleChildScrollView(
+    final pinnedConfirmation = p.canConfirm && p.reportedStatistics != null && p.hasUsefulData;
+    final previewBody = SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -303,7 +304,10 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             const SizedBox(height: 16),
           ],
           if (p.canConfirm && p.reportedStatistics != null) ...[
-            _SectionHeader(title: l10n.reportedStatisticsTitle),
+            _SectionHeader(
+              title: l10n.reportedStatisticsTitle,
+              titleKey: const ValueKey('d11-aggregate-title'),
+            ),
             const SizedBox(height: 8),
             _ReportedStatisticsCard(statistics: p.reportedStatistics!),
             const SizedBox(height: 8),
@@ -355,28 +359,8 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
             const _EmptyCard(),
             const SizedBox(height: 16),
           ],
-          if (!hideUnverifiedPdf && p.hasUsefulData) ...[
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                key: const ValueKey('d11-confirm-import'),
-                onPressed: p.canConfirm && (!p.isReportedStatistics || _aggregateReviewed) ? _confirm : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AminaTheme.teal600,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  textStyle: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                child: Text(l10n.confirmImport),
-              ),
-            ),
-          ],
+          if (!pinnedConfirmation && !hideUnverifiedPdf && p.hasUsefulData)
+            _buildConfirmButton(p.canConfirm && (!p.isReportedStatistics || _aggregateReviewed)),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -400,7 +384,40 @@ class _DocumentImportScreenState extends State<DocumentImportScreen> {
         ],
       ),
     );
+    if (!pinnedConfirmation) return previewBody;
+    return Column(
+      children: [
+        Expanded(child: previewBody),
+        // Reserve space rather than covering any document values or the review.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          child: _buildConfirmButton(p.canConfirm && _aggregateReviewed),
+        ),
+      ],
+    );
   }
+
+  Widget _buildConfirmButton(bool enabled) =>
+    SizedBox(
+      width: double.infinity,
+      child: ElevatedButton(
+        key: const ValueKey('d11-confirm-import'),
+        onPressed: enabled ? _confirm : null,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AminaTheme.teal600,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        child: Text(AppLocalizations.of(context)!.confirmImport),
+      ),
+    );
 
   Widget _buildDone() {
     final r = _result!;

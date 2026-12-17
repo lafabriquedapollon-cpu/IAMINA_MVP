@@ -118,6 +118,11 @@ def exercise(browser, origin, engine, lang, w, h):
         page.wait_for_function("""([k,e])=>{const v=JSON.parse(d11Ui())[k];
           return v&&v.w>0&&v.h>0&&(e===null||v.enabled===e)}""",arg=[key,enabled],timeout=20000)
         return ui()[key]
+    def visible_control(key, enabled=None):
+        rect=control(key,enabled)
+        assert rect["x"]>=0 and rect["y"]>=0, (key,rect)
+        assert rect["x"]+rect["w"]<=w+1 and rect["y"]+rect["h"]<=h+1, (key,rect)
+        return rect
     def tap(key, enabled=None):
         rect=control(key,enabled)
         for _ in range(5):
@@ -225,7 +230,11 @@ def exercise(browser, origin, engine, lang, w, h):
         assert stats["fields"]["mean_glucose"]["raw_value"]==("8,50" if lang=="fr" else "154.50")
         assert stats["fields"]["gmi"]["raw_value"]==("7,24" if lang=="fr" else "7.24")
         assert len(reports())==1
-        control("d11-confirm-import",False)
+        visible_control("d11-confirm-import",False)
+        title=visible_control("d11-aggregate-title")
+        assert title["text"]==("Statistiques glycémiques rapportées par le document" if lang=="fr" else "إحصاءات الغلوكوز الواردة في المستند")
+        if lang=="fr" and w==390:
+            assert title["h"]>=30, title
         assert ui()["d11-aggregate-review"]["checked"] is False
         for code,(raw,field_unit,line) in expected.items():
             field=stats["fields"][code]
@@ -240,12 +249,12 @@ def exercise(browser, origin, engine, lang, w, h):
         shot("aggregate-preview")
         tap("d11-aggregate-review",True)
         assert ui()["d11-aggregate-review"]["checked"] is True
-        control("d11-confirm-import",True)
+        visible_control("d11-confirm-import",True)
         tap("d11-aggregate-review",True)
-        control("d11-confirm-import",False)
+        visible_control("d11-confirm-import",False)
         assert len([n for n in network if n[0]=="POST"])==4
         tap("d11-aggregate-review",True)
-        control("d11-confirm-import",True)
+        visible_control("d11-confirm-import",True)
         shot("aggregate-reviewed")
         with page.expect_response(lambda r: "/api/v1/documents/confirm/" in r.url
                 and r.request.method=="POST",timeout=30000) as response:
