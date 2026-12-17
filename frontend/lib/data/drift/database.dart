@@ -359,6 +359,31 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Match the complete persisted snapshot, not just its local id or UUID.
+  /// The read and update are one Drift transaction. A newer edit, deletion,
+  /// or receipt changes the row and leaves that newer state untouched.
+  Future<bool> markLogAsSyncedIfUnchanged(LogEntryData sent) =>
+      transaction(() async {
+        if (sent.syncStatus != 'pending' ||
+            sent.errorSync ||
+            await getLogById(sent.id) != sent) {
+          return false;
+        }
+        await markLogAsSynced(sent.id);
+        return true;
+      });
+
+  Future<bool> reportSyncFailureIfUnchanged(LogEntryData sent) =>
+      transaction(() async {
+        if (sent.syncStatus != 'pending' ||
+            sent.errorSync ||
+            await getLogById(sent.id) != sent) {
+          return false;
+        }
+        await reportSyncFailure(sent.id, sent.syncAttempts);
+        return true;
+      });
+
   /// D4-A: reconcile an exact in-memory manual save attempt against its UUID.
   /// No upsert, no mutation of an existing row, no durable draft storage.
   Future<void> saveManualLogOnce(LogEntriesCompanion draft) async {

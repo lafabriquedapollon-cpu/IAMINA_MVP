@@ -307,27 +307,27 @@ class SyncService {
       return;
     }
 
-    // An explicit retry must remain usable and testable without consulting a
-    // platform channel first. Connectivity events set the offline state; the
-    // network request itself is the source of truth for reachability.
-    final pending = await _db.getPendingLogs();
-    if (!_sessionActive) return;
-    if (pending.isEmpty) {
-      await _refreshLocalSyncState(knownPendingLogs: pending);
-      return;
-    }
-
+    // Claim the in-flight slot before the first asynchronous database read.
+    // Otherwise two callers can both pass the guard and send the same batch.
     isSyncing.value = true;
-    state.value = SyncUiState.syncing;
-    if (kDebugMode) {
-      print(
-        'SyncService: Démarrage de la synchronisation batch '
-        '(${pending.length} logs)...',
-      );
-    }
-
+    var pending = <LogEntryData>[];
     var hadFailure = false;
     try {
+      pending = await _db.getPendingLogs();
+      if (!_sessionActive) return;
+      if (pending.isEmpty) {
+        await _refreshLocalSyncState(knownPendingLogs: pending);
+        return;
+      }
+
+      state.value = SyncUiState.syncing;
+      if (kDebugMode) {
+        print(
+          'SyncService: Démarrage de la synchronisation batch '
+          '(${pending.length} logs)...',
+        );
+      }
+
       final batch = pending.map((log) {
         return {
           'blood_sugar': log.bloodSugar,
@@ -358,26 +358,28 @@ class SyncService {
       for (final log in pending) {
         if (!_sessionActive) return;
         if (syncedUuids.contains(log.clientUuid)) {
-          await _db.markLogAsSynced(log.id);
+          await _db.markLogAsSyncedIfUnchanged(log);
         } else {
-          hadFailure = true;
-          await _db.reportSyncFailure(log.id, log.syncAttempts);
+          final marked = await _db.reportSyncFailureIfUnchanged(log);
+          hadFailure = hadFailure || marked;
         }
       }
 
       await _refreshLocalSyncState(logsFailed: hadFailure);
     } catch (error, stackTrace) {
       if (!_sessionActive) return;
-      hadFailure = true;
-      state.value = SyncUiState.error;
       final errorType = error is SyncApiException
           ? error.errorType
           : error.runtimeType.toString();
       _failureLogger('sync_pending_logs', errorType, stackTrace);
       for (final log in pending) {
         if (!_sessionActive) return;
-        await _db.reportSyncFailure(log.id, log.syncAttempts);
+        final marked = await _db.reportSyncFailureIfUnchanged(log);
+        hadFailure = hadFailure || marked;
       }
+      await _refreshLocalSyncState(
+        logsFailed: hadFailure || pending.isEmpty,
+      );
     } finally {
       if (!_disposed) {
         isSyncing.value = false;

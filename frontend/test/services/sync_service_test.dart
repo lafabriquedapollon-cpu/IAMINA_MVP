@@ -33,6 +33,8 @@ void main() {
     loggedAt: DateTime.now(),
   );
 
+  setUpAll(() => registerFallbackValue(testLog));
+
   setUp(() {
     mockDb = MockAppDatabase();
     mockApi = MockApiClient();
@@ -86,26 +88,26 @@ void main() {
     when(() => mockDb.getPendingLogs()).thenAnswer((_) async => [testLog]);
     when(() => mockApi.batchSyncLogs(any()))
         .thenAnswer((_) async => ['test-uuid-1']); // server confirms this UUID
-    when(() => mockDb.markLogAsSynced(any())).thenAnswer((_) async => 1);
+    when(() => mockDb.markLogAsSyncedIfUnchanged(any())).thenAnswer((_) async => true);
 
     await syncService.syncPendingLogs();
 
     verify(() => mockApi.batchSyncLogs(any())).called(1);
-    verify(() => mockDb.markLogAsSynced(testLog.id)).called(1);
-    verifyNever(() => mockDb.reportSyncFailure(any(), any()));
+    verify(() => mockDb.markLogAsSyncedIfUnchanged(testLog)).called(1);
+    verifyNever(() => mockDb.reportSyncFailureIfUnchanged(any()));
   });
 
   test('syncPendingLogs reports failure when server does not confirm UUID', () async {
     when(() => mockDb.getPendingLogs()).thenAnswer((_) async => [testLog]);
     when(() => mockApi.batchSyncLogs(any()))
         .thenAnswer((_) async => []); // empty = server rejected all
-    when(() => mockDb.reportSyncFailure(any(), any())).thenAnswer((_) async => 1);
+    when(() => mockDb.reportSyncFailureIfUnchanged(any())).thenAnswer((_) async => true);
 
     await syncService.syncPendingLogs();
 
     verify(() => mockApi.batchSyncLogs(any())).called(1);
-    verify(() => mockDb.reportSyncFailure(testLog.id, testLog.syncAttempts)).called(1);
-    verifyNever(() => mockDb.markLogAsSynced(any()));
+    verify(() => mockDb.reportSyncFailureIfUnchanged(testLog)).called(1);
+    verifyNever(() => mockDb.markLogAsSyncedIfUnchanged(any()));
   });
 
   test('syncPendingLogs handles multiple logs — syncs matching, fails unmatched', () async {
@@ -121,13 +123,13 @@ void main() {
     // Server only synced log1
     when(() => mockApi.batchSyncLogs(any()))
         .thenAnswer((_) async => ['test-uuid-1']);
-    when(() => mockDb.markLogAsSynced(any())).thenAnswer((_) async => 1);
-    when(() => mockDb.reportSyncFailure(any(), any())).thenAnswer((_) async => 1);
+    when(() => mockDb.markLogAsSyncedIfUnchanged(any())).thenAnswer((_) async => true);
+    when(() => mockDb.reportSyncFailureIfUnchanged(any())).thenAnswer((_) async => true);
 
     await syncService.syncPendingLogs();
 
-    verify(() => mockDb.markLogAsSynced(1)).called(1);       // log1 synced
-    verify(() => mockDb.reportSyncFailure(2, 0)).called(1);  // log2 failed
+    verify(() => mockDb.markLogAsSyncedIfUnchanged(testLog)).called(1);       // log1 synced
+    verify(() => mockDb.reportSyncFailureIfUnchanged(log2)).called(1);  // log2 failed
   });
 
   test('syncPendingLogs explicitly logs its safe error fallback', () async {
@@ -141,14 +143,14 @@ void main() {
     );
     when(() => mockDb.getPendingLogs()).thenAnswer((_) async => [testLog]);
     when(() => mockApi.batchSyncLogs(any())).thenThrow(StateError('synthetic'));
-    when(() => mockDb.reportSyncFailure(any(), any())).thenAnswer((_) async => 1);
+    when(() => mockDb.reportSyncFailureIfUnchanged(any())).thenAnswer((_) async => true);
 
     await syncService.syncPendingLogs();
 
     expect(syncService.state.value, SyncUiState.error);
     expect(syncService.isSyncing.value, isFalse);
     expect(failureEvents, ['sync_pending_logs:StateError']);
-    verify(() => mockDb.reportSyncFailure(testLog.id, testLog.syncAttempts)).called(1);
+    verify(() => mockDb.reportSyncFailureIfUnchanged(testLog)).called(1);
   });
 
 
@@ -162,8 +164,8 @@ void main() {
     await running;
 
     verifyNever(() => mockApi.batchSyncLogs(any()));
-    verifyNever(() => mockDb.markLogAsSynced(any()));
-    verifyNever(() => mockDb.reportSyncFailure(any(), any()));
+    verifyNever(() => mockDb.markLogAsSyncedIfUnchanged(any()));
+    verifyNever(() => mockDb.reportSyncFailureIfUnchanged(any()));
   });
 
   test('D7 account switch during network await blocks stale local writes', () async {
@@ -177,8 +179,8 @@ void main() {
     confirmation.complete(['test-uuid-1']);
     await running;
 
-    verifyNever(() => mockDb.markLogAsSynced(any()));
-    verifyNever(() => mockDb.reportSyncFailure(any(), any()));
+    verifyNever(() => mockDb.markLogAsSyncedIfUnchanged(any()));
+    verifyNever(() => mockDb.reportSyncFailureIfUnchanged(any()));
   });
 
   test('D7 stale synchronizer cannot upload after owner switch', () async {
@@ -222,7 +224,7 @@ void main() {
     });
     when(() => mockApi.batchSyncLogs(any()))
         .thenAnswer((_) async => ['test-uuid-malformed']);
-    when(() => mockDb.markLogAsSynced(any())).thenAnswer((_) async => 1);
+    when(() => mockDb.markLogAsSyncedIfUnchanged(any())).thenAnswer((_) async => true);
 
     await syncService.syncPendingLogs();
 
@@ -253,6 +255,125 @@ void main() {
     );
     return db;
   }
+
+
+  test('F02 concurrent calls claim one batch before the pending read', () async {
+    final read = Completer<List<LogEntryData>>();
+    var reads = 0;
+    when(() => mockDb.getPendingLogs()).thenAnswer((_) {
+      reads++;
+      return reads == 1 ? read.future : Future.value(<LogEntryData>[]);
+    });
+    when(() => mockApi.batchSyncLogs(any())).thenAnswer((_) async => [testLog.clientUuid]);
+    when(() => mockDb.markLogAsSyncedIfUnchanged(any())).thenAnswer((_) async => true);
+    final first = syncService.syncPendingLogs();
+    final second = syncService.syncPendingLogs();
+    await second;
+    expect(reads, 1);
+    read.complete([testLog]);
+    await first;
+    verify(() => mockApi.batchSyncLogs(any())).called(1);
+    expect(syncService.isSyncing.value, isFalse);
+  });
+
+  test('F02 stale ACK preserves a newer edit; retry confirms the same UUID', () async {
+    final db = await nativeVault(734);
+    addTearDown(db.close);
+    final sender = SyncService(db, mockApi);
+    addTearDown(sender.dispose);
+    final id = await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
+      createdAt: DateTime.utc(2026, 10, 13),
+      bloodSugar: 120,
+      clientUuid: 'f02-fixture-ack',
+    ));
+    final sent = Completer<void>();
+    final response = Completer<List<String>>();
+    var calls = 0;
+    when(() => mockApi.batchSyncLogs(any())).thenAnswer((_) {
+      calls++;
+      if (calls == 1) {
+        sent.complete();
+        return response.future;
+      }
+      return Future.value(['f02-fixture-ack']);
+    });
+    final running = sender.syncPendingLogs();
+    await sent.future;
+    await db.updateLog(id, const LogEntriesCompanion(
+      bloodSugar: drift.Value(145),
+      syncStatus: drift.Value('pending'),
+      syncAttempts: drift.Value(0),
+      errorSync: drift.Value(false),
+    ));
+    response.complete(['f02-fixture-ack']);
+    await running;
+    final pending = (await db.getLogById(id))!;
+    expect(pending.bloodSugar, 145);
+    expect(pending.syncStatus, 'pending');
+    expect(pending.syncAttempts, 0);
+    expect(sender.state.value, SyncUiState.pending);
+    await sender.syncPendingLogs();
+    final confirmed = (await db.getLogById(id))!;
+    expect(confirmed.clientUuid, pending.clientUuid);
+    expect(confirmed.bloodSugar, 145);
+    expect(confirmed.syncStatus, 'synced');
+    expect(calls, 2);
+  });
+
+  test('F02 stale failure leaves a newer edit pending without retry penalty', () async {
+    final db = await nativeVault(734);
+    addTearDown(db.close);
+    final sender = SyncService(db, mockApi);
+    addTearDown(sender.dispose);
+    final id = await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
+      createdAt: DateTime.utc(2026, 10, 13),
+      bloodSugar: 120,
+      clientUuid: 'f02-fixture-failure',
+      syncAttempts: const drift.Value(2),
+    ));
+    final sent = Completer<void>();
+    final response = Completer<List<String>>();
+    when(() => mockApi.batchSyncLogs(any())).thenAnswer((_) {
+      sent.complete();
+      return response.future;
+    });
+    final running = sender.syncPendingLogs();
+    await sent.future;
+    await db.updateLog(id, const LogEntriesCompanion(
+      mealDescription: drift.Value('new synthetic note'),
+      syncStatus: drift.Value('pending'),
+      syncAttempts: drift.Value(0),
+      errorSync: drift.Value(false),
+    ));
+    response.completeError(StateError('synthetic unavailable'));
+    await running;
+    final pending = (await db.getLogById(id))!;
+    expect(pending.mealDescription, 'new synthetic note');
+    expect(pending.syncStatus, 'pending');
+    expect(pending.syncAttempts, 0);
+    expect(pending.errorSync, isFalse);
+    expect(sender.state.value, SyncUiState.pending);
+  });
+
+  test('F02 unchanged failure increments once and obsolete receipts do not mutate', () async {
+    final db = await nativeVault(734);
+    addTearDown(db.close);
+    final id = await db.into(db.logEntries).insert(LogEntriesCompanion.insert(
+      createdAt: DateTime.utc(2026, 10, 13),
+      bloodSugar: 120,
+      clientUuid: 'f02-fixture-cas',
+    ));
+    final snapshot = (await db.getLogById(id))!;
+    expect(await db.reportSyncFailureIfUnchanged(snapshot), isTrue);
+    expect(await db.reportSyncFailureIfUnchanged(snapshot), isFalse);
+    expect(await db.markLogAsSyncedIfUnchanged(snapshot), isFalse);
+    final updated = (await db.getLogById(id))!;
+    expect(updated.syncAttempts, 1);
+    expect(updated.syncStatus, 'pending');
+    expect(await db.markLogAsSyncedIfUnchanged(updated), isTrue);
+    expect(await db.reportSyncFailureIfUnchanged(updated), isFalse);
+    expect((await db.getLogById(id))!.syncStatus, 'synced');
+  });
 
   test('D7 server receipt must match exact declaration and timezone', () {
     final expected = <String, dynamic>{
