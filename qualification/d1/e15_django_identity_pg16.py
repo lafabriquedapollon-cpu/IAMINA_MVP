@@ -26,8 +26,8 @@ settings.configure(
 )
 import django
 django.setup()
-from django.contrib.auth.models import User
-from django.core.management import call_command
+from django.contrib.auth.models import User, Group, Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connections, connection, models, transaction, DatabaseError
 from core.models import BasePatientProfile
 from core.native_auth import (issue_native_token, verify_native_token,
@@ -104,9 +104,10 @@ def setup():
     # Reuse exact previous 25/25 fixture; same process retains ephemeral MAC key.
     lab.main()
     admin=connections["fixture_admin"]
-    call_command("migrate","auth",database="fixture_admin",verbosity=0,interactive=False)
+    # Model-derived synthetic schema, not a product migration rehearsal.
     with admin.schema_editor() as editor:
-        editor.create_model(BasePatientProfile)
+        for model in (ContentType, Permission, Group, User, BasePatientProfile):
+            editor.create_model(model)
     for uid in (101,202):
         user=User.objects.using("fixture_admin").create(pk=uid,username=f"fixture-{uid}",is_active=True)
         BasePatientProfile.objects.using("fixture_admin").create(patient=user,auth_token_version=4)

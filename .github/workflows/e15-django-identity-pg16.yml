@@ -24,14 +24,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest exact branch and synthetic delta
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 47a49d37c97f138abe7ea2ecefc242bd037fb1c9
-          diff -u <(printf '%s\n' .github/workflows/e15-django-identity-pg16.yml qualification/d1/e15_django_identity_pg16.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          git diff --check HEAD^ HEAD
+          test "$(git rev-parse HEAD~2)" = 47a49d37c97f138abe7ea2ecefc242bd037fb1c9
+          diff -u <(printf '%s\n' .github/workflows/e15-django-identity-pg16.yml qualification/d1/e15_django_identity_pg16.py) <(git diff --name-only HEAD~2 HEAD | LC_ALL=C sort)
+          git diff --check HEAD~2 HEAD
           python -c 'import json; assert all(json.load(open(p))["git"]["deploymentEnabled"] is False for p in ("vercel.json","backend/vercel.json","frontend/vercel.json"))'
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
