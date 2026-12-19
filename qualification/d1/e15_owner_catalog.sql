@@ -103,6 +103,10 @@ FROM pg_constraint c
 JOIN pg_class src ON c.conrelid=src.oid JOIN pg_namespace ns ON ns.oid=src.relnamespace
 WHERE ns.nspname='public' AND src.relname::text LIKE 'diabetes\_%' ESCAPE '\' AND c.contype='f'
 ORDER BY 1,2,3;
+SELECT i.indrelid::regclass::text AS source, i.indexrelid::regclass::text AS index_name,
+       i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) AS definition
+FROM pg_index i WHERE i.indrelid IN ('public.diabetes_patientprofile'::regclass,'public.core_basepatientprofile'::regclass)
+ORDER BY 1,2;
 ROLLBACK;
 
 -- Permission ceiling on a disposable role, without clinical data. All grants
@@ -127,12 +131,12 @@ BEGIN
     IF n<>18 OR has_schema_privilege(role_name,'public','CREATE') THEN
         RAISE EXCEPTION 'unexpected fixture scope'; END IF;
     IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
-        WHERE ns.nspname='public' AND c.relkind IN ('r','p')
+        WHERE CASE WHEN ns.nspname='public' AND c.relkind IN ('r','p')
           AND c.relname::text NOT LIKE 'diabetes\_%' ESCAPE '\'
-          AND (has_table_privilege(role_name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-            OR has_any_column_privilege(role_name,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+          THEN (has_table_privilege(role_name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            OR has_any_column_privilege(role_name,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')) ELSE false END)
       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
-        WHERE ns.nspname='public' AND c.relkind='S' AND has_sequence_privilege(role_name,c.oid,'USAGE,SELECT,UPDATE'))
+        WHERE CASE WHEN ns.nspname='public' AND c.relkind='S' THEN has_sequence_privilege(role_name,c.oid,'USAGE,SELECT,UPDATE') ELSE false END)
       THEN RAISE EXCEPTION 'fixture got out-of-scope grants'; END IF;
     RAISE NOTICE 'ROLE_CEILING_CATALOG_PASS 18/18 SELECT_ONLY; CORE_AND_SEQUENCES_DENIED';
 END
