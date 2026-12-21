@@ -11,7 +11,8 @@ import json
 from dataclasses import replace
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import connections, transaction
+from core.e15_lab_read_scope import ALIAS, ScopeRefused
 from django.utils import timezone
 
 from core.contracts.truth import TruthKind
@@ -108,11 +109,30 @@ def _public_result(result: PersonalResponseResult) -> PersonalResponseResult:
     return replace(result, patterns=result.patterns[:MAX_PATTERNS])
 
 
-@transaction.atomic
+def _lock_patient_for_derivation(patient_id, *, using=None):
+    if using is None:
+        get_user_model().objects.select_for_update().only("pk").get(pk=patient_id)
+        return
+    if using != ALIAS or not connections[using].in_atomic_block:
+        raise ScopeRefused("lab_derivation_scope_required")
+    with connections[using].cursor() as cur:
+        cur.execute("SELECT fixture_private.lock_patient(%s)", (patient_id,))
+        if cur.fetchone() != (True,):
+            raise ScopeRefused("lab_derivation_owner_refused")
+
+
 def refresh_personal_response_memory(
+    *, patient_id: int, truth_kind: TruthKind = TruthKind.DETERMINISTIC_DERIVATION, using=None,
+) -> PersonalResponseResult:
+    with transaction.atomic(using=using):
+        return _refresh_personal_response_memory(patient_id=patient_id, truth_kind=truth_kind, using=using)
+
+
+def _refresh_personal_response_memory(
     *,
     patient_id: int,
     truth_kind: TruthKind = TruthKind.DETERMINISTIC_DERIVATION,
+    using=None,
 ) -> PersonalResponseResult:
     """Refresh the canonical 90-day observation lifecycle for one patient.
 
@@ -132,19 +152,20 @@ def refresh_personal_response_memory(
     # Serialize canonical refreshes per patient. Explicit source erasure takes
     # the same lock before purging/rebuilding derived state, so a concurrent
     # refresh cannot re-materialize an aggregate computed from an erased source.
-    get_user_model().objects.select_for_update().only("pk").get(pk=patient_id)
+    _lock_patient_for_derivation(patient_id, using=using)
 
     result = compute_personal_response(
         patient_id=patient_id,
         window_days=MAX_WINDOW_DAYS,
         max_patterns=None,
+        using=using,
     )
     if not _eligible_refresh(result):
         return _public_result(result)
 
     existing_by_key = {
         row.observation_key: row
-        for row in ClinicalObservationState.objects.select_for_update().filter(patient_id=patient_id)
+        for row in ClinicalObservationState.objects.using(using).select_for_update().filter(patient_id=patient_id)
     }
     active_keys: set[str] = set()
     refresh_time = timezone.now()
@@ -156,7 +177,7 @@ def refresh_personal_response_memory(
         row = existing_by_key.get(pattern.key)
 
         if row is None:
-            ClinicalObservationState.objects.create(
+            ClinicalObservationState.objects.using(using).create(
                 patient_id=patient_id,
                 observation_key=pattern.key,
                 kind=pattern.kind,
@@ -219,7 +240,7 @@ def refresh_personal_response_memory(
         row.producer = PRODUCER_ID
         row.context_modifiers = modifiers
         row.last_evidence_fingerprint = fingerprint
-        row.save()
+        row.save(using=using)
         active_keys.add(pattern.key)
 
     for key, row in existing_by_key.items():
@@ -227,6 +248,6 @@ def refresh_personal_response_memory(
             continue
         row.status = ClinicalObservationState.STATUS_INACTIVE
         row.status_changed_at = refresh_time
-        row.save(update_fields=("status", "status_changed_at", "last_refreshed_at"))
+        row.save(using=using, update_fields=("status", "status_changed_at", "last_refreshed_at"))
 
     return _public_result(result)

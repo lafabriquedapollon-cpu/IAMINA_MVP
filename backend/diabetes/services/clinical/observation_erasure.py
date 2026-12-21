@@ -12,19 +12,25 @@ historical comparison checkpoint that may encode data the patient removed.
 
 from __future__ import annotations
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 
 from diabetes.models.clinical_observation import ClinicalObservationState
 from diabetes.models.companion_review import CompanionReviewAnchor
-from diabetes.services.clinical.observation_memory import refresh_personal_response_memory
+from diabetes.services.clinical.observation_memory import (
+    _lock_patient_for_derivation, refresh_personal_response_memory,
+)
 from diabetes.services.clinical.personal_response import PersonalResponseResult
 
 
-@transaction.atomic
-def reconcile_personal_response_memory_after_source_erasure(
+def reconcile_personal_response_memory_after_source_erasure(*, patient_id: int, using=None) -> PersonalResponseResult:
+    with transaction.atomic(using=using):
+        return _reconcile(patient_id=patient_id, using=using)
+
+
+def _reconcile(
     *,
     patient_id: int,
+    using=None,
 ) -> PersonalResponseResult:
     """Remove stale derivations and rebuild only from surviving source rows.
 
@@ -39,7 +45,7 @@ def reconcile_personal_response_memory_after_source_erasure(
     # If a refresh started before erasure, it must finish first; this transaction
     # then purges/rebuilds. Refreshes starting afterward wait for this transaction
     # and therefore can only observe the surviving authoritative source rows.
-    get_user_model().objects.select_for_update().only("pk").get(pk=patient_id)
-    CompanionReviewAnchor.objects.filter(patient_id=patient_id).delete()
-    ClinicalObservationState.objects.filter(patient_id=patient_id).delete()
-    return refresh_personal_response_memory(patient_id=patient_id)
+    _lock_patient_for_derivation(patient_id, using=using)
+    CompanionReviewAnchor.objects.using(using).filter(patient_id=patient_id).delete()
+    ClinicalObservationState.objects.using(using).filter(patient_id=patient_id).delete()
+    return refresh_personal_response_memory(patient_id=patient_id, using=using)

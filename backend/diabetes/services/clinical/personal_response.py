@@ -111,11 +111,11 @@ def _eligible_pattern(
     )
 
 
-def _window_queryset(patient_id: int, window_days: int) -> QuerySet[LogEntry]:
+def _window_queryset(patient_id: int, window_days: int, *, using=None) -> QuerySet[LogEntry]:
     now = timezone.now()
     cutoff = now - timedelta(days=window_days)
     return (
-        LogEntry.objects.filter(patient_id=patient_id)
+        LogEntry.objects.using(using).filter(patient_id=patient_id)
         .filter(source__in=log_input.JOURNAL_LONGITUDINAL_SOURCE_VALUES)
         .filter(Q(logged_at__gte=cutoff) | Q(logged_at__isnull=True, created_at__gte=cutoff))
         .order_by("logged_at", "created_at", "id")
@@ -127,6 +127,7 @@ def compute_personal_response(
     patient_id: int,
     window_days: int = DEFAULT_WINDOW_DAYS,
     max_patterns: int | None = MAX_PATTERNS,
+    using=None,
 ) -> PersonalResponseResult:
     """Return repeated observational patterns for one authenticated patient.
 
@@ -144,7 +145,7 @@ def compute_personal_response(
     default so presentation ranking cannot accidentally become persistence logic.
     """
     window_days = max(7, min(int(window_days), MAX_WINDOW_DAYS))
-    entries = list(_window_queryset(patient_id, window_days))
+    entries = list(_window_queryset(patient_id, window_days, using=using))
     distinct_days = len({_event_at(entry).date() for entry in entries})
 
     if len(entries) < MIN_OBSERVATIONS or distinct_days < MIN_DISTINCT_DAYS:
