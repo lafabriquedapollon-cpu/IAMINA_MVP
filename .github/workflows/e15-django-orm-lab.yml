@@ -51,15 +51,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Attest exact candidate and staged SQL delta
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = qualification/e15-django-orm-lab-20261221
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 4d018a0a6d535df6d76400a34f09fa6a8091a528
-          diff -u <(printf '%s\n' .github/workflows/e15-django-orm-lab.yml backend/core/e15_lab_read_scope.py qualification/d1/e15_django_orm_lab.py) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
-          git diff --check HEAD^ HEAD
+          test "$(git rev-parse HEAD^)" = 60443ec28005141c6ce3cc72cb59cb5a8bc7730b
+          test "$(git rev-parse HEAD~2)" = 4d018a0a6d535df6d76400a34f09fa6a8091a528
+          diff -u <(printf '%s\n' .github/workflows/e15-django-orm-lab.yml backend/core/e15_lab_read_scope.py qualification/d1/e15_django_orm_lab.py) <(git diff --name-only HEAD~2 HEAD | LC_ALL=C sort)
+          git diff --check HEAD~2 HEAD
           test ! -e .env && test ! -e backend/.env
           python -c 'import json; assert all(json.load(open(p))["git"]["deploymentEnabled"] is False for p in ("vercel.json","backend/vercel.json","frontend/vercel.json"))'
           printf 'SOURCE_SHA=%s\nPRODUCT_BASE=ed1ba8396d164c7e947b825cbb910015252cff30\n' "$GITHUB_SHA"

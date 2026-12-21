@@ -62,9 +62,9 @@ def main():
     with scope(ta) as alias:
         check("alias_restricted", alias==ALIAS)
         scan(A,"A")
-        check("journal_payload", list(models["diabetes_logentry"].objects.using(alias).values_list("blood_sugar",flat=True))==[100])
-        check("cgm_payload", list(models["diabetes_cgmreadingrecord"].objects.using(alias).values_list("glucose_mg_dl",flat=True))==[100])
-        check("indirect_payload", list(models["diabetes_aftervisitfactrecord"].objects.using(alias).values_list("key",flat=True))==["fixture"])
+        check("journal_payload", list(models["diabetes_logentry"].objects.using(alias).order_by().values_list("blood_sugar",flat=True))==[100])
+        check("cgm_payload", list(models["diabetes_cgmreadingrecord"].objects.using(alias).order_by().values_list("glucose_mg_dl",flat=True))==[100])
+        check("indirect_payload", list(models["diabetes_aftervisitfactrecord"].objects.using(alias).order_by().values_list("key",flat=True))==["fixture"])
         check("nested_refused",reject(lambda:enter(tb)))
     check("same_connection",pid()==original_pid)
     scan(None,"after_commit")
