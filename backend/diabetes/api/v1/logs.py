@@ -85,19 +85,21 @@ def _refresh_clinical_twin_after_source_write(patient_id: int) -> None:
         )
 
 
-@router.get("/logs", response=PaginatedLogsResponse, auth=_LOGS_AUTH)
-def list_logs(request, page: int = 1, page_size: int = 50):
-    """
-    Paginated log list.  Query params: ?page=1&page_size=50.
-    page_size is clamped to [1, 200] to prevent runaway queries.
-    """
+def _list_patient_logs(patient_id, page: int = 1, page_size: int = 50, *, using=None):
+    """Existing patient-scoped pagination; alias is an internal argument only."""
     page_size = max(1, min(page_size, 200))
     page = max(1, page)
-    qs = LogEntry.objects.filter(patient=request.user).order_by("-created_at")
+    qs = LogEntry.objects.using(using).filter(patient_id=patient_id).order_by("-created_at")
     total = qs.count()
     offset = (page - 1) * page_size
     items = list(qs[offset : offset + page_size])
     return {"total": total, "page": page, "page_size": page_size, "items": items}
+
+
+@router.get("/logs", response=PaginatedLogsResponse, auth=_LOGS_AUTH)
+def list_logs(request, page: int = 1, page_size: int = 50):
+    """Paginated log list. Page size is clamped to [1, 200]."""
+    return _list_patient_logs(request.user.pk, page, page_size)
 
 
 @router.post("/logs", response=LogEntrySchema, auth=_LOGS_AUTH)
@@ -207,9 +209,13 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
     return {"synced_ids": synced_uuids, "errors": errors}
 
 
+def _get_patient_log(patient_id, log_id: int, *, using=None):
+    return get_object_or_404(LogEntry.objects.using(using), id=log_id, patient_id=patient_id)
+
+
 @router.get("/logs/{log_id}", response=LogEntrySchema, auth=_LOGS_AUTH)
 def get_log(request, log_id: int):
-    return get_object_or_404(LogEntry, id=log_id, patient=request.user)
+    return _get_patient_log(request.user.pk, log_id)
 
 
 def _validate_patch_portion_links(log: LogEntry, data: LogEntryUpdateSchema) -> None:

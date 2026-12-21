@@ -148,21 +148,17 @@ def sync_cgm(request):
     }
 
 
-@router.get("/cgm/readings", response=list[CGMReadingResponse])
-def list_cgm_readings(request, hours: int = 24):
+def _list_patient_cgm_readings(patient_id, hours: int = 24, *, using=None):
+    """Use only the fields already returned by the existing response contract."""
     hours = max(1, min(hours, 24 * 7))
     since = timezone.now() - timedelta(hours=hours)
-    rows = CGMReadingRecord.objects.filter(
-        patient=request.user,
+    rows = CGMReadingRecord.objects.using(using).filter(
+        patient_id=patient_id,
         recorded_at__gte=since,
     ).order_by("recorded_at")
-    return [
-        {
-            "recorded_at": row.recorded_at,
-            "glucose_mg_dl": row.glucose_mg_dl,
-            "trend": row.trend,
-            "device": row.device,
-            "source": row.source,
-        }
-        for row in rows
-    ]
+    return list(rows.values("recorded_at", "glucose_mg_dl", "trend", "device", "source"))
+
+
+@router.get("/cgm/readings", response=list[CGMReadingResponse])
+def list_cgm_readings(request, hours: int = 24):
+    return _list_patient_cgm_readings(request.user.pk, hours)
