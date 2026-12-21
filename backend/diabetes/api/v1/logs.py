@@ -126,6 +126,33 @@ def create_log(request, data: LogEntryCreateSchema):
     return log
 
 
+def _persist_journal_snapshot(patient, entry_data, *, using=None):
+    """Persist the existing full UUID snapshot in the caller's transaction."""
+    if not entry_data.client_uuid:
+        raise ValueError("Missing client_uuid")
+    # Preserve the ordinary product manager/authenticated-user path exactly.
+    if using is None:
+        qs, patient_id, owner = LogEntry.objects, patient.id, {"patient": patient}
+    else:
+        qs, patient_id, owner = LogEntry.objects.using(using), patient, {"patient_id": patient}
+    existing = qs.filter(**owner, client_uuid=entry_data.client_uuid).first()
+    if existing is None:
+        qs.create(**owner, **entry_data.dict())
+        return True, False
+    if existing.patient_id != patient_id:
+        raise IntegrityError("Journal owner conflict")
+    snapshot = entry_data.dict()
+    snapshot.pop("client_uuid", None)
+    changed = _changes_clinical_twin_source(existing, snapshot)
+    for field, value in snapshot.items():
+        setattr(existing, field, value)
+    if using is None:
+        existing.save()
+    else:
+        existing.save(using=using)
+    return False, changed
+
+
 # /logs/batch MUST be declared before /logs/{log_id} — Ninja matches routes
 # in registration order; the literal "batch" would otherwise be swallowed by
 # the {log_id} int pattern as a 405.
@@ -145,38 +172,13 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
             # Resolve only within the authenticated owner's journal. The existing
             # global uniqueness constraint still refuses an unavailable UUID.
             conflict_message = f"Error syncing {entry_data.client_uuid}: data conflict"
-            existing = LogEntry.objects.filter(
-                patient=request.user, client_uuid=entry_data.client_uuid,
-            ).first()
-
             try:
-                # Each row gets a savepoint so a uniqueness/integrity conflict cannot
-                # poison the outer batch transaction and prevent later valid rows.
+                # A row-level savepoint preserves other valid rows on conflicts.
                 with transaction.atomic():
-                    if existing is not None:
-                        # Batch sync is a full local snapshot. Replaying the same UUID is
-                        # idempotent, while an edited local snapshot must update the same
-                        # patient's server row rather than being silently treated as a no-op.
-                        if existing.patient_id != request.user.id:
-                            errors.append(conflict_message)
-                            continue
-                        snapshot = entry_data.dict()
-                        snapshot.pop("client_uuid", None)
-                        clinical_source_changed = _changes_clinical_twin_source(
-                            existing,
-                            snapshot,
-                        )
-                        for field, value in snapshot.items():
-                            setattr(existing, field, value)
-                        existing.save()
-                        mutated_existing_source = (
-                            mutated_existing_source or clinical_source_changed
-                        )
-                    else:
-                        LogEntry.objects.create(patient=request.user, **entry_data.dict())
-                        inserted_new_source = (
-                            inserted_new_source or entry_data.source != "demo"
-                        )
+                    inserted, changed = _persist_journal_snapshot(request.user, entry_data)
+                    mutated_existing_source = mutated_existing_source or changed
+                    if inserted:
+                        inserted_new_source = inserted_new_source or entry_data.source != "demo"
                         track(
                             EVT_LOG_CREATED,
                             patient_id=request.user.id,
