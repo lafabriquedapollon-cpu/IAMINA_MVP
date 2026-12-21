@@ -28,6 +28,7 @@ def _run(entries, manager):
     with (
         patch.object(logs, "LogEntry", SimpleNamespace(objects=manager)),
         patch.object(logs.transaction, "atomic", side_effect=nullcontext),
+        patch.object(logs, "_lock_patient_for_derivation"),
         patch.object(logs, "track") as track,
         patch.object(logs, "_invalidate_ctx"),
         patch.object(logs, "_invalidate_kpis"),

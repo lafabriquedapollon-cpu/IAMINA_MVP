@@ -141,8 +141,124 @@ def main():
     check("final_no_context",rows(ua.pk)==[] and rows(ub.pk)==[])
     client=Client(HTTP_HOST="localhost",HTTP_AUTHORIZATION="Bearer "+ta)
     check("http_batch_quarantine",client.post("/api/v1/logs/batch",data="[]",content_type="application/json",secure=True).status_code==503)
+    qualify_races(admin,ua,ub,ta,tb,uuids[0])
     connections.close_all();admin.close()
-    print(f"E15_JOURNAL_LAB_PASS {lab.count}/{lab.count}; UUID_AND_DERIVATION; NO_ADMISSION",flush=True)
+    print(f"E15_JOURNAL_LAB_PASS {lab.count}/{lab.count}; UUID_AND_DERIVATION_AND_CONCURRENCY; NO_ADMISSION",flush=True)
+
+
+def qualify_races(admin, ua, ub, ta, tb, edited_uuid):
+    """Two physical runtime connections; observe actual PostgreSQL blocking."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from time import monotonic, sleep
+    from django.http import Http404
+    from diabetes.api.v1.logs import (
+        _serialized_journal_snapshot, _create_patient_log,
+        _patch_patient_log, _delete_patient_log,
+    )
+    from diabetes.api.v1.schemas import LogEntryUpdateSchema
+
+    def scope(token):
+        return lab_read_scope(token, signer_key=lab.KEY)
+
+    def worker(token, fn, pid_queue):
+        try:
+            with scope(token):
+                c=connections[ALIAS]
+                q_cursor(c,"SELECT set_config('lock_timeout','5s',true)")
+                pid_queue.put(q_cursor(c,"SELECT pg_backend_pid()")[0][0])
+                result=fn()
+            return result
+        finally:
+            connections.close_all()
+
+    def race(first, second, *, independent=None):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with scope(ta):
+                conn=connections[ALIAS]
+                first_pid=q_cursor(conn,"SELECT pg_backend_pid()")[0][0]
+                q_cursor(conn,"SELECT set_config('lock_timeout','5s',true)")
+                expected=first()
+                queue=Queue()
+                f=pool.submit(worker,ta,second,queue)
+                second_pid=queue.get(timeout=4)
+                check("distinct_backend_pid",first_pid!=second_pid)
+                end=monotonic()+3
+                while monotonic()<end:
+                    if first_pid in q(admin,"SELECT pg_blocking_pids(%s)",(second_pid,))[0][0]:
+                        break
+                    if f.done():
+                        raise AssertionError("second mutation did not wait for the first")
+                    sleep(0.025)
+                else:
+                    raise AssertionError("no actual PostgreSQL blocking observed")
+                check("same_patient_lock_observed",not f.done())
+                if independent is not None:
+                    other=Queue()
+                    g=pool.submit(worker,tb,independent,other)
+                    check("other_patient_not_blocked",g.result(timeout=2) is True)
+            return expected,f.result(timeout=6)
+
+    def snapshot(uid,data):
+        return _serialized_journal_snapshot(uid,data,using=ALIAS)
+    def refresh():
+        return refresh_personal_response_memory(patient_id=ua.pk,using=ALIAS)
+    def patch(pk,**fields):
+        return _patch_patient_log(ua.pk,pk,LogEntryUpdateSchema(**fields),using=ALIAS)
+    def remove(pk):
+        return _delete_patient_log(ua.pk,pk,using=ALIAS)
+    def entry(**fields):
+        return LogEntryCreateSchema(client_uuid=uuid4(),blood_sugar=120,
+            logged_at=timezone.now()-timedelta(days=6),meal_type="",**fields)
+
+    data=entry()
+    b_data=entry()
+    a,b=race(lambda:snapshot(ua.pk,data),lambda:snapshot(ua.pk,data),
+        independent=lambda:snapshot(ub.pk,b_data)==(True,False))
+    check("concurrent_uuid_idempotent",a==(True,False) and b==(False,False))
+    check("exactly_one_uuid",LogEntry.objects.filter(client_uuid=data.client_uuid,patient=ua).count()==1)
+
+    # The same shared CREATE/PATCH/DELETE operations the HTTP handlers call.
+    with scope(ta):
+        new=_create_patient_log(ua.pk,entry(),using=ALIAS)
+        check("create_real_row",LogEntry.objects.using(ALIAS).filter(pk=new.pk,patient_id=ua.pk).exists())
+        old=LogEntry.objects.using(ALIAS).get(client_uuid=edited_uuid)
+        patch(old.pk,stressed="yes")
+        check("restored_stress_pattern",any(p.key=="context:stress" for p in refresh().patterns))
+    pk=old.pk
+    _,after=race(lambda:patch(pk,stressed=""),refresh)
+    check("patch_then_refresh_no_stale_pattern",not any(p.key=="context:stress" for p in after.patterns))
+    check("patch_durable_no_stale",not ClinicalObservationState.objects.filter(patient=ua,observation_key="context:stress").exists())
+    with scope(ta):
+        patch(pk,stressed="yes")
+        check("stress_rematerialized",any(p.key=="context:stress" for p in refresh().patterns))
+    before,_=race(refresh,lambda:remove(pk))
+    check("refresh_before_delete_had_pattern",any(p.key=="context:stress" for p in before.patterns))
+    check("delete_durable_no_stale",not LogEntry.objects.filter(pk=pk).exists() and not ClinicalObservationState.objects.filter(patient=ua,observation_key="context:stress").exists())
+    # PATCH races with PATCH: independent fields must not be lost.
+    _,latest=race(lambda:patch(new.pk,blood_sugar=140),lambda:patch(new.pk,stressed="yes"))
+    check("concurrent_partial_fields_preserved",latest.blood_sugar==140 and latest.stressed=="yes")
+    check("partial_fields_durable",LogEntry.objects.get(pk=new.pk).blood_sugar==140)
+    with scope(tb):
+        for fn in (
+            lambda:_patch_patient_log(ub.pk,new.pk,LogEntryUpdateSchema(blood_sugar=200),using=ALIAS),
+            lambda:_delete_patient_log(ub.pk,new.pk,using=ALIAS),
+        ):
+            try:
+                fn()
+            except Http404:
+                check("foreign_mutation_404",True)
+            else:
+                raise AssertionError("foreign mutation admitted")
+    check("foreign_target_preserved",LogEntry.objects.get(pk=new.pk).blood_sugar==140)
+    check("B_independent_source_preserved",LogEntry.objects.filter(patient=ub,client_uuid=b_data.client_uuid).count()==1)
+    client=Client(HTTP_HOST="localhost",HTTP_AUTHORIZATION="Bearer "+ta)
+    for name,method,path,body in (
+        ("create",client.post,"/api/v1/logs","{}"),
+        ("patch",client.patch,f"/api/v1/logs/{new.pk}","{}"),
+        ("delete",client.delete,f"/api/v1/logs/{new.pk}",""),
+    ):
+        check("http_"+name+"_quarantine",method(path,data=body,content_type="application/json",secure=True).status_code==503)
 
 
 def q_cursor(conn,stmt,params=None):

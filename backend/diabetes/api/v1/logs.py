@@ -18,7 +18,7 @@ from diabetes.services.clinical.observation_erasure import (
     reconcile_personal_response_memory_after_source_erasure,
 )
 from diabetes.services.clinical.observation_memory import (
-    refresh_personal_response_memory,
+    _lock_patient_for_derivation, refresh_personal_response_memory,
 )
 from diabetes.services.session_cache import invalidate as _invalidate_ctx
 
@@ -102,6 +102,12 @@ def list_logs(request, page: int = 1, page_size: int = 50):
     return _list_patient_logs(request.user.pk, page, page_size)
 
 
+def _create_patient_log(patient_id, data, *, using=None):
+    """Caller owns the transaction; serialize source writes with derivation."""
+    _lock_patient_for_derivation(patient_id, using=using)
+    return LogEntry.objects.using(using).create(patient_id=patient_id, **data.dict())
+
+
 @router.post("/logs", response=LogEntrySchema, auth=_LOGS_AUTH)
 def create_log(request, data: LogEntryCreateSchema):
     try:
@@ -109,7 +115,7 @@ def create_log(request, data: LogEntryCreateSchema):
         # active transaction as broken after IntegrityError until that savepoint
         # is rolled back, which would otherwise poison callers/test transactions.
         with transaction.atomic():
-            log = LogEntry.objects.create(patient=request.user, **data.dict())
+            log = _create_patient_log(request.user.id, data)
     except IntegrityError as exc:
         # A uniqueness/check race is a client-visible data conflict, not a 500.
         # Keep the response generic so database constraint names are not leaked.
@@ -153,6 +159,12 @@ def _persist_journal_snapshot(patient, entry_data, *, using=None):
     return False, changed
 
 
+def _serialized_journal_snapshot(patient, entry_data, *, using=None):
+    patient_id = patient.id if using is None else patient
+    _lock_patient_for_derivation(patient_id, using=using)
+    return _persist_journal_snapshot(patient, entry_data, using=using)
+
+
 # /logs/batch MUST be declared before /logs/{log_id} — Ninja matches routes
 # in registration order; the literal "batch" would otherwise be swallowed by
 # the {log_id} int pattern as a 405.
@@ -175,7 +187,7 @@ def batch_create_logs(request, data: List[LogEntryCreateSchema]):
             try:
                 # A row-level savepoint preserves other valid rows on conflicts.
                 with transaction.atomic():
-                    inserted, changed = _persist_journal_snapshot(request.user, entry_data)
+                    inserted, changed = _serialized_journal_snapshot(request.user, entry_data)
                     mutated_existing_source = mutated_existing_source or changed
                     if inserted:
                         inserted_new_source = inserted_new_source or entry_data.source != "demo"
@@ -264,29 +276,29 @@ def _validate_patch_meal_episode(log: LogEntry, data: LogEntryUpdateSchema) -> N
         raise HttpError(422, str(exc)) from exc
 
 
+def _patch_patient_log(patient_id, log_id, data, *, using=None):
+    _lock_patient_for_derivation(patient_id, using=using)
+    log = _get_patient_log(patient_id, log_id, using=using)
+    _validate_patch_portion_links(log, data)
+    _validate_patch_meal_episode(log, data)
+    updates = data.model_dump(exclude_none=True)
+    if "meal_episode_id" in data.model_fields_set:
+        updates["meal_episode_id"] = data.meal_episode_id
+    clinical_source_changed = _changes_clinical_twin_source(log, updates)
+    for field, value in updates.items():
+        setattr(log, field, value)
+    log.save(using=using)
+    if clinical_source_changed:
+        reconcile_personal_response_memory_after_source_erasure(patient_id=patient_id, using=using)
+    return log
+
+
 @router.patch("/logs/{log_id}", response=LogEntrySchema, auth=_LOGS_AUTH)
 def update_log(request, log_id: int, data: LogEntryUpdateSchema):
-    """Partial update — only supplied fields are written.  404 on cross-patient access."""
+    """Partial update — only supplied fields are written. 404 on cross-patient access."""
     try:
         with transaction.atomic():
-            log = get_object_or_404(LogEntry, id=log_id, patient=request.user)
-            _validate_patch_portion_links(log, data)
-            _validate_patch_meal_episode(log, data)
-            updates = data.model_dump(exclude_none=True)
-            if "meal_episode_id" in data.model_fields_set:
-                # Unlike the older nullable PATCH fields, an episode link must be
-                # explicitly clearable so a mistaken association can be removed.
-                updates["meal_episode_id"] = data.meal_episode_id
-            clinical_source_changed = _changes_clinical_twin_source(log, updates)
-            for field, value in updates.items():
-                setattr(log, field, value)
-            log.save()
-            if clinical_source_changed:
-                # A patch may explicitly erase/replace source fields that contributed
-                # to a durable observation. Rebuild from surviving authoritative rows.
-                reconcile_personal_response_memory_after_source_erasure(
-                    patient_id=request.user.id,
-                )
+            log = _patch_patient_log(request.user.id, log_id, data)
     except IntegrityError as exc:
         raise HttpError(409, "Log entry conflicts with existing data") from exc
     _invalidate_ctx(request.user.id)
@@ -294,14 +306,17 @@ def update_log(request, log_id: int, data: LogEntryUpdateSchema):
     return log
 
 
+def _delete_patient_log(patient_id, log_id, *, using=None):
+    _lock_patient_for_derivation(patient_id, using=using)
+    log = _get_patient_log(patient_id, log_id, using=using)
+    log.delete(using=using)
+    reconcile_personal_response_memory_after_source_erasure(patient_id=patient_id, using=using)
+
+
 @router.delete("/logs/{log_id}", response={204: None, 404: Error}, auth=_LOGS_AUTH)
 def delete_log(request, log_id: int):
-    log = get_object_or_404(LogEntry, id=log_id, patient=request.user)
     with transaction.atomic():
-        log.delete()
-        reconcile_personal_response_memory_after_source_erasure(
-            patient_id=request.user.id,
-        )
+        _delete_patient_log(request.user.id, log_id)
     _invalidate_ctx(request.user.id)
     _invalidate_kpis(request.user.id)
     return Status(204, None)
