@@ -1,0 +1,69 @@
+name: IAMINA E1.5-I inventory drift refusal (catalog-only LAB)
+on:
+  push:
+    branches: [qualification/e15-schema-drift-20261222]
+    paths: [.github/workflows/e15-schema-drift.yml]
+permissions:
+  contents: read
+jobs:
+  drift-refusal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_e15_catalog
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: catalog-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d iamina_e15_catalog"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact source and no deployment
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = e62855b7de4aa47c4595338aab8597862d9710d4
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/e15-schema-drift.yml
+          python -c 'import json; assert all(json.load(open(p))["git"]["deploymentEnabled"] is False for p in ("vercel.json","backend/vercel.json","frontend/vercel.json"))'
+      - name: Reuse exact staged SQL against 18 and 19 empty catalog-only placeholders
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$(docker inspect --format '{{.Config.Image}}' "$FIXTURE_CONTAINER")" = postgres:16-alpine
+          psql_fixture() { docker exec -i "$FIXTURE_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U fixture_admin -d iamina_e15_catalog "$@"; }
+          test "$(psql_fixture -c "SELECT current_database()||':'||session_user||':'||(inet_server_addr() IS NULL)::text||':'||(current_setting('server_version_num')::int BETWEEN 160000 AND 169999)::text")" = "iamina_e15_catalog:fixture_admin:true:true"
+          python - <<'PY' > "$RUNNER_TEMP/placeholders.sql"
+          import re
+          from pathlib import Path
+          text = Path("backend/diabetes/sql/e15_quarantine_rls.sql").read_text()
+          names = re.findall(r"'(diabetes_[a-z]+)'", text)
+          assert len(names) == len(set(names)) == 18 and names == sorted(names)
+          assert "diabetes_documentconfirmationnonce" not in names
+          for name in names:
+              print(f"CREATE TABLE public.{name} (lab_placeholder integer);")
+          PY
+          psql_fixture < "$RUNNER_TEMP/placeholders.sql"
+          scope=backend/diabetes/sql/e15_quarantine_rls.sql
+          { echo BEGIN\;; cat "$scope"; echo "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relrowsecurity AND relforcerowsecurity;"; echo "SELECT count(*) FROM pg_policy WHERE polname='e15_quarantine_deny' AND NOT polpermissive;"; echo ROLLBACK\;; } | psql_fixture > "$RUNNER_TEMP/baseline.txt"
+          test "$(cat "$RUNNER_TEMP/baseline.txt")" = "$(printf '18\n18')"
+          echo 'PASS baseline exact 18 tables and 18 restrictive policies, rolled back'
+          psql_fixture -c 'CREATE TABLE public.diabetes_documentconfirmationnonce (lab_placeholder integer);'
+          snapshot() { psql_fixture -c "SELECT relname,relowner,coalesce(relacl::text,''),relrowsecurity,relforcerowsecurity,(SELECT count(*) FROM pg_policy p WHERE p.polrelid=c.oid) FROM pg_class c WHERE relnamespace='public'::regnamespace AND relkind='r' ORDER BY relname"; }
+          snapshot > "$RUNNER_TEMP/before.txt"
+          test "$(wc -l < "$RUNNER_TEMP/before.txt")" -eq 19
+          if psql_fixture < "$scope" > "$RUNNER_TEMP/refusal.txt" 2>&1; then
+            echo 'FAIL drift was accepted'; exit 1
+          fi
+          grep -F 'E1.5 diabetes relation inventory changed; review required' "$RUNNER_TEMP/refusal.txt"
+          snapshot > "$RUNNER_TEMP/after.txt"
+          diff -u "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+          test "$(psql_fixture -c "SELECT count(*) FROM pg_policy")" = 0
+          echo 'PASS 19th table refused, 19/19 table metadata unchanged, zero policy changes'
+          echo 'E15_DRIFT_REFUSAL_PASS 3/3; PLACEHOLDERS_ONLY; NO_RUNTIME_BINDING; NO_ADMISSION'
