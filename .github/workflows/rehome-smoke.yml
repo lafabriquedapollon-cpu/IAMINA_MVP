@@ -14,6 +14,13 @@ on:
       - 'frontend/**'
       - 'vercel.json'
   workflow_dispatch:
+    inputs:
+      qualification_mode:
+        description: "Explicit synthetic qualification mode"
+        required: true
+        type: choice
+        options:
+          - d1-drift-qual-macos
 
 permissions:
   contents: read
@@ -25,7 +32,7 @@ concurrency:
 
 jobs:
   snapshot-source-checks:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.qualification_mode != 'd1-drift-qual-macos') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -1772,6 +1779,118 @@ jobs:
           if [[ "$GITHUB_HEAD_REF" = phase2/d1-d5-convergence ]]; then
             D1_PRF_ENGINE=webkit "$RUNNER_TEMP/d1-macos-venv/bin/python" frontend/tool/d1_prf_counter_browser_probe.py
           fi
+
+  # Explicit D1-DRIFT-QUAL-MACOS mode. The workflow configuration SHA is only
+  # orchestration; the checked-out and qualified source remains the immutable
+  # candidate below. No product entrypoint, API, database or deployment is used.
+  d1-drift-qual-macos:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification_mode == 'd1-drift-qual-macos' }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      EXPECTED_SHA: cb04d0691c4948b8e48a202720915a16babd4354
+    steps:
+      - name: Checkout exact source candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: cb04d0691c4948b8e48a202720915a16babd4354
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+
+      - name: Attest CI configuration, source and browser environment
+        run: |
+          set -euo pipefail
+          echo "CI_CONFIG_SHA=$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$EXPECTED_SHA"
+          sw_vers
+          python --version
+          python -m venv "$RUNNER_TEMP/d1-macos-venv"
+          PY="$RUNNER_TEMP/d1-macos-venv/bin/python"
+          "$PY" -m pip install playwright==1.55.0
+          "$PY" -m playwright install chromium webkit
+          "$PY" -c 'import playwright; print("PLAYWRIGHT_VERSION=1.55.0")'
+
+      - name: Run the two existing synthetic storage probes
+        run: |
+          set -euo pipefail
+          PY="$RUNNER_TEMP/d1-macos-venv/bin/python"
+          PROOF="$RUNNER_TEMP/d1-macos-proof"
+          mkdir -p "$PROOF"
+          EXPECTED_SHA="$EXPECTED_SHA" "$PY" frontend/tool/d1_opfs_capability_probe.py 2>&1 | tee "$PROOF/opfs.log"
+          unset D1_LINUX_CAPABILITY_GATE
+          EXPECTED_SHA="$EXPECTED_SHA" "$PY" frontend/tool/d1_archive_browser_probe.py 2>&1 | tee "$PROOF/archive.log"
+
+      - name: Strictly validate raw JSON receipts
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/d1-macos-proof/opfs.log" "$RUNNER_TEMP/d1-macos-proof/archive.log" "$EXPECTED_SHA" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          opfs_path = Path(sys.argv[1])
+          archive_path = Path(sys.argv[2])
+          expected_sha = sys.argv[3]
+
+          def records(path: Path, prefix: str):
+              result = []
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  if line.startswith(prefix):
+                      result.append(json.loads(line[len(prefix):]))
+              return result
+
+          opfs = records(opfs_path, "D1_OPFS_CAPABILITY ")
+          assert len(opfs) == 2, f"OPFS receipts: {len(opfs)}"
+          assert {r["origin_host"] for r in opfs} == {"127.0.0.1", "localhost"}
+          for record in opfs:
+              assert record["source_sha"] == expected_sha
+              assert record["platform"] == "Darwin"
+              assert record["engine"] == "webkit"
+              assert record["persistent"] is True
+              assert record["secure"] is True
+              assert record["directoryOpened"] is True
+              assert "probeError" not in record
+
+          archive = records(archive_path, "D1_ARCHIVE_BROWSER ")
+          assert len(archive) == 4, f"archive receipts: {len(archive)}"
+          expected_matrix = {
+              ("chromium", "fr-FR"), ("chromium", "ar-MA"),
+              ("webkit", "fr-FR"), ("webkit", "ar-MA"),
+          }
+          assert {(r["engine"], r["locale"]) for r in archive} == expected_matrix
+          for record in archive:
+              assert record["source_sha"] == expected_sha
+              assert record["result"] == "PASS"
+              assert record["restart"] is True
+              assert record["sqlite_integrity"] == "PASS"
+              assert record["negative_cases"] == 3
+              for key in ("archive_sha256", "restored_sha256"):
+                  assert re.fullmatch(r"[0-9a-f]{64}", record[key])
+          assert sum(r["negative_cases"] for r in archive) == 12
+          print("STRICT_D1_MACOS_JSON_PASS opfs=2/2 archive=4/4 negative_rejections=12/12")
+          PY
+
+      - name: Retain raw logs and independent fingerprints
+        if: always()
+        run: |
+          set -euo pipefail
+          PROOF="$RUNNER_TEMP/d1-macos-proof"
+          sha256sum "$PROOF/opfs.log" "$PROOF/archive.log" > "$PROOF/SHA256SUMS"
+          cat "$PROOF/SHA256SUMS"
+
+      - name: Upload raw macOS evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d1-drift-qual-macos-${{ github.sha }}
+          path: ${{ runner.temp }}/d1-macos-proof/
+          if-no-files-found: error
+          retention-days: 14
 
   # Web-only qualification: this runner is needed for the reference WebKit
   # browser engine, not a native macOS application or separate product target.
