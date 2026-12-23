@@ -1,7 +1,7 @@
 name: IAMINA CONV-03 isolated common SHA
 on:
   push:
-    branches: [integration/d1-d5-d10-resolved]
+    branches: [integration/d1-d5-d10-resolved, qa/d1-integrated-conv03-20261223]
 permissions:
   contents: read
 concurrency:
