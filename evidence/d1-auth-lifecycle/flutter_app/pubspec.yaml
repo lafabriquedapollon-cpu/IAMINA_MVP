@@ -1,0 +1,24 @@
+name: d1_auth_lifecycle_shell
+description: Isolated Flutter Web shell for the D1 synthetic auth lifecycle qualification.
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  amina:
+    path: ../../../IAMINA_MVP/frontend
+  cryptography: 2.9.0
+  drift: 2.31.0
+  sqlite3: 2.9.4
+  stream_channel: 2.1.4
+  web: 1.1.1
+  flutter_secure_storage: 10.3.1
+  flutter_secure_storage_platform_interface: 2.0.3
+  http: 1.6.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: false

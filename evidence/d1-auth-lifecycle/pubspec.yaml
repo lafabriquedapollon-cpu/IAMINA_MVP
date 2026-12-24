@@ -1,0 +1,12 @@
+name: d1_encrypted_vault_poc_pinned
+publish_to: none
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+dependencies:
+  amina:
+    path: ../../IAMINA_MVP/frontend
+  cryptography: 2.9.0
+  drift: 2.31.0
+  sqlite3: 2.9.4
+  stream_channel: 2.1.4
+  web: 1.1.1

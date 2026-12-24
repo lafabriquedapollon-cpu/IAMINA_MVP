@@ -1790,10 +1790,17 @@ jobs:
     env:
       EXPECTED_SHA: cb04d0691c4948b8e48a202720915a16babd4354
     steps:
+      - name: Checkout exact CI configuration
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
       - name: Checkout exact source candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          path: IAMINA_MVP
           ref: cb04d0691c4948b8e48a202720915a16babd4354
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -1803,23 +1810,32 @@ jobs:
       - name: Attest CI configuration, source and browser environment
         run: |
           set -euo pipefail
-          echo "CI_CONFIG_SHA=$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          CI_CONFIG_SHA="$(git rev-parse HEAD)"
+          test "$CI_CONFIG_SHA" = "$GITHUB_SHA"
+          echo "CI_CONFIG_SHA=$CI_CONFIG_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/IAMINA_MVP" rev-parse HEAD)" = "$EXPECTED_SHA"
           echo "SOURCE_SHA=$EXPECTED_SHA"
+          test -z "$(git -C "$GITHUB_WORKSPACE/IAMINA_MVP" status --porcelain)"
           sw_vers
           python --version
+          mkdir -p "$RUNNER_TEMP/d1-macos-proof"
           python -m venv "$RUNNER_TEMP/d1-macos-venv"
           PY="$RUNNER_TEMP/d1-macos-venv/bin/python"
           "$PY" -m pip install playwright==1.55.0
           "$PY" -m playwright install chromium webkit
           "$PY" -c 'import playwright; print("PLAYWRIGHT_VERSION=1.55.0")'
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+          "$RUNNER_TEMP/flutter-sdk/bin/dart" --version
 
       - name: Run the two existing synthetic storage probes
+        working-directory: IAMINA_MVP
         run: |
           set -euo pipefail
           PY="$RUNNER_TEMP/d1-macos-venv/bin/python"
           PROOF="$RUNNER_TEMP/d1-macos-proof"
-          mkdir -p "$PROOF"
           EXPECTED_SHA="$EXPECTED_SHA" "$PY" frontend/tool/d1_opfs_capability_probe.py 2>&1 | tee "$PROOF/opfs.log"
           unset D1_LINUX_CAPABILITY_GATE
           EXPECTED_SHA="$EXPECTED_SHA" "$PY" frontend/tool/d1_archive_browser_probe.py 2>&1 | tee "$PROOF/archive.log"
@@ -1875,13 +1891,95 @@ jobs:
           print("STRICT_D1_MACOS_JSON_PASS opfs=2/2 archive=4/4 negative_rejections=12/12")
           PY
 
+      - name: Build the existing encrypted worker harness against the source checkout
+        working-directory: evidence/d1-auth-lifecycle
+        run: |
+          set -euo pipefail
+          FLUTTER="$RUNNER_TEMP/flutter-sdk/bin/flutter"
+          DART="$RUNNER_TEMP/flutter-sdk/bin/dart"
+          "$DART" pub get --enforce-lockfile
+          "$DART" analyze test/wasm/vault_key_envelope.dart test/wasm/web_port_channel.dart test/wasm/drift_encryption_worker_web.dart test/wasm/d1_encrypted_vault_worker.dart
+          "$DART" compile js -O1 test/wasm/d1_encrypted_vault_worker.dart -o web/d1_encrypted_vault_worker.dart.js
+          cd flutter_app
+          "$FLUTTER" pub get --enforce-lockfile
+          "$FLUTTER" build web --release --no-pub --no-wasm-dry-run --no-web-resources-cdn --base-href=/flutter-build/ --target=lib/main.dart --output=../web/flutter-build
+          cp ../web/d1_encrypted_vault_worker.dart.js ../web/flutter-build/d1_encrypted_vault_worker.dart.js
+          cp ../web/sqlite3mc.wasm ../web/flutter-build/sqlite3mc.wasm
+
+      - name: Exercise encrypted Drift worker under macOS WebKit
+        working-directory: evidence/d1-auth-lifecycle
+        env:
+          D1_BROWSER: webkit
+          D1_FLUTTER: ${{ runner.temp }}/flutter-sdk/bin/flutter
+          D1_PROOF_DIR: ${{ runner.temp }}/d1-macos-proof
+          D1_SOURCE_ROOT: ${{ github.workspace }}/IAMINA_MVP
+        run: |
+          set -euo pipefail
+          PY="$RUNNER_TEMP/d1-macos-venv/bin/python"
+          "$PY" -m py_compile run_worker_browser_proof.py
+          "$PY" run_worker_browser_proof.py 2>&1 | tee "$RUNNER_TEMP/d1-macos-proof/worker.log"
+
+      - name: Strictly validate encrypted worker receipts
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/d1-macos-proof/worker_browser_proof.json" "$EXPECTED_SHA" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          expected_sha = sys.argv[2]
+          assert report["overall"] == "PASS"
+          assert report["source"]["sha"] == expected_sha
+          assert report["environment"]["platform_system"] == "Darwin"
+          assert report["environment"]["browser_engine"] == "webkit"
+          assert report["environment"]["playwright"] == "1.55.0"
+          assert report["check_counts"] == {"PASS": 30, "FAIL": 0, "SKIP": 0}
+          phases = report["test_phases"]
+          expected_checks = {
+              "seed": 5,
+              "verify_after_browser_process_restart": 18,
+              "real_auth_service_and_session_controller": 7,
+          }
+          assert set(phases) == set(expected_checks)
+          for name, count in expected_checks.items():
+              receipt = phases[name]
+              assert receipt["result"]["status"] == "PASS", name
+              checks = receipt["result"]["checks"]
+              assert len(checks) == count, name
+              assert set(checks.values()) == {"PASS"}, name
+              assert receipt["page_errors"] == [], name
+          assert report["external_browser_resources"]["completed_external_requests"] == 0
+          assert report["wrapper_storage"] == {
+              "recordCount": 2,
+              "expectedKdfAndCipher": True,
+              "clearPassphraseAndRecoveryMarkersAbsent": True,
+              "allFourWrapperCiphertextsDistinct": True,
+          }
+          for vault in report["test_phases"]["verify_after_browser_process_restart"]["indexeddb_ciphertext"]["vaultA"], report["test_phases"]["verify_after_browser_process_restart"]["indexeddb_ciphertext"]["vaultB"]:
+              assert vault["hasSqliteHeader"] is False
+              assert vault["leakedSentinelA"] is False and vault["leakedSentinelB"] is False
+              assert vault["leakedSyntheticKeys"] is False
+              assert vault["dekAvailableForStrictLeakCheck"] is True
+              assert vault["leakedDekMaterial"] is False
+          print("STRICT_D1_MACOS_WEBKIT_WORKER_PASS source_sha=" + expected_sha + " checks=30/30 external_completed=0")
+          PY
+
       - name: Retain raw logs and independent fingerprints
         if: always()
         run: |
           set -euo pipefail
-          PROOF="$RUNNER_TEMP/d1-macos-proof"
-          sha256sum "$PROOF/opfs.log" "$PROOF/archive.log" > "$PROOF/SHA256SUMS"
-          cat "$PROOF/SHA256SUMS"
+          python - "$RUNNER_TEMP/d1-macos-proof" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+
+          proof = Path(sys.argv[1])
+          paths = sorted(path for path in proof.iterdir() if path.is_file() and path.name != "SHA256SUMS")
+          lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in paths]
+          (proof / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("\n".join(lines))
+          PY
 
       - name: Upload raw macOS evidence
         if: always()
