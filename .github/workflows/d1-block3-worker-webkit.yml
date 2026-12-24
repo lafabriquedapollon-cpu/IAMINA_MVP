@@ -1,0 +1,52 @@
+name: IAMINA D1 block 3 encrypted journal WebKit
+on:
+  push:
+    branches: [qa/d1-block3-worker-webkit-20261224]
+    paths:
+      - '.github/workflows/d1-block3-worker-webkit.yml'
+      - 'frontend/tool/d1_patient_journal_webkit_probe.cjs'
+permissions:
+  contents: read
+concurrency:
+  group: d1-block3-worker-webkit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  encrypted-journal-webkit:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      EXPECTED_SOURCE: cb04d0691c4948b8e48a202720915a16babd4354
+      D1_PLAYWRIGHT_MODULE: ${{ runner.temp }}/d1-webkit/node_modules/playwright
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Verify source and QA-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^^)" = "$EXPECTED_SOURCE"
+          test "$(git diff --name-only "$EXPECTED_SOURCE" "$GITHUB_SHA" | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/d1-block3-worker-webkit.yml' 'frontend/tool/d1_patient_journal_webkit_probe.cjs' | LC_ALL=C sort)"
+          echo "D1_SOURCE_SHA=$EXPECTED_SOURCE"
+          echo "QA_WORKFLOW_SHA=$GITHUB_SHA"
+          sw_vers
+      - name: Install pinned Playwright WebKit
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d1-webkit"
+          npm install --prefix "$RUNNER_TEMP/d1-webkit" --no-audit --no-fund playwright@1.55.0
+          "$RUNNER_TEMP/d1-webkit/node_modules/.bin/playwright" install webkit
+      - name: Run encrypted journal fixture in WebKit
+        run: |
+          set -euo pipefail
+          node frontend/tool/d1_patient_journal_webkit_probe.cjs 2>&1 | tee "$RUNNER_TEMP/d1-block3-webkit.log"
+      - name: Preserve synthetic receipt log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d1-block3-webkit-exact-cb04d069
+          path: ${{ runner.temp }}/d1-block3-webkit.log
+          if-no-files-found: error
+          retention-days: 14
