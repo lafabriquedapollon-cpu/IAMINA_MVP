@@ -1828,6 +1828,9 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
           echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" precache --web
+          test -d "$RUNNER_TEMP/flutter-sdk/bin/cache/pkg/sky_engine"
+          echo "FLUTTER_SKY_ENGINE=present"
           "$RUNNER_TEMP/flutter-sdk/bin/dart" --version
 
       - name: Run the two existing synthetic storage probes
