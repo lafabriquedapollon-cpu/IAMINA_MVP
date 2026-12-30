@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           path: candidate
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -29,11 +29,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD^)" = b53523173745adec15e6e5ef7aa9142a0159e247
-          test "$(git -C candidate rev-parse HEAD^^)" = 276ea823fdbb3f355cc6312a9d2222c62642a51b
-          test "$(git -C candidate rev-parse HEAD^^^)" = 1e591107d8397c7c9f8aadd20561e4053deed543
-          test "$(git -C candidate rev-parse HEAD^^^^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
-          test "$(git -C candidate rev-parse HEAD^^^^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git -C candidate rev-parse HEAD^)" = 73f49ca7c73ee335d7d77c7b20c97c6d99cbec0f
+          test "$(git -C candidate rev-parse HEAD^^)" = b53523173745adec15e6e5ef7aa9142a0159e247
+          test "$(git -C candidate rev-parse HEAD^^^)" = 276ea823fdbb3f355cc6312a9d2222c62642a51b
+          test "$(git -C candidate rev-parse HEAD^^^^)" = 1e591107d8397c7c9f8aadd20561e4053deed543
+          test "$(git -C candidate rev-parse HEAD^^^^^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
+          test "$(git -C candidate rev-parse HEAD^^^^^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test "$(git -C candidate diff --name-only HEAD^ HEAD)" = .github/workflows/d1-ordinary-static-check.yml
           test "$(git -C certified rev-parse HEAD)" = 110c2ea646b7fbad56535c6c516745e95f1e0ace
           test "$(git -C certified rev-parse HEAD^{tree})" = e9eef89ff2174e006bb537f7e06398a3efad369f
@@ -94,20 +95,86 @@ jobs:
           assert {hashlib.sha256(p.read_bytes()).hexdigest() for p in wheels}==expected
           PY
           echo D1_OFFLINE_WHEELS_MATCH count=84
-      - name: Run only ordinary Django check in restricted container
+      - name: Build local immutable dependency image offline, no application context
         shell: bash
         run: |
           set -euo pipefail
           root="$(cat "$RUNNER_TEMP/d1-ordinary-check-root")"
           image='docker.io/library/python@sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7'
+          context="$root/dependency-context"
+          mkdir -m 700 "$context"
+          mkdir -m 755 "$context/wheels"
+          cp --no-dereference "$root/lock/requirements.lock" "$context/requirements.lock"
+          cp --no-dereference "$root/wheels/"*.whl "$context/wheels/"
+          cat > "$context/Dockerfile" <<'DOCKERFILE'
+          FROM docker.io/library/python@sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7 AS deps
+          USER 0:0
+          RUN mkdir -p /opt/checkvenv /home/wheelbuild && chown 10001:10001 /opt/checkvenv /home/wheelbuild
+          COPY requirements.lock /public-deps/requirements.lock
+          COPY wheels/ /public-deps/wheels/
+          USER 10001:10001
+          RUN env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/wheelbuild LANG=C.UTF-8 python -B -m venv /opt/checkvenv && env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/home/wheelbuild LANG=C.UTF-8 /opt/checkvenv/bin/python -B -m pip --isolated --disable-pip-version-check install --no-cache-dir --no-index --find-links=/public-deps/wheels --only-binary=:all: --require-hashes -r /public-deps/requirements.lock && env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/home/wheelbuild LANG=C.UTF-8 /opt/checkvenv/bin/python -B -m pip --isolated --disable-pip-version-check check
+          FROM docker.io/library/python@sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7
+          COPY --from=deps --chown=0:0 /opt/checkvenv /opt/checkvenv
+          USER 10001:10001
+          DOCKERFILE
+          python3 - "$root" <<'PY'
+          import hashlib,pathlib,re,stat,sys
+          root=pathlib.Path(sys.argv[1])
+          context=root/'dependency-context'
+          assert {p.name for p in context.iterdir()}=={'Dockerfile','requirements.lock','wheels'}
+          assert stat.S_ISDIR(context.lstat().st_mode) and stat.S_ISDIR((context/'wheels').lstat().st_mode)
+          assert all(stat.S_ISREG((context/n).lstat().st_mode) for n in ('Dockerfile','requirements.lock'))
+          lock=(context/'requirements.lock').read_bytes()
+          assert len(lock)==8186 and hashlib.sha256(lock).hexdigest()=='5884a6c23a52aa0470495738eeb02704b788c7e85d831cf1557dadddc533c1aa'
+          expected={re.fullmatch(r'[A-Za-z0-9_.-]+==[^ ]+ --hash=sha256:([0-9a-f]{64})',line)[1] for line in lock.decode().splitlines()}
+          wheels=list((context/'wheels').iterdir())
+          assert len(expected)==len(wheels)==84
+          assert all(stat.S_ISREG(p.lstat().st_mode) and p.suffix=='.whl' for p in wheels)
+          assert {hashlib.sha256(p.read_bytes()).hexdigest() for p in wheels}==expected
+          PY
+          docker image inspect "$image" > "$root/base-image-inspect.json"
+          if ! docker build --platform linux/amd64 --network none --pull=false --no-cache --iidfile "$root/dependency-image-id" --file "$context/Dockerfile" "$context" > "$root/dependency-build.log" 2>&1; then
+            echo D1_OFFLINE_DEPENDENCY_IMAGE_HOLD
+            exit 1
+          fi
+          dependency_image="$(cat "$root/dependency-image-id")"
+          [[ "$dependency_image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker image inspect "$dependency_image" > "$root/dependency-image-inspect.json"
+          python3 - "$root" <<'PY'
+          import json,pathlib,re,sys
+          root=pathlib.Path(sys.argv[1])
+          base,=json.loads((root/'base-image-inspect.json').read_text())
+          image,=json.loads((root/'dependency-image-inspect.json').read_text())
+          ident=(root/'dependency-image-id').read_text().strip()
+          assert re.fullmatch(r'sha256:[0-9a-f]{64}',ident) and image['Id']==ident
+          assert base['Os']==image['Os']=='linux' and base['Architecture']==image['Architecture']=='amd64'
+          old=base['RootFS']['Layers']
+          new=image['RootFS']['Layers']
+          assert old and new[:-1]==old
+          assert image['Config']['User']=='10001:10001'
+          assert image['Config'].get('Env')==base['Config'].get('Env')
+          assert image['Config'].get('Entrypoint')==base['Config'].get('Entrypoint')
+          assert image['Config'].get('Cmd')==base['Config'].get('Cmd')
+          assert image['Config'].get('Volumes')==base['Config'].get('Volumes')
+          PY
+          echo D1_OFFLINE_DEPENDENCY_IMAGE_MATCH
+      - name: Run only ordinary Django check in restricted container
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(cat "$RUNNER_TEMP/d1-ordinary-check-root")"
+          image="$(cat "$root/dependency-image-id")"
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image"
           cid=''
-          trap 'if test -n "$cid"; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi' EXIT
-          cid="$(docker create --platform linux/amd64 --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --mount "type=bind,src=$root/source,dst=/src,readonly" --mount "type=bind,src=$root/lock,dst=/lock,readonly" --mount "type=bind,src=$root/wheels,dst=/wheels,readonly" --workdir /src/backend --entrypoint /bin/sh "$image" -ec '
+          trap 'if test -n "$cid"; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi; docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          cid="$(docker create --platform linux/amd64 --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --mount "type=bind,src=$root/source,dst=/src,readonly" --mount "type=bind,src=$root/lock,dst=/lock,readonly" --mount "type=bind,src=$root/wheels,dst=/wheels,readonly" --workdir /src/backend --entrypoint /bin/sh "$image" -ec '
             stage=python
             finish() {
               rc=$?
               if test "$rc" -ne 0 && test "$stage" = management_check; then
-                /tmp/checkvenv/bin/python -B - 2>/dev/null <<PY_D1 || echo D1_DJANGO_DIAG_UNKNOWN
+                /opt/checkvenv/bin/python -B - 2>/dev/null <<PY_D1 || echo D1_DJANGO_DIAG_UNKNOWN
           import os,pathlib,re,stat
           p=pathlib.Path("/tmp/djangocheck.log")
           result="D1_DJANGO_DIAG_UNKNOWN"
@@ -238,7 +305,7 @@ jobs:
               starts=[i for i,line in enumerate(log_lines) if line=="Traceback (most recent call last):"]
               if not starts:
                   return unknown
-              prefix="/tmp/checkvenv/lib/python3.12/site-packages/"
+              prefix="/opt/checkvenv/lib/python3.12/site-packages/"
               candidates=[]
               terminal=False
               for line in log_lines[starts[-1]+1:]:
@@ -247,7 +314,7 @@ jobs:
                           return unknown
                       terminal=True
                       break
-                  match=re.fullmatch(r"  File [\"](/tmp/checkvenv/lib/python3[.]12/site-packages/[A-Za-z0-9_./-]+[.]py)[\"], line ([1-9][0-9]{0,5}), in .+",line)
+                  match=re.fullmatch(r"  File [\"](/opt/checkvenv/lib/python3[.]12/site-packages/[A-Za-z0-9_./-]+[.]py)[\"], line ([1-9][0-9]{0,5}), in .+",line)
                   if match:
                       relative=match[1][len(prefix):-3]
                       if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*",relative):
@@ -355,24 +422,24 @@ jobs:
             echo D1_OFFLINE_DIAG_START
             test "$(python -B -c "import sys; print(sys.version.split()[0])")" = 3.12.16
             echo D1_OFFLINE_DIAG_OK_python
-            stage=venv
+            stage=placement
             mkdir -p /tmp/home
-            python -B -m venv /tmp/checkvenv
-            echo D1_OFFLINE_DIAG_OK_venv
-            stage=offline_install
-            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /tmp/checkvenv/bin/python -B -m pip --isolated --disable-pip-version-check install --no-index --find-links=/wheels --only-binary=:all: --require-hashes -r /lock/requirements.lock >/tmp/install.log 2>&1
-            echo D1_OFFLINE_DIAG_OK_offline_install
+            env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /opt/checkvenv/bin/python -I -B -c "import os,sys; tmp=os.statvfs(\"/tmp\").f_flag; opt=os.statvfs(\"/opt/checkvenv\").f_flag; assert tmp & os.ST_NOEXEC and tmp & os.ST_NOSUID and tmp & os.ST_NODEV and not tmp & os.ST_RDONLY; assert opt & os.ST_RDONLY and not opt & os.ST_NOEXEC; assert sys.prefix == \"/opt/checkvenv\" and sys.version.split()[0] == \"3.12.16\" and os.getuid()==10001 and os.getgid()==10001" >/tmp/placement.log 2>&1
+            echo D1_OFFLINE_DIAG_OK_placement
             stage=pip_check
-            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /tmp/checkvenv/bin/python -B -m pip check >/tmp/pipcheck.log 2>&1
+            env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /opt/checkvenv/bin/python -I -B -m pip check >/tmp/pipcheck.log 2>&1
             echo D1_OFFLINE_DIAG_OK_pip_check
+            stage=native_import
+            env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /opt/checkvenv/bin/python -I -B -c "import pathlib,pydantic_core,pydantic; from pydantic_core import _pydantic_core; assert pydantic_core.__version__==\"2.50.5\" and pydantic.__version__==\"2.14.4\"; assert pathlib.Path(_pydantic_core.__file__).resolve()==pathlib.Path(\"/opt/checkvenv/lib/python3.12/site-packages/pydantic_core/_pydantic_core.cpython-312-x86_64-linux-gnu.so\"); assert __import__(\"hashlib\").sha256(pathlib.Path(_pydantic_core.__file__).read_bytes()).hexdigest()==\"5a4a3db332322933011ec4f09f465550a5688d0a57a96ddcfb9eef0818a9f9ed\"" >/tmp/nativecheck.log 2>&1
+            echo D1_OFFLINE_DIAG_OK_native_import
             stage=synthetic_key
-            synthetic_key="$(/tmp/checkvenv/bin/python -B -c "import secrets; print(secrets.token_urlsafe(48))")"
+            synthetic_key="$(/opt/checkvenv/bin/python -B -c "import secrets; print(secrets.token_urlsafe(48))")"
             echo D1_OFFLINE_DIAG_OK_synthetic_key
             stage=dummy_verify
-            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback DJANGO_SETTINGS_MODULE=amina.settings /tmp/checkvenv/bin/python -B -c "from django.conf import settings; from django.db import connections; assert settings.DATABASES[\"default\"] == {}; assert connections[\"default\"].settings_dict[\"ENGINE\"] == \"django.db.backends.dummy\"; assert connections[\"default\"].connection is None" >/tmp/dummycheck.log 2>&1
+            env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback DJANGO_SETTINGS_MODULE=amina.settings /opt/checkvenv/bin/python -B -c "from django.conf import settings; from django.db import connections; assert settings.DATABASES[\"default\"] == {}; assert connections[\"default\"].settings_dict[\"ENGINE\"] == \"django.db.backends.dummy\"; assert connections[\"default\"].connection is None" >/tmp/dummycheck.log 2>&1
             echo D1_OFFLINE_DIAG_OK_dummy_verify
             stage=management_check
-            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback /tmp/checkvenv/bin/python -B manage.py check >/tmp/djangocheck.log 2>&1
+            env -i PATH=/opt/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback /opt/checkvenv/bin/python -B manage.py check >/tmp/djangocheck.log 2>&1
             echo D1_OFFLINE_DIAG_OK_management_check
             stage=complete
             unset synthetic_key
@@ -387,7 +454,8 @@ jobs:
           assert h['NetworkMode']=='none' and h['ReadonlyRootfs'] and not h['Privileged']
           assert h['CapDrop']==['ALL'] and any(x in h['SecurityOpt'] for x in ('no-new-privileges','no-new-privileges:true'))
           assert c['Config']['User']=='10001:10001'
-          assert set(h['Tmpfs'])=={'/tmp'}
+          assert c['Image']==(p/'dependency-image-id').read_text().strip()
+          assert h['Tmpfs']=={'/tmp':'rw,noexec,nosuid,nodev,mode=1777'}
           mounts={m['Destination']:m for m in c['Mounts']}
           assert set(mounts)-{'/tmp'}=={'/src','/lock','/wheels'}
           assert all(mounts[k]['Type']=='bind' and not mounts[k]['RW'] for k in ('/src','/lock','/wheels'))
@@ -407,7 +475,7 @@ jobs:
           python3 - "$root" "$start_rc" <<'PY'
           import pathlib,re,sys
           root=pathlib.Path(sys.argv[1])
-          stages=('python','venv','offline_install','pip_check','synthetic_key','dummy_verify','management_check')
+          stages=('python','placement','pip_check','native_import','synthetic_key','dummy_verify','management_check')
           prefix=['D1_OFFLINE_DIAG_START']+['D1_OFFLINE_DIAG_OK_'+s for s in stages]
           start=int(sys.argv[2])
           raw_state=(root/'container-result.txt').read_text().strip()
