@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
           path: candidate
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -29,10 +29,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD^)" = 276ea823fdbb3f355cc6312a9d2222c62642a51b
-          test "$(git -C candidate rev-parse HEAD^^)" = 1e591107d8397c7c9f8aadd20561e4053deed543
-          test "$(git -C candidate rev-parse HEAD^^^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
-          test "$(git -C candidate rev-parse HEAD^^^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git -C candidate rev-parse HEAD^)" = b53523173745adec15e6e5ef7aa9142a0159e247
+          test "$(git -C candidate rev-parse HEAD^^)" = 276ea823fdbb3f355cc6312a9d2222c62642a51b
+          test "$(git -C candidate rev-parse HEAD^^^)" = 1e591107d8397c7c9f8aadd20561e4053deed543
+          test "$(git -C candidate rev-parse HEAD^^^^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
+          test "$(git -C candidate rev-parse HEAD^^^^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test "$(git -C candidate diff --name-only HEAD^ HEAD)" = .github/workflows/d1-ordinary-static-check.yml
           test "$(git -C certified rev-parse HEAD)" = 110c2ea646b7fbad56535c6c516745e95f1e0ace
           test "$(git -C certified rev-parse HEAD^{tree})" = e9eef89ff2174e006bb537f7e06398a3efad369f
@@ -140,6 +141,133 @@ jobs:
                           m=re.fullmatch(r"(?:(?:builtins|django[.]core[.]exceptions|django[.]core[.]management[.]base|django[.]db[.]utils|django[.]apps[.]registry|pydantic[.]errors|pydantic_core[.]_pydantic_core)[.])?(ModuleNotFoundError|ImportError|ImproperlyConfigured|AppRegistryNotReady|SystemCheckError|OperationalError|ProgrammingError|DatabaseError|InterfaceError|ValidationError|TypeError|ValueError|RuntimeError|FileNotFoundError|PermissionError|ConnectionError|TimeoutError|OSError|AttributeError|NameError|PydanticUserError|PydanticSchemaGenerationError|SchemaError)(?::.*)?",last)
                           if m:
                               result="D1_DJANGO_DIAG_ERROR_CLASS "+m[1]
+          def dependency_member(wheel_root, module, number, installed_root=None):
+              import base64,csv,hashlib,io,json,os,pathlib,re,stat,zipfile,zlib
+              if not (len(module)<=120 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*",module) and 1<=number<=999999):
+                  return None
+              member=module.replace(".","/")+".py"
+              raw=zlib.decompress(base64.b64decode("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",validate=True))
+              if len(raw)!=10082 or hashlib.sha256(raw).hexdigest()!="68a13c5671567882bbb457cfec129940cd2913d6b0ff4854b0f9acea5477d196":
+                  return None
+              rows=json.loads(raw)
+              if len(rows)!=84 or len(set(row[1] for row in rows))!=84:
+                  return None
+              def ordinary(path,cap):
+                  fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                  file=os.fdopen(fd,"rb")
+                  before=os.fstat(file.fileno())
+                  if not stat.S_ISREG(before.st_mode) or before.st_size>cap:
+                      file.close()
+                      raise ValueError("ordinary")
+                  return file,before
+              def stable(file,before):
+                  after=os.fstat(file.fileno())
+                  return stat.S_ISREG(after.st_mode) and before.st_size==after.st_size and before.st_mtime_ns==after.st_mtime_ns
+              def bounded_zip(archive,info,cap):
+                  mode=(info.external_attr>>16)&0o170000
+                  if info.is_dir() or mode not in (0,stat.S_IFREG) or info.file_size>cap:
+                      raise ValueError("member")
+                  with archive.open(info) as stream:
+                      data=stream.read(cap+1)
+                  if len(data)!=info.file_size:
+                      raise ValueError("size")
+                  return data
+              found=[]
+              for ident,filename,expected in rows:
+                  if not re.fullmatch(r"W(?:0[1-9]|[1-7][0-9]|8[0-4])",ident) or not re.fullmatch(r"[A-Za-z0-9_.+-]+[.]whl",filename):
+                      return None
+                  file,before=ordinary(wheel_root/filename,536870912)
+                  with file:
+                      with zipfile.ZipFile(file) as archive:
+                          infos=archive.infolist()
+                          if len(infos)>100000:
+                              return None
+                          matches=[info for info in infos if info.filename==member]
+                          if not matches:
+                              continue
+                          if len(matches)!=1:
+                              return None
+                          # Candidate wheel rehashed from the same regular open fd.
+                          file.seek(0)
+                          digest=hashlib.sha256()
+                          count=0
+                          while True:
+                              chunk=file.read(1048576)
+                              if not chunk:
+                                  break
+                              count+=len(chunk)
+                              if count>536870912:
+                                  return None
+                              digest.update(chunk)
+                          if count!=before.st_size or digest.hexdigest()!=expected or not stable(file,before):
+                              return None
+                          records=[info for info in infos if re.fullmatch(r"[A-Za-z0-9_.+-]+[.]dist-info/RECORD",info.filename)]
+                          if len(records)!=1:
+                              return None
+                          record=bounded_zip(archive,records[0],8388608)
+                          entries=[row for row in csv.reader(io.StringIO(record.decode("utf-8"),newline="")) if row and row[0]==member]
+                          data=bounded_zip(archive,matches[0],1048576)
+                          h="sha256="+base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode("ascii").rstrip("=")
+                          if entries!=[[member,h,str(len(data))]] or not stable(file,before):
+                              return None
+                          lines=data.count(bytes([10]))+int(bool(data) and not data.endswith(bytes([10])))
+                          if not 1<=number<=lines:
+                              return None
+                          if installed_root is not None:
+                              relative=pathlib.PurePosixPath(member)
+                              parent=installed_root
+                              # Reject symlink in any component, including the fixed venv root.
+                              for directory in reversed([installed_root,*installed_root.parents]):
+                                  if not stat.S_ISDIR(directory.lstat().st_mode):
+                                      return None
+                              for part in relative.parts[:-1]:
+                                  parent=parent/part
+                                  if not stat.S_ISDIR(parent.lstat().st_mode):
+                                      return None
+                              current,pre=ordinary(parent/relative.name,1048576)
+                              with current:
+                                  current_data=current.read(1048577)
+                                  if not (len(current_data)==pre.st_size==len(data) and stable(current,pre) and current_data==data):
+                                      return None
+                          found.append(ident)
+                          if len(found)>1:
+                              return None
+              return found[0] if len(found)==1 else None
+          def dependency_frames(log_lines):
+              unknown="D1_DJANGO_DEP_FRAMES UNKNOWN"
+              starts=[i for i,line in enumerate(log_lines) if line=="Traceback (most recent call last):"]
+              if not starts:
+                  return unknown
+              prefix="/tmp/checkvenv/lib/python3.12/site-packages/"
+              candidates=[]
+              terminal=False
+              for line in log_lines[starts[-1]+1:]:
+                  if line.strip() and not line[0].isspace():
+                      if not re.fullmatch(r"(?:(?:builtins)[.])?ImportError(?::.*)?",line):
+                          return unknown
+                      terminal=True
+                      break
+                  match=re.fullmatch(r"  File [\"](/tmp/checkvenv/lib/python3[.]12/site-packages/[A-Za-z0-9_./-]+[.]py)[\"], line ([1-9][0-9]{0,5}), in .+",line)
+                  if match:
+                      relative=match[1][len(prefix):-3]
+                      if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*",relative):
+                          return unknown
+                      candidates.append((relative.replace("/","."),int(match[2])))
+              if not terminal or not 1<=len(candidates)<=64:
+                  return unknown
+              output=[]
+              seen=set()
+              for module,number in reversed(candidates):
+                  if (module,number) in seen:
+                      continue
+                  seen.add((module,number))
+                  ident=dependency_member(pathlib.Path("/wheels"),module,number,pathlib.Path(prefix))
+                  if ident is None:
+                      return unknown
+                  output.append(ident+":"+module+":"+str(number))
+                  if len(output)==3:
+                      break
+              return "D1_DJANGO_DEP_FRAMES "+",".join(output)
           def import_frames(log_lines):
               import base64,hashlib,json,zlib
               unknown="D1_DJANGO_IMPORT_FRAMES UNKNOWN"
@@ -211,6 +339,11 @@ jobs:
                   attribution="D1_DJANGO_IMPORT_FRAMES UNKNOWN"
               print(result)
               print(attribution)
+              try:
+                  dependency_attribution=dependency_frames(lines)
+              except Exception:
+                  dependency_attribution="D1_DJANGO_DEP_FRAMES UNKNOWN"
+              print(dependency_attribution)
           else:
               print(result)
           PY_D1
@@ -301,6 +434,117 @@ jobs:
               if not m: return False
               ids=m[1].split(',')
               return 1<=len(ids)<=8 and ids==sorted(set(ids)) and all(re.fullmatch(r'(?:admin|auth|caches|compatibility|commands|contenttypes|database|fields|files|gis|mail|models|postgres|security|signals|sites|staticfiles|templates|translation|urls)\.[EC][0-9]{3}',code) for code in ids)
+          def dependency_member(wheel_root, module, number, installed_root=None):
+              import base64,csv,hashlib,io,json,os,pathlib,re,stat,zipfile,zlib
+              if not (len(module)<=120 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*",module) and 1<=number<=999999):
+                  return None
+              member=module.replace(".","/")+".py"
+              raw=zlib.decompress(base64.b64decode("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",validate=True))
+              if len(raw)!=10082 or hashlib.sha256(raw).hexdigest()!="68a13c5671567882bbb457cfec129940cd2913d6b0ff4854b0f9acea5477d196":
+                  return None
+              rows=json.loads(raw)
+              if len(rows)!=84 or len(set(row[1] for row in rows))!=84:
+                  return None
+              def ordinary(path,cap):
+                  fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                  file=os.fdopen(fd,"rb")
+                  before=os.fstat(file.fileno())
+                  if not stat.S_ISREG(before.st_mode) or before.st_size>cap:
+                      file.close()
+                      raise ValueError("ordinary")
+                  return file,before
+              def stable(file,before):
+                  after=os.fstat(file.fileno())
+                  return stat.S_ISREG(after.st_mode) and before.st_size==after.st_size and before.st_mtime_ns==after.st_mtime_ns
+              def bounded_zip(archive,info,cap):
+                  mode=(info.external_attr>>16)&0o170000
+                  if info.is_dir() or mode not in (0,stat.S_IFREG) or info.file_size>cap:
+                      raise ValueError("member")
+                  with archive.open(info) as stream:
+                      data=stream.read(cap+1)
+                  if len(data)!=info.file_size:
+                      raise ValueError("size")
+                  return data
+              found=[]
+              for ident,filename,expected in rows:
+                  if not re.fullmatch(r"W(?:0[1-9]|[1-7][0-9]|8[0-4])",ident) or not re.fullmatch(r"[A-Za-z0-9_.+-]+[.]whl",filename):
+                      return None
+                  file,before=ordinary(wheel_root/filename,536870912)
+                  with file:
+                      with zipfile.ZipFile(file) as archive:
+                          infos=archive.infolist()
+                          if len(infos)>100000:
+                              return None
+                          matches=[info for info in infos if info.filename==member]
+                          if not matches:
+                              continue
+                          if len(matches)!=1:
+                              return None
+                          # Candidate wheel rehashed from the same regular open fd.
+                          file.seek(0)
+                          digest=hashlib.sha256()
+                          count=0
+                          while True:
+                              chunk=file.read(1048576)
+                              if not chunk:
+                                  break
+                              count+=len(chunk)
+                              if count>536870912:
+                                  return None
+                              digest.update(chunk)
+                          if count!=before.st_size or digest.hexdigest()!=expected or not stable(file,before):
+                              return None
+                          records=[info for info in infos if re.fullmatch(r"[A-Za-z0-9_.+-]+[.]dist-info/RECORD",info.filename)]
+                          if len(records)!=1:
+                              return None
+                          record=bounded_zip(archive,records[0],8388608)
+                          entries=[row for row in csv.reader(io.StringIO(record.decode("utf-8"),newline="")) if row and row[0]==member]
+                          data=bounded_zip(archive,matches[0],1048576)
+                          h="sha256="+base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode("ascii").rstrip("=")
+                          if entries!=[[member,h,str(len(data))]] or not stable(file,before):
+                              return None
+                          lines=data.count(bytes([10]))+int(bool(data) and not data.endswith(bytes([10])))
+                          if not 1<=number<=lines:
+                              return None
+                          if installed_root is not None:
+                              relative=pathlib.PurePosixPath(member)
+                              parent=installed_root
+                              # Reject symlink in any component, including the fixed venv root.
+                              for directory in reversed([installed_root,*installed_root.parents]):
+                                  if not stat.S_ISDIR(directory.lstat().st_mode):
+                                      return None
+                              for part in relative.parts[:-1]:
+                                  parent=parent/part
+                                  if not stat.S_ISDIR(parent.lstat().st_mode):
+                                      return None
+                              current,pre=ordinary(parent/relative.name,1048576)
+                              with current:
+                                  current_data=current.read(1048577)
+                                  if not (len(current_data)==pre.st_size==len(data) and stable(current,pre) and current_data==data):
+                                      return None
+                          found.append(ident)
+                          if len(found)>1:
+                              return None
+              return found[0] if len(found)==1 else None
+          def valid_dependency_frames(line):
+              if line=="D1_DJANGO_DEP_FRAMES UNKNOWN":
+                  return True
+              m=re.fullmatch(r"D1_DJANGO_DEP_FRAMES (.+)",line)
+              if not m:
+                  return False
+              tokens=m[1].split(",")
+              if not (1<=len(tokens)<=3 and len(set(tokens))==len(tokens)):
+                  return False
+              try:
+                  for token in tokens:
+                      item=re.fullmatch(r"(W(?:0[1-9]|[1-7][0-9]|8[0-4])):([A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*):([1-9][0-9]{0,5})",token)
+                      if not item or len(item[2])>120:
+                          return False
+                      if dependency_member(root/"wheels",item[2],int(item[3]))!=item[1]:
+                          return False
+              except Exception:
+                  return False
+              return True
           def valid_import_frames(line):
               if line=='D1_DJANGO_IMPORT_FRAMES UNKNOWN': return True
               m=re.fullmatch(r'D1_DJANGO_IMPORT_FRAMES (.+)',line)
@@ -313,7 +557,7 @@ jobs:
                   if not pair or pair[1] not in bounds or int(pair[2])>bounds[pair[1]]: return False
               return True
           if start!=0 and code!=0 and state=='exited':
-              if lines[:-3]==prefix[:-1] and len(lines)==len(prefix)+2 and lines[-3]=='D1_DJANGO_DIAG_ERROR_CLASS ImportError' and valid_import_frames(lines[-2]) and lines[-1]==f'D1_OFFLINE_DIAG_HOLD stage=management_check code={code}':
+              if lines[:-4]==prefix[:-1] and len(lines)==len(prefix)+3 and lines[-4]=='D1_DJANGO_DIAG_ERROR_CLASS ImportError' and valid_import_frames(lines[-3]) and valid_dependency_frames(lines[-2]) and lines[-1]==f'D1_OFFLINE_DIAG_HOLD stage=management_check code={code}':
                   for line in lines: print(line)
                   print('D1_ORDINARY_DJANGO_CHECK_HOLD')
                   raise SystemExit(1)
