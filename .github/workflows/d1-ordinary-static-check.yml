@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           path: candidate
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -29,8 +29,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
-          test "$(git -C candidate rev-parse HEAD^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git -C candidate rev-parse HEAD^)" = 1e591107d8397c7c9f8aadd20561e4053deed543
+          test "$(git -C candidate rev-parse HEAD^^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
+          test "$(git -C candidate rev-parse HEAD^^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test "$(git -C candidate diff --name-only HEAD^ HEAD)" = .github/workflows/d1-ordinary-static-check.yml
           test "$(git -C certified rev-parse HEAD)" = 110c2ea646b7fbad56535c6c516745e95f1e0ace
           test "$(git -C certified rev-parse HEAD^{tree})" = e9eef89ff2174e006bb537f7e06398a3efad369f
@@ -103,6 +104,44 @@ jobs:
             stage=python
             finish() {
               rc=$?
+              if test "$rc" -ne 0 && test "$stage" = management_check; then
+                /tmp/checkvenv/bin/python -B - 2>/dev/null <<PY_D1 || echo D1_DJANGO_DIAG_UNKNOWN
+          import os,pathlib,re,stat
+          p=pathlib.Path("/tmp/djangocheck.log")
+          result="D1_DJANGO_DIAG_UNKNOWN"
+          raw=None
+          fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+          with os.fdopen(fd,"rb") as h:
+              info=os.fstat(h.fileno())
+              if stat.S_ISREG(info.st_mode) and info.st_size<=1048576:
+                  raw=h.read(1048577)
+                  after=os.fstat(h.fileno())
+                  if not (stat.S_ISREG(after.st_mode)
+                          and len(raw)==info.st_size==after.st_size
+                          and info.st_mtime_ns==after.st_mtime_ns):
+                      raw=None
+          if raw is not None:
+              if len(raw)<=1048576:
+                  lines=raw.decode("utf-8",errors="replace").splitlines()
+                  if len(lines)<=5000:
+                      header=any(line.startswith(("SystemCheckError:","django.core.management.base.SystemCheckError:")) for line in lines)
+                      pattern=re.compile(r"(?:[A-Za-z_][A-Za-z0-9_.]*: )?[(](admin|auth|caches|compatibility|commands|contenttypes|database|fields|files|gis|mail|models|postgres|security|signals|sites|staticfiles|templates|translation|urls)[.]([EC][0-9]{3})[)] ")
+                      ids=set()
+                      if header:
+                          for line in lines:
+                              m=pattern.match(line.strip()+" ")
+                              if m:
+                                  ids.add(m[1]+"."+m[2])
+                      if 1<=len(ids)<=8:
+                          result="D1_DJANGO_DIAG_CHECK_IDS "+",".join(sorted(ids))
+                      elif not ids:
+                          last=next((line.strip() for line in reversed(lines) if line.strip()),"")
+                          m=re.fullmatch(r"(?:(?:builtins|django[.]core[.]exceptions|django[.]core[.]management[.]base|django[.]db[.]utils|django[.]apps[.]registry|pydantic[.]errors|pydantic_core[.]_pydantic_core)[.])?(ModuleNotFoundError|ImportError|ImproperlyConfigured|AppRegistryNotReady|SystemCheckError|OperationalError|ProgrammingError|DatabaseError|InterfaceError|ValidationError|TypeError|ValueError|RuntimeError|FileNotFoundError|PermissionError|ConnectionError|TimeoutError|OSError|AttributeError|NameError|PydanticUserError|PydanticSchemaGenerationError|SchemaError)(?::.*)?",last)
+                          if m:
+                              result="D1_DJANGO_DIAG_ERROR_CLASS "+m[1]
+          print(result)
+          PY_D1
+              fi
               if test "$rc" -ne 0; then printf "%s\n" "D1_OFFLINE_DIAG_HOLD stage=$stage code=$rc"; fi
               exit "$rc"
             }
@@ -180,14 +219,30 @@ jobs:
           if start==code==0 and state=='exited' and lines==prefix+['D1_ORDINARY_DJANGO_CHECK_GREEN']:
               for line in lines: print(line)
               raise SystemExit(0)
-          if start!=0 and code!=0 and state=='exited' and 2<=len(lines)<=len(prefix):
-              done=lines[:-1]
-              if done==prefix[:len(done)] and len(done)<len(prefix):
-                  stage=stages[len(done)-1]
-                  if lines[-1]==f'D1_OFFLINE_DIAG_HOLD stage={stage} code={code}':
-                      for line in lines: print(line)
-                      print('D1_ORDINARY_DJANGO_CHECK_HOLD')
-                      raise SystemExit(1)
+          def valid_django_diag(line):
+              if line=='D1_DJANGO_DIAG_UNKNOWN':
+                  return True
+              if re.fullmatch(r'D1_DJANGO_DIAG_ERROR_CLASS (ModuleNotFoundError|ImportError|ImproperlyConfigured|AppRegistryNotReady|SystemCheckError|OperationalError|ProgrammingError|DatabaseError|InterfaceError|ValidationError|TypeError|ValueError|RuntimeError|FileNotFoundError|PermissionError|ConnectionError|TimeoutError|OSError|AttributeError|NameError|PydanticUserError|PydanticSchemaGenerationError|SchemaError)',line):
+                  return True
+              m=re.fullmatch(r'D1_DJANGO_DIAG_CHECK_IDS (.+)',line)
+              if not m: return False
+              ids=m[1].split(',')
+              return 1<=len(ids)<=8 and ids==sorted(set(ids)) and all(re.fullmatch(r'(?:admin|auth|caches|compatibility|commands|contenttypes|database|fields|files|gis|mail|models|postgres|security|signals|sites|staticfiles|templates|translation|urls)\.[EC][0-9]{3}',code) for code in ids)
+          if start!=0 and code!=0 and state=='exited':
+              # The management failure alone may emit one additional finite
+              # diagnosis, immediately before its exact terminal HOLD.
+              if lines[:-2]==prefix[:-1] and len(lines)==len(prefix)+1 and valid_django_diag(lines[-2]) and lines[-1]==f'D1_OFFLINE_DIAG_HOLD stage=management_check code={code}':
+                  for line in lines: print(line)
+                  print('D1_ORDINARY_DJANGO_CHECK_HOLD')
+                  raise SystemExit(1)
+              if 2<=len(lines)<=len(prefix):
+                  done=lines[:-1]
+                  if done==prefix[:len(done)] and len(done)<len(prefix):
+                      stage=stages[len(done)-1]
+                      if stage!='management_check' and lines[-1]==f'D1_OFFLINE_DIAG_HOLD stage={stage} code={code}':
+                          for line in lines: print(line)
+                          print('D1_ORDINARY_DJANGO_CHECK_HOLD')
+                          raise SystemExit(1)
           print('D1_OFFLINE_DIAG_RELAY_HOLD')
           print('D1_ORDINARY_DJANGO_CHECK_HOLD')
           raise SystemExit(1)
