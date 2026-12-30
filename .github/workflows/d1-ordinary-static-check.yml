@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           path: candidate
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -29,7 +29,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git -C candidate rev-parse HEAD^)" = 34062a91d37da1348aeb7e16ea12a29262c15377
+          test "$(git -C candidate rev-parse HEAD^^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test "$(git -C candidate diff --name-only HEAD^ HEAD)" = .github/workflows/d1-ordinary-static-check.yml
           test "$(git -C certified rev-parse HEAD)" = 110c2ea646b7fbad56535c6c516745e95f1e0ace
           test "$(git -C certified rev-parse HEAD^{tree})" = e9eef89ff2174e006bb537f7e06398a3efad369f
@@ -99,14 +100,36 @@ jobs:
           cid=''
           trap 'if test -n "$cid"; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi' EXIT
           cid="$(docker create --platform linux/amd64 --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --mount "type=bind,src=$root/source,dst=/src,readonly" --mount "type=bind,src=$root/lock,dst=/lock,readonly" --mount "type=bind,src=$root/wheels,dst=/wheels,readonly" --workdir /src/backend --entrypoint /bin/sh "$image" -ec '
+            stage=python
+            finish() {
+              rc=$?
+              if test "$rc" -ne 0; then printf "%s\n" "D1_OFFLINE_DIAG_HOLD stage=$stage code=$rc"; fi
+              exit "$rc"
+            }
+            trap finish EXIT
+            echo D1_OFFLINE_DIAG_START
             test "$(python -B -c "import sys; print(sys.version.split()[0])")" = 3.12.16
+            echo D1_OFFLINE_DIAG_OK_python
+            stage=venv
             mkdir -p /tmp/home
             python -B -m venv /tmp/checkvenv
+            echo D1_OFFLINE_DIAG_OK_venv
+            stage=offline_install
             env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /tmp/checkvenv/bin/python -B -m pip --isolated --disable-pip-version-check install --no-index --find-links=/wheels --only-binary=:all: --require-hashes -r /lock/requirements.lock >/tmp/install.log 2>&1
+            echo D1_OFFLINE_DIAG_OK_offline_install
+            stage=pip_check
             env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /tmp/checkvenv/bin/python -B -m pip check >/tmp/pipcheck.log 2>&1
+            echo D1_OFFLINE_DIAG_OK_pip_check
+            stage=synthetic_key
             synthetic_key="$(/tmp/checkvenv/bin/python -B -c "import secrets; print(secrets.token_urlsafe(48))")"
+            echo D1_OFFLINE_DIAG_OK_synthetic_key
+            stage=dummy_verify
             env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback DJANGO_SETTINGS_MODULE=amina.settings /tmp/checkvenv/bin/python -B -c "from django.conf import settings; from django.db import connections; assert settings.DATABASES[\"default\"] == {}; assert connections[\"default\"].settings_dict[\"ENGINE\"] == \"django.db.backends.dummy\"; assert connections[\"default\"].connection is None" >/tmp/dummycheck.log 2>&1
+            echo D1_OFFLINE_DIAG_OK_dummy_verify
+            stage=management_check
             env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback /tmp/checkvenv/bin/python -B manage.py check >/tmp/djangocheck.log 2>&1
+            echo D1_OFFLINE_DIAG_OK_management_check
+            stage=complete
             unset synthetic_key
             printf "%s\n" D1_ORDINARY_DJANGO_CHECK_GREEN
           ')"
@@ -128,10 +151,44 @@ jobs:
           assert {e.split('=',1)[0] for e in c['Config']['Env']} <= allowed
           PY
           echo D1_OFFLINE_CONFINEMENT_MATCH
-          if ! docker start -a "$cid" > "$root/result.log" 2>&1; then
-            echo D1_ORDINARY_DJANGO_CHECK_HOLD
+          set +e
+          docker start -a "$cid" > "$root/result.log" 2>&1
+          start_rc=$?
+          set -e
+          if ! docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$cid" > "$root/container-result.txt" 2>/dev/null; then
+            echo D1_OFFLINE_DIAG_INSPECT_HOLD
             exit 1
           fi
-          test "$(docker inspect --format '{{.State.ExitCode}}' "$cid")" = 0
-          test "$(cat "$root/result.log")" = D1_ORDINARY_DJANGO_CHECK_GREEN
-          echo D1_ORDINARY_DJANGO_CHECK_GREEN
+          python3 - "$root" "$start_rc" <<'PY'
+          import pathlib,re,sys
+          root=pathlib.Path(sys.argv[1])
+          stages=('python','venv','offline_install','pip_check','synthetic_key','dummy_verify','management_check')
+          prefix=['D1_OFFLINE_DIAG_START']+['D1_OFFLINE_DIAG_OK_'+s for s in stages]
+          start=int(sys.argv[2])
+          raw_state=(root/'container-result.txt').read_text().strip()
+          m=re.fullmatch(r'(created|exited|dead|running|paused|restarting|removing) ([0-9]{1,3})',raw_state)
+          if not (m and 0<=start<=255 and 0<=int(m[2])<=255):
+              print('D1_OFFLINE_DIAG_RELAY_HOLD')
+              raise SystemExit(1)
+          state,code=m[1],int(m[2])
+          print(f'D1_OFFLINE_DIAG_EXIT docker={start} container={code} state={state}')
+          try:
+              lines=(root/'result.log').read_text(encoding='utf-8',errors='strict').splitlines()
+          except (OSError,UnicodeError):
+              print('D1_OFFLINE_DIAG_RELAY_HOLD')
+              raise SystemExit(1)
+          if start==code==0 and state=='exited' and lines==prefix+['D1_ORDINARY_DJANGO_CHECK_GREEN']:
+              for line in lines: print(line)
+              raise SystemExit(0)
+          if start!=0 and code!=0 and state=='exited' and 2<=len(lines)<=len(prefix):
+              done=lines[:-1]
+              if done==prefix[:len(done)] and len(done)<len(prefix):
+                  stage=stages[len(done)-1]
+                  if lines[-1]==f'D1_OFFLINE_DIAG_HOLD stage={stage} code={code}':
+                      for line in lines: print(line)
+                      print('D1_ORDINARY_DJANGO_CHECK_HOLD')
+                      raise SystemExit(1)
+          print('D1_OFFLINE_DIAG_RELAY_HOLD')
+          print('D1_ORDINARY_DJANGO_CHECK_HOLD')
+          raise SystemExit(1)
+          PY
