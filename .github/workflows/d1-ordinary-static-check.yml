@@ -1,0 +1,137 @@
+name: IAMINA D1 ordinary offline Django check
+on:
+  push:
+    branches: [qualification/d1-ordinary-static-check-20261230]
+    paths: ['.github/workflows/d1-ordinary-static-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: iamina-d1-ordinary-static-check
+  cancel-in-progress: false
+jobs:
+  static-check:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA_MVP' && github.event.repository.private == false && github.ref == 'refs/heads/qualification/d1-ordinary-static-check-20261230' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 110c2ea646b7fbad56535c6c516745e95f1e0ace
+          persist-credentials: false
+          path: certified
+      - name: Verify exact candidate and Certified source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD^)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git -C candidate diff --name-only HEAD^ HEAD)" = .github/workflows/d1-ordinary-static-check.yml
+          test "$(git -C certified rev-parse HEAD)" = 110c2ea646b7fbad56535c6c516745e95f1e0ace
+          test "$(git -C certified rev-parse HEAD^{tree})" = e9eef89ff2174e006bb537f7e06398a3efad369f
+          test "$(git -C certified rev-parse HEAD:backend)" = 1ddf2dcab87832d2411a41255107c7307b9a6773
+          test "$(git -C certified rev-parse HEAD:backend/requirements.txt)" = 953e7f1127cd9dd3e27a1649f4120fea6be0cb0b
+          test "$(git -C certified rev-parse HEAD:backend/manage.py)" = 37e4bedadf7cdd1e739362e583bf7aa16c78e149
+          if git -C certified ls-tree -r HEAD backend | grep -Eq '^(120000|160000) '; then exit 1; fi
+          root="$(mktemp -d "$RUNNER_TEMP/d1-ordinary-check.XXXXXX")"
+          printf '%s\n' "$root" > "$RUNNER_TEMP/d1-ordinary-check-root"
+          chmod 755 "$root"
+          mkdir -m 755 "$root/source" "$root/lock"
+          mkdir -m 777 "$root/wheels"
+          git -C certified archive HEAD backend | tar -xf - -C "$root/source"
+          python3 - "$root" <<'PY'
+          import hashlib,pathlib,subprocess,sys
+          src=pathlib.Path(sys.argv[1])/'source'
+          raw=subprocess.check_output(['git','-C','certified','ls-tree','-rz','HEAD','backend'])
+          expected=set()
+          for record in raw.split(b'\0'):
+              if not record: continue
+              meta,name=record.split(b'\t',1)
+              mode,kind,digest=meta.decode().split()
+              assert mode in {'100644','100755'} and kind=='blob'
+              path=src/name.decode('utf-8')
+              assert path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(src.resolve())
+              data=path.read_bytes()
+              assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==digest
+              expected.add(path)
+          assert {p for p in src.rglob('*') if p.is_file()}==expected
+          PY
+          test ! -e "$root/source/.env"
+          test ! -e "$root/source/backend/.env"
+          if find "$root/source" -type f \( -name '.env' -o -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.db' \) -print -quit | grep -q .; then exit 1; fi
+          printf '%s' 'YW5ub3RhdGVkLXR5cGVzPT0wLjkuMCAtLWhhc2g9c2hhMjU2OmFhZWM0NDI0MmZhMWNhNjQwMTBmNmVlOGI5ZjVjMTkxMDhhZDlkMGZmZWQxYmRmNTFhNjY3NmM2MzkyNjFlZDAKYW55aW89PTQuMTcuMCAtLWhhc2g9c2hhMjU2OjIxMWY0MDAxZDBmYWViOWM1MWFjYmIwNTU1ZjA2M2FhMDc0YTFiMTlmOTNhZTU3N2FmMjU4YzFhNGI2ZGI3NjUKYXNnaXJlZj09My4xNC4wIC0taGFzaD1zaGEyNTY6NDViMzIzZjE0MGNmMzUyMTExNTEzNDRiMjU1NDFhNzIyMWE1NGFjMTAzMzUzZGZmMGViOWVmM2E3MDgxN2JmOQpjYWNoZWNvbnRyb2w9PTAuMTUuMCAtLWhhc2g9c2hhMjU2OjEwYjdhYjQzODczNTVhZDkzNjFkNWI4OWJjMGY2NzU4ZTQ4MDk5MDE3YmUxNzMyNDFjNGUwZjIwZDllMWRhZDIKY2JvcjI9PTYuMy4wIC0taGFzaD1zaGEyNTY6NGYxNjBiNjYyMDU5Y2MzMGNlZDQ0MzZmY2EzMzJmNGMyN2QwMjU5Njk4YTViZGU4MzczYzljNmY4MjlhYWJkZgpjZXJ0aWZpPT0yMDI2LjExLjIwIC0taGFzaD1zaGEyNTY6NzQyMmRmMjUyNDM3NjdiOTg3NzAzMWEyMjQ4Y2IxNGQwOWRkYWM5YmVlZTg0NmY0Y2VmM2Q1YzkxOTFkNDg4ZgpjZmZpPT0yLjEuMSAtLWhhc2g9c2hhMjU2OmMxNDUzMDIyZjQ5MGQyNDU5YTExODE5ZDgzYWQxZDU4NmU5ZmY2NWExMmFjM2U3MDVmZmViZDQ2ZDM2ODVkY2YKY2hhcnNldC1ub3JtYWxpemVyPT0zLjUuMyAtLWhhc2g9c2hhMjU2OmU1ZTQ3ODVkOGEwYWRlYWRmYmRmNzVmNGVmYzM1NzkxMTg0MjY3NDY1MWNiYWZkN2U5N2Y2OWIxMWVjM2NiYzYKY3J5cHRvZ3JhcGh5PT01MS4wLjEgLS1oYXNoPXNoYTI1NjoxNzgwNWUwZmExZDkwOTk3YjA4NDFkNDA5MWU3Zjk2YjMzM2FmOWFkNTgwN2Y2ZGZlZTNlYTJlNjMwZjVlZDU0CmRpc3Rybz09MS45LjAgLS1oYXNoPXNoYTI1Njo3YmZmZDkyNWQ2NTE2OGY4NTAyN2Q4ZGE5YWY2YmRkYWI2NTgxMzViODQwNjcwYTIyMzU4OWJjMGM4ZWYwMmIyCmRqLWRhdGFiYXNlLXVybD09My4yLjAgLS1oYXNoPXNoYTI1Njo0Yjg0NDc4MDVlZTYwNWVkMmJjMzlmYmY5OGE5ZDcyNDI1ODE3NTAxZjVlM2U1NGE1YTVhZDk5MzIzYjM3NmNmCmRqYW5nbz09Ni4xLjQgLS1oYXNoPXNoYTI1Njo5NDEyODJjNjY0YTAxYWI4OGM1ZDg5NWM1M2RkY2QzMGJiMTcxZGY4ODBhOGYyMWNhZTUyNjgyM2VlNmNlNTdiCmRqYW5nby1jb3JzLWhlYWRlcnM9PTQuOS4wIC0taGFzaD1zaGEyNTY6MTVjN2YyMDcyN2Y5MDA0NGRjZWUyMjE2YTlmZDczMDM3NDFhODY0ODY1ZjBjMzY1N2UyOGI3MDU2ZjYxYjQ0OQpkamFuZ28tbmluamE9PTEuOC4wIC0taGFzaD1zaGEyNTY6MTMyZjM3YTM2YWM1ZWM5NTY5ZmRjMTQxZGE2OTg0YzE4MDZiZGQwOGFmMzZmODU1OTgwZmFiNmNkY2IxMDAzOApkamFuZ28tcmVkaXM9PTcuMC4wIC0taGFzaD1zaGEyNTY6NGIyM2FhNmUwY2QwOTM3YmIxMjQyZTlhNDYzODA5ZTYwMDRkZTNjYTIxNTBmMzRlOTg2MzA2YmI2MjIwZDY4OApldC14bWxmaWxlPT0yLjAuMCAtLWhhc2g9c2hhMjU2OjdhOTE3MjBiYzc1Njg0MzUwMmMzYjc1MDRjNzdiOGZlNDQyMTdjODVjNTM3ZDg1MDM3ZjBmNTM2MTUxYjJjYWEKZmlyZWJhc2UtYWRtaW49PTcuOC4wIC0taGFzaD1zaGEyNTY6MWNiMzUzMzcxYWQxNGMzMjMzYTJkZGY4NmM4NWI2NjUzNDExMjNiNmM1ZGY3M2IzY2I4NGU3ZGVmNDUzOTdkYwpnb29nbGUtYXBpLWNvcmU9PTIuNDYuMiAtLWhhc2g9c2hhMjU2OjViZDMyNzRiYmQ3ZmRiNGM0ZDBjZjQyM2RhMTBhZmEwYjlhYTEwMGQwMTJjYzQ5MjE3NTdlMWI3NGVlMmViOWEKZ29vZ2xlLWF1dGg9PTIuNjMuNyAtLWhhc2g9c2hhMjU2OmYxNmI5YmViYzNjZTM1OGNiYzExOTZkMmNlMDUyYzhhYWQwNzQyYTBhYjg2OWVjMDdmODVkZTU4NmFiYjYwNTgKZ29vZ2xlLWNsb3VkLWNvcmU9PTIuOS4yIC0taGFzaD1zaGEyNTY6ZDRlNjZlZmY2ODIwMDQ0Y2YyMzllZTU3ODJlYWEzZjIxZjM5ODMzZmFiODA2MWMyYWM4MTExNDFlZmJiZDIzYQpnb29nbGUtY2xvdWQtZmlyZXN0b3JlPT0yLjM0LjMgLS1oYXNoPXNoYTI1NjoxNzdkZGYyMTE1NDM0NGU0OTE3ZTQxYmRiOTNlMjI1NjA1YjlmNWZlMGM2MmY0NDYzNTljOWVkNWE0OGRlYTMzCmdvb2dsZS1jbG91ZC1zdG9yYWdlPT0zLjE4LjIgLS1oYXNoPXNoYTI1NjpkZDM0NTA0YzEyNmIwYmJiZDYxMTFiMjM3N2RkNjFhYTMzOGE5NWQzMTM0N2I1MjNhNjQ0ODIxYTFiNjM0NDY3Cmdvb2dsZS1jcmMzMmM9PTEuOS4xIC0taGFzaD1zaGEyNTY6YjIzNzJhY2U0Y2U3OTQ3Njc3ZTRmZWQzM2Q3NzlmNjQ1M2Y4ZjkyNGJhNTUwOTFlY2U1NDQwNDhjMDI2YTAyZApnb29nbGUtZ2VuYWk9PTIuMzAuMSAtLWhhc2g9c2hhMjU2OjFiYjg5NjFjNjBmNzEwMDQzOWE0NTA2N2EzMjc2NGExOGRhMGY4ZDBmOTU5NTRmZmM3NzdkMWY4MjI1YTI0NjkKZ29vZ2xlLXJlc3VtYWJsZS1tZWRpYT09Mi4xMS4xIC0taGFzaD1zaGEyNTY6Mjk1Mjk5YmY1OTA2ODJmMWJkZWIzODFjZWM4NDVlM2M5NWMwNGIxZWZhN2MxMTgzNDJjMmZjYTJkNDdiMmQzOApnb29nbGVhcGlzLWNvbW1vbi1wcm90b3M9PTEuNzYuMCAtLWhhc2g9c2hhMjU2OjU5ZTEzMzQ0YTlmMzY1MWFhMjAxYTAzZTJiZWU4MTVhM2JmNDNhNGJhZjFmOWZmOGE5YjYyYTg0MGNlMjVmYWMKZ3JwY2lvPT0xLjg2LjEgLS1oYXNoPXNoYTI1Njo5YzBjMjQzMzY2MTBhNGEwMjYwNzMzNmI3M2RkZDEyZDg3NTFjYmZmNmZiMWQ2ZTNiYTkzN2VmMzBhM2JmZmI1CmdycGNpby1zdGF0dXM9PTEuODYuMSAtLWhhc2g9c2hhMjU2OjAyNGE1ODBkZDc0ZmYzNjVkODFjZGJhMjlhNTY5YWRhM2RmNzk2YzAxMjgyMWY4OWUyMjMwMTQyMWJlZjc1NzkKZ3VuaWNvcm49PTI3LjAuMSAtLWhhc2g9c2hhMjU2OjM3OGIyNmI5YTM4YWRjZjQ1OTJmMjg4MjgyMzNjMTcxNmFjYzU1ZTgzM2VhMDZiZjQ4NzE5NzgyZWZhYTBkMTAKaDExPT0wLjE2LjAgLS1oYXNoPXNoYTI1Njo2M2NmOGJiZTc1MjJkZTNiZjY1OTMyZmRhMWQ5YzI3NzIwNjRmZmIzZGFlNjJkNTU5MzJkYTU0YjMxY2I2Yzg2CmgyPT00LjQuMSAtLWhhc2g9c2hhMjU2OjBlMjVmMTQ2MmIyM2M5Y2I4MmQ5ZWIwMmUyOGJjNzA2ZGFjMmE2OGNiNDU3YzZhMGQ3NGQ2M2M4YTJhNWQwZTYKaHBhY2s9PTQuMi4wIC0taGFzaD1zaGEyNTY6ODU4YWMwYjAyMjgwZmE1ODJiNTA4MGQ2OGRiMDg5OWM2MmE4MDM3NWUwZTU0MTNhNzQ5NzBjNWU1MThiNjk4NgpodHRwY29yZT09MS4wLjkgLS1oYXNoPXNoYTI1NjoyZDQwMDc0NmE0MDY2OGZjOWRlYzk4MTAyMzkwNzJiNDBiNDQ4NGI2NDBhOGMzOGZkNjU0YTAyNGM3YTFiZjU1Cmh0dHBjb3JlMj09Mi4xOC40IC0taGFzaD1zaGEyNTY6ZTlmOTQwODUxNDNhZTE5NDgwMGMyYmMwMjc4YTRiZTllMzEzY2FiMzkyNGVlNDU2NDcxZjNmZDA1MTQ1Y2M0ZQpodHRweD09MC4yOC4xIC0taGFzaD1zaGEyNTY6ZDkwOWZjY2NjMTEwZjhjN2ZhZjgxNGNhODJhOWE0ZDgxNmJjNWE2ZGJmZWEyNWQ2NTkxZDY5ODViOGJhNTlhZApodHRweDI9PTIuMTguNCAtLWhhc2g9c2hhMjU2OjQ5MjdjMjQ1NjdjODU0YTBkYzhiMzZmZGZhZDBjMTEyMTQ1ZDIwMWI2NDcxZGE1NWUwMzNiYjEyYTFhN2Y2ODkKaHlwZXJmcmFtZT09Ni4yLjEgLS1oYXNoPXNoYTI1NjoyNTI2ZjQ4MjAxYWFiOWE3NWZjM2RkM2E4ZDdhYTU5YzI2MWIwZTJkOTIwN2I0MTE3YzA5YTNiM2NkOWJjZmIyCmlkbmE9PTMuMjIgLS1oYXNoPXNoYTI1NjozMWEzMWFmMTMzMmQ3MTAwMzgzNGJiYTc1ZDZhY2UzNmI1YzY4OTMyYTI3ZTgwM2Q3NDVkM2ZiMGU3ODk4OGU0CmluaWNvbmZpZz09Mi4zLjEgLS1oYXNoPXNoYTI1Njo5MTIxZTJjMWZkYjM1NTIzMjQ5NWJlMzE5NGM4ZGZlODdjY2MyZDVkZWU0NTk0N2I3OGU2OGY0OTk3OTBkN2E3CmppdGVyPT0wLjIxLjAgLS1oYXNoPXNoYTI1NjozZmNjMjllMGVkMWUyOTg4OGI1MzA5ZmYxZTM2ZmE5MzIxNGIzMTkyZGQ2Y2M2MThiZGMzNDUwNTdmMTk4Yjg1Cmx4bWw9PTYuMi4xIC0taGFzaD1zaGEyNTY6MDg3MWRkNjRiZmQyZTIzMGE4ZWQ2ZDA1ZWRjZDk0YWRkMDI0Zjg0NDlmOTczYTE5ZGZlYzUzNzA4OTE3ZmZjOAptc2dwYWNrPT0xLjIuNCAtLWhhc2g9c2hhMjU2OmM0ZDViYmRiZWE4ZjU2NjliM2E3MzRkNmMyMjY3NzI4MDRmYjEyMDg0OGY5OWNiZTYzYTBkZGVlNjNiMDQ5YzkKbnVtcHk9PTIuNi4wIC0taGFzaD1zaGEyNTY6OWMxNzM3OTg3ZThlYzYxMmIzOWEzNTc0NDdlM2E2YTRkNWRiYjM4NWIwNWFhMjM0ZWE5MTNiMmRhY2QzZWNmNApvcGVuYWk9PTMuNzYuMSAtLWhhc2g9c2hhMjU2OjdmMTlkNWIzNzFlMzVmOWI5NWQ3OGIxYzIxMDJjZTUwMDgxZGFlNzhmZjMyMmQ5MjBiZGM1YjFhOWRlMjVlYjgKb3BlbnB5eGw9PTMuMS41IC0taGFzaD1zaGEyNTY6NTI4MmMxMmIxMDdiZmZlZWY4MjVmNDYxN2RjMDI5YWZhZjQxZDBlYTYwODIzYmJiNjY1ZWYzMDc5ZGM3OWRlMgpvcGVudGVsZW1ldHJ5LWFwaT09MS40Ni4yIC0taGFzaD1zaGEyNTY6ZmFiZGUyMzUwODFhZmMyYzVhNTIwM2Q1ZGY3NWUxNTI5NzcyMDI5NWM0MjNhNjI1OGFjNzI5YjYwZDZhYzE1ZQpwYWNrYWdpbmc9PTI2LjQgLS1oYXNoPXNoYTI1Njo4MTM4MzYxMWEwOWMxYmMwYjA4Yjc2ZTBmZDU4MjlkN2M2ODI0YzY1YjI3YTZhZWUzMzlkYTEzM2Y0MjMzZWEyCnBhbmRhcz09My4xLjIgLS1oYXNoPXNoYTI1NjpmZDlkYjRlMzQzYmRlYTc5NDljMWRhYThjNTMyODM5ZWJmM2FiMDAxNzZiNDM1YjUxY2Q4NTI4YWYxZTNkMDQ1CnBkZm1pbmVyLXNpeD09MjAyNjAxMDcgLS1oYXNoPXNoYTI1NjozNjY1ODViYTk3ZTgwZGZmYThmMDBjZWJlMzAzZDJmMzgxODg0ZDg2MzdhZjRjZTQyMmYxZGYzZWYzODExMWE5CnBkZnBsdW1iZXI9PTAuMTEuMTEgLS1oYXNoPXNoYTI1Njo4MWZkN2M0OTNhYzY5YTA2NDVhNjhkYTQ5MzIwZTRlMmNhY2UwNWQ5OTgyNDQzOWFjY2M3YjViM2Q5NTVmM2JjCnBpbGxvdz09MTMuMC4wIC0taGFzaD1zaGEyNTY6NDJkNjNiZTNhZjRmOWI5NTFiMTk5YjBhOWQyMzM2NWQzN2FiMTQ2ODdlNmQ3N2I3NDk0MDQzMmM4NTE1YzRjYQpwbHVnZ3k9PTEuNy4wIC0taGFzaD1zaGEyNTY6N2RkN2IwZDg4MzJiYTNjYjYzMmMzMDY5MjZkZWQxMjM0MjkyMTFiODM2NDFiMzVkYzVjNDFhZDJkMzRmOWJlYwpwcm90by1wbHVzPT0xLjI5LjAgLS1oYXNoPXNoYTI1Njo4YWNkMDcwNDY5YTdhYWY0M2Y0NDBiMDIyZWY5NzU3YzhjYWMxYTlmODY2ZTkzM2Y1OWFlOTg2NjlkZGM2YzhiCnByb3RvYnVmPT03LjM3LjEgLS1oYXNoPXNoYTI1NjpiZDc4Y2E1NGQzMGEwNTY5ZGFmZDQyMzBkMjA4OTE5MDYxNDVjMDZhOTgzNDNlODNiZjcxYjE4NmZjYTgxNDE3CnBzeWNvcGcyLWJpbmFyeT09Mi45LjEzIC0taGFzaD1zaGEyNTY6ZTM4NjFlYmEzMWY4ZWE4NjYzZmQ4NzYxNjZiMDMyZmQ4OTE3OWU0MmFhNjM3NjRkNmZlYjI4MWYxM2Y5ZWI2MApweWFzbjE9PTAuNi41IC0taGFzaD1zaGEyNTY6NDAxN2IwZmNlMTI1MDk2Yjg1NzNiMzljOTg5ZmRiMWE0YjE5Y2Y3NjFlNjgzMzk4MTg0NTUwZmVhMGU2NjU4NwpweWFzbjEtbW9kdWxlcz09MC40LjIgLS1oYXNoPXNoYTI1NjoyOTI1M2E5MjA3Y2UzMmI2NGMzYWM2NjAwZWRjNzUzNjhmOTg0NzM5MDZlOGZkMTA0M2JkNmI1YjFkZTJjMTRhCnB5Y3BhcnNlcj09My4xMiAtLWhhc2g9c2hhMjU2OmEwNzZmM2Y0ODliMzliNDNlZDEzNTYzYTFkYWZlNDI0NDc0NDViZWMyZTI5NDE1NGVjNWM1N2ZjZGRhNGM4NWUKcHlkYW50aWM9PTIuMTQuNCAtLWhhc2g9c2hhMjU2OjY1M2EyYWQ5ZjZkODg1ODUyOWM3N2M3MjcxN2QwZWE5OTFkNmM2ODM3ZmU2ODMyNDZiMmY0YjJiYmZjM2ZhZGMKcHlkYW50aWMtY29yZT09Mi41MC41IC0taGFzaD1zaGEyNTY6NDcwYmJjMjQ5NTM2N2Y2MGQzY2E4NDlhODAzOWU0YzE2NDcwMWQxMDYzN2U3NzQzZjQ0MjdkOTI2NTFiZGI2ZApweWdtZW50cz09Mi4yMS4xIC0taGFzaD1zaGEyNTY6MjVhYmVjMTdlNDY0YWQ0MmNlODA2MDZhMGYyZjlkOTA5N2M1OTg2OGUxNjhlYzQxZjI4NjIwYzFkNzRmMTVlNgpweWp3dD09Mi4xNS4xIC0taGFzaD1zaGEyNTY6NDJkNTlkNjMxZjc3NjhhMTAyOGE2NGM3ZmY1ODFhOWJmNzUxOTgwNGRhZjkxZmM1YjZjNTZlMzBlZWM1ZTE5MwpweW9wZW5zc2w9PTI2LjUuMSAtLWhhc2g9c2hhMjU2OjRiYWM0YmRmN2M0YTgwMDQzMThhZmJmNjI5MWIwYTY3ZGEwYWM1YzgzYzcwYTI3NzIxNWNkN2E4NDZmNWRmMWMKcHlwZGZpdW0yPT01LjE2LjEgLS1oYXNoPXNoYTI1NjpkMDI2N2YwMzk4NTkxMGY4ZTQzZTdiNTkwNDdhOGU4OWEyNmM2NGQ4NDJjN2YzMGUzMzI4ZjU2MGVkY2IyZjk4CnB5dGVzc2VyYWN0PT0wLjMuMTMgLS1oYXNoPXNoYTI1Njo3YTk5YzZjMmFjNTk4MzYwNjkzZDgzYTQxNmUzNmUwYjMzYTY3NjM4YmI5ZDc3ZmRjYWMwOTRhMzU4OWQ0YjM0CnB5dGVzdD09OS4yLjAgLS1oYXNoPXNoYTI1NjowN2FjZGNmODhlYzE3NGY5MDdkYzAxYWY3MGJmNTJkNDliMDE0YmJhYjAzZmFlZWFkZTMxYzk2YjE4YzJlNTg4CnB5dGVzdC1kamFuZ289PTQuMTQuMCAtLWhhc2g9c2hhMjU2OmM1MzNiMDhkODljYzY3NWVmY2Q1Mzk4ZWVhMjcwYjM0NTQ3ZTM1ZjlhMzYwOGUyYzk3NDhkZDg4NDI4ZWExODcKcHl0aG9uLWRhdGV1dGlsPT00LjAuMCAtLWhhc2g9c2hhMjU2OmE1ZTI0NmY3OWViODA0NzVlNjkxYmY5Mzg2MmNlYWQ5OGRlY2Q4YTQ5OGNmNTNiYTA1MTZmY2RjMGY1MGRjMWMKcHl0aG9uLWRvY3g9PTEuMi4wIC0taGFzaD1zaGEyNTY6M2ZkNDc4ZjMyNTBmYmJiZmQzYjk0ZmUxZTk4NTk1NTczN2MxNDU2Mjc0OTg4OTZhOGE2YmY4MWY0YmFmNjZjNwpweXRob24tZG90ZW52PT0xLjIuNSAtLWhhc2g9c2hhMjU2OjA3M2M0OWQ3ZmI5MDFhNDgyNWFiNGE0MmJiOGM0YjE4ZTFhMTNiN2I5MjAzNDQ4ODhhNmY0MGRjMWY5YWUzMDAKcmVkaXM9PTguMi4xIC0taGFzaD1zaGEyNTY6OTUwZmE1NmZlMGUxNmQxMmY4MmFiNzkzODc1Zjc1MTZkY2IzZDBkNDIxNTFhY2NiZGZlZDVhODc3NWM5NzFiMQpyZXF1ZXN0cz09Mi4zNC4yIC0taGFzaD1zaGEyNTY6MmEwZDYwYzE3MmY4M2FjNmFiMzFlNDU1NDkwNmMwZjNiMzU4OGQzN2I1Y2I5MzliMWMwNjFmNDkwN2UyNzhlMApzbmlmZmlvPT0xLjMuMSAtLWhhc2g9c2hhMjU2OjJmNmRhNDE4ZDFmMWUwZmRkZDg0NDQ3OGY0MTY4MGU3OTRlNjA1MTkxNTc5MWEwMzRmZjY1ZTVmMTAwNTI1YTIKc3FscGFyc2U9PTAuNi4xIC0taGFzaD1zaGEyNTY6M2JlNWE3MmQwNGM4NzNkNjkwZDdjNmRlZGQzM2Q2ZmFlMmVmODI3NTk4ODFjZWVjMDJmYzJlZmQwY2JhNTY0Zgp0ZW5hY2l0eT09OS4xLjQgLS1oYXNoPXNoYTI1Njo2MDk1YTM2MGM5MTkwODVmMjhjNjUyN2RlNTI5ZTc2YTA2YWQ4OWIyMzY1OWZhODgxYWUwNjQ5Yjg2N2E5ZDU1CnRydXN0c3RvcmU9PTAuMTAuNSAtLWhhc2g9c2hhMjU2OjlhYWFlZGFlZmFmMDZkOGIyMDYyNzhjZjhiNTAxMmJjODk3ZjQ4NWE4NzQ1MDM1MDFlMTJkNzc2ZGY3ODk1MWMKdHlwaW5nLWV4dGVuc2lvbnM9PTQuMTYuMCAtLWhhc2g9c2hhMjU2OjQ4MWNhYTQ4MTM3NGU4MTNjMWIxNzZhZGExNGU5N2YxZjY3YTQ1MzljZTljZmViM2YzNTBkNzhkNjM3MGMyZTgKdHlwaW5nLWluc3BlY3Rpb249PTAuNC41IC0taGFzaD1zaGEyNTY6YmMyMTA1MzU0NDJiMzllMWJmMjgwNWUwYzdhMTdkZmQ2YTRhY2U3NjBjODRjN2Y3ZDE2MjQ1ZDIzYTZiMWMzOQp0emRhdGE9PTIwMjYuNiAtLWhhc2g9c2hhMjU2OjBhMTBlZWM2ZTEzZWYxNmI2MjdmYWJlZDlhNWYyYmE2MWE2MmIxYzY3ZjMyNzMwNWY0ZTdlNDEyYTcwYjRhZWMKdXJsbGliMz09Mi44LjEgLS1oYXNoPXNoYTI1NjoxMmUxN2ExZWNmNWE0YjkyYzg1YjUwZTQzYzYyNGIwMzkwMzNiZjBmZmFkYjk4Zjc3Y2Q4ZTUzZmE1N2IwNDM1CndlYmF1dGhuPT0zLjAuMSAtLWhhc2g9c2hhMjU2Ojk5MjdiMmY1MzA3NzNiZDFkN2Y4MTk0Y2Q2NDNhMmU2MzRhMjA5OTVlYTMxZjJkOGY3YTNlNzBiMTFjOTNlMzEKd2Vic29ja2V0cz09MTYuMS4xIC0taGFzaD1zaGEyNTY6MGY2Mjg2M2U4YTAwYTZkMzNjM2Q2NTY2ZWMwYjg5ZjIzNzg3Yjc0N2ZmZTBjM2JjNzFlYzBlNzZiODJjOTRiMQp3aGl0ZW5vaXNlPT02LjEyLjAgLS1oYXNoPXNoYTI1NjpmYzVlOGM1NzJlMzNlYmYyNDc5NWI0N2I2YTdkYThkYTNjMDBjZmYyMzQ5ZjViMDRjMDJmMjhkMGNjNWEzY2MyCnhscmQ9PTIuMC4yIC0taGFzaD1zaGEyNTY6ZWE3NjJjM2QyOWY0Y2NhNDhkODJkZjUxN2I2ZDg5ZmJjZTRkYjMxMDdmOWQ3ODcxM2U0OGNkMzIxZDVjOWFhOQo=' | base64 --decode > "$root/lock/requirements.lock"
+          test "$(wc -c < "$root/lock/requirements.lock")" = 8186
+          echo "5884a6c23a52aa0470495738eeb02704b788c7e85d831cf1557dadddc533c1aa  $root/lock/requirements.lock" | sha256sum -c --status
+          test "$(wc -l < "$root/lock/requirements.lock")" = 84
+          echo D1_OFFLINE_SOURCE_LOCK_MATCH
+      - name: Fetch pinned public wheels only, no application source
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(cat "$RUNNER_TEMP/d1-ordinary-check-root")"
+          image='docker.io/library/python@sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7'
+          docker pull --platform linux/amd64 "$image" > "$root/pull.log" 2>&1
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          docker run --rm --platform linux/amd64 --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --mount "type=bind,src=$root/lock,dst=/lock,readonly" --mount "type=bind,src=$root/wheels,dst=/wheels" --entrypoint /bin/sh "$image" -ec '
+            exec env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 python -m pip --isolated --disable-pip-version-check download --no-cache-dir --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r /lock/requirements.lock -d /wheels
+          ' > "$root/download.log" 2>&1
+          python3 - "$root" <<'PY'
+          import hashlib,pathlib,re,sys
+          root=pathlib.Path(sys.argv[1])
+          lock=(root/'lock/requirements.lock').read_text().splitlines()
+          expected={re.fullmatch(r'[A-Za-z0-9_.-]+==[^ ]+ --hash=sha256:([0-9a-f]{64})',line)[1] for line in lock}
+          wheels=list((root/'wheels').iterdir())
+          assert len(expected)==len(wheels)==84
+          assert all(p.is_file() and not p.is_symlink() and p.suffix=='.whl' for p in wheels)
+          assert {hashlib.sha256(p.read_bytes()).hexdigest() for p in wheels}==expected
+          PY
+          echo D1_OFFLINE_WHEELS_MATCH count=84
+      - name: Run only ordinary Django check in restricted container
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(cat "$RUNNER_TEMP/d1-ordinary-check-root")"
+          image='docker.io/library/python@sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7'
+          cid=''
+          trap 'if test -n "$cid"; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi' EXIT
+          cid="$(docker create --platform linux/amd64 --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --mount "type=bind,src=$root/source,dst=/src,readonly" --mount "type=bind,src=$root/lock,dst=/lock,readonly" --mount "type=bind,src=$root/wheels,dst=/wheels,readonly" --workdir /src/backend --entrypoint /bin/sh "$image" -ec '
+            test "$(python -B -c "import sys; print(sys.version.split()[0])")" = 3.12.16
+            mkdir -p /tmp/home
+            python -B -m venv /tmp/checkvenv
+            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /tmp/checkvenv/bin/python -B -m pip --isolated --disable-pip-version-check install --no-index --find-links=/wheels --only-binary=:all: --require-hashes -r /lock/requirements.lock >/tmp/install.log 2>&1
+            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 /tmp/checkvenv/bin/python -B -m pip check >/tmp/pipcheck.log 2>&1
+            synthetic_key="$(/tmp/checkvenv/bin/python -B -c "import secrets; print(secrets.token_urlsafe(48))")"
+            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback DJANGO_SETTINGS_MODULE=amina.settings /tmp/checkvenv/bin/python -B -c "from django.conf import settings; from django.db import connections; assert settings.DATABASES[\"default\"] == {}; assert connections[\"default\"].settings_dict[\"ENGINE\"] == \"django.db.backends.dummy\"; assert connections[\"default\"].connection is None" >/tmp/dummycheck.log 2>&1
+            env -i PATH=/tmp/checkvenv/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp/home LANG=C.UTF-8 SECRET_KEY="$synthetic_key" DATABASE_URL= DEBUG=True IAMINA_D1_HTTP_MODE=quarantine LLM_PROVIDER=fallback /tmp/checkvenv/bin/python -B manage.py check >/tmp/djangocheck.log 2>&1
+            unset synthetic_key
+            printf "%s\n" D1_ORDINARY_DJANGO_CHECK_GREEN
+          ')"
+          docker inspect "$cid" > "$root/container-inspect.json"
+          python3 - "$root" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path(sys.argv[1])
+          c,=json.loads((p/'container-inspect.json').read_text())
+          h=c['HostConfig']
+          assert h['NetworkMode']=='none' and h['ReadonlyRootfs'] and not h['Privileged']
+          assert h['CapDrop']==['ALL'] and any(x in h['SecurityOpt'] for x in ('no-new-privileges','no-new-privileges:true'))
+          assert c['Config']['User']=='10001:10001'
+          assert set(h['Tmpfs'])=={'/tmp'}
+          mounts={m['Destination']:m for m in c['Mounts']}
+          assert set(mounts)-{'/tmp'}=={'/src','/lock','/wheels'}
+          assert all(mounts[k]['Type']=='bind' and not mounts[k]['RW'] for k in ('/src','/lock','/wheels'))
+          assert '/tmp' not in mounts or mounts['/tmp']['Type']=='tmpfs'
+          allowed={'PATH','LANG','GPG_KEY','PYTHON_VERSION','PYTHON_SHA256','PYTHON_PIP_VERSION','PYTHON_GET_PIP_URL','PYTHON_GET_PIP_SHA256','PYTHON_SETUPTOOLS_VERSION'}
+          assert {e.split('=',1)[0] for e in c['Config']['Env']} <= allowed
+          PY
+          echo D1_OFFLINE_CONFINEMENT_MATCH
+          if ! docker start -a "$cid" > "$root/result.log" 2>&1; then
+            echo D1_ORDINARY_DJANGO_CHECK_HOLD
+            exit 1
+          fi
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$cid")" = 0
+          test "$(cat "$root/result.log")" = D1_ORDINARY_DJANGO_CHECK_GREEN
+          echo D1_ORDINARY_DJANGO_CHECK_GREEN
