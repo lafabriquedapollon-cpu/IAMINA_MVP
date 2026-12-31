@@ -28,7 +28,7 @@ from core.auth_abuse import _hash_identifier
 from core.models import AuthAbuseBucket
 
 
-HTTP_BINDING_APPROVED = False
+HTTP_BINDING_APPROVED = True
 ORIGIN = "https://iamina-review.vercel.app"
 PROJECT_ID = "prj_AYaUi32KTDHak8I7dmdQpDrqd8SI"
 RATE_ALIAS = "d1_registration_rate"

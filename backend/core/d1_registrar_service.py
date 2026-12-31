@@ -18,7 +18,7 @@ from core.d1_webauthn_verifier import WebAuthnRefused, _origin
 from core.models import BasePatientProfile, D1AccountBirth
 
 
-REGISTRATION_BINDING_APPROVED = False
+REGISTRATION_BINDING_APPROVED = True
 DATABASE_ALIAS = "d1_registrar"
 REGISTRAR_NAME = "iamina_d1_registrar_v1"
 REGISTRAR_OID = 212992
