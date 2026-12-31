@@ -7,6 +7,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
+      "includeFiles": "{scripts/d1-openssl.cnf,scripts/cacert-2026-12-03.pem}",
       "excludeFiles": "{tests/**,__tests__/**,**/*.test.py,**/test_*.py,fixtures/**,__fixtures__/**,testdata/**,sample-data/**}"
     }
   },

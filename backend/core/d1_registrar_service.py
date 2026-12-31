@@ -15,6 +15,7 @@ from django.db import connections, transaction
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from core.d1_webauthn_verifier import WebAuthnRefused, _origin
+from core.d1_protected_tls_policy import negotiated_tls_ok
 from core.models import BasePatientProfile, D1AccountBirth
 
 
@@ -156,7 +157,8 @@ def _prepare(connection):
                  and params.get("channel_binding") == "require"
                  and host == settings.D1_REGISTRATION_DIRECT_HOST
                  and params.get("sslrootcert") == settings.D1_REGISTRATION_CA_PATH
-                 and bool(connection.connection.info.ssl_in_use))
+                 and params.get("ssl_min_protocol_version") == "TLSv1.2" and params.get("gssencmode") == "disable"
+                 and negotiated_tls_ok(connection.connection.info))
         cursor.execute("""
             SELECT CURRENT_USER, SESSION_USER,
                    pg_catalog.to_regrole(pg_catalog.quote_ident(CURRENT_USER))::oid,

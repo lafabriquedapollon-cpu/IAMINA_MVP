@@ -12,7 +12,7 @@ import time
 from datetime import timedelta
 from importlib import import_module
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -25,6 +25,7 @@ from django.utils import timezone
 from pydantic import ValidationError
 
 from core.auth_abuse import _hash_identifier
+from core.d1_protected_tls_policy import negotiated_tls_ok
 from core.models import AuthAbuseBucket
 
 
@@ -120,8 +121,10 @@ def _verify_relay(request):
              and config["jwks_url"] == config["issuer"] + "/.well-known/jwks"
              and url.scheme == "https" and url.netloc == "oidc.vercel.com"
              and not url.query and not url.fragment)
-    # Default platform TLS verification; disable environment proxy and redirect.
-    opener = build_opener(ProxyHandler({}), _NoRedirect())
+    # Explicit pinned CA/hostname/minimum TLS, no environment proxy or redirect.
+    from core.d1_protected_tls_policy import jwks_context
+    opener = build_opener(ProxyHandler({}), _NoRedirect(),
+                          HTTPSHandler(context=jwks_context(settings.D1_REGISTRATION_CA_PATH)))
     with opener.open(Request(config["jwks_url"], headers={"Accept":"application/json"}), timeout=5) as response:
         _require(response.status == 200)
         raw = response.read(65537)
@@ -199,7 +202,9 @@ def _rate_identity(connection):
              and p.get("dbname") == "neondb" and p.get("user") == RATE_ROLE
              and p.get("port") == "5432" and p.get("sslmode") == "verify-full"
              and p.get("sslrootcert") == settings.D1_REGISTRATION_CA_PATH
-             and p.get("channel_binding") == "require" and connection.connection.info.ssl_in_use)
+             and p.get("channel_binding") == "require"
+             and p.get("ssl_min_protocol_version") == "TLSv1.2" and p.get("gssencmode") == "disable"
+             and negotiated_tls_ok(connection.connection.info))
     with connection.cursor() as cursor:
         cursor.execute("""SELECT CURRENT_USER,SESSION_USER,
             pg_catalog.to_regrole(pg_catalog.quote_ident(CURRENT_USER))::oid,
