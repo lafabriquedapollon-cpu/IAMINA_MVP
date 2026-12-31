@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 CONFIG_BINDING_APPROVED = True
 NATIVE_CONFIG_APPROVED = False
-REVIEW_FRONTEND_DEPLOYMENT_ID = "dpl_DmTbnrDmGiGw73N2mq59EucE7X4s"  # exact READY Review deployment
+REVIEW_FRONTEND_DEPLOYMENT_ID = "dpl_BPC4NgTVtKFiXkNrHhuiNT5P3dhR"  # exact READY Review deployment
 REVIEW_SIGNER_SHA256 = "923a13b42c76641ffc12699b3f69f84e7f329d4fcd6e5a44b8cd678fe0ab9fff"  # fresh branch-specific non-secret digest only
 ORIGIN = "https://iamina-review.vercel.app"
 BACKEND_PROJECT = "prj_Pn9FnyconF3h2w9gOU74iV98kJoU"
