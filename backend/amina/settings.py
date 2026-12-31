@@ -120,12 +120,25 @@ TEMPLATES = [
 WSGI_APPLICATION = 'amina.wsgi.application'
 
 # Database
-DATABASES = {
-    'default': dj_database_url.config(
-        default='sqlite:///' + str(BASE_DIR / 'db.sqlite3'),
-        conn_max_age=600
-    )
-}
+if os.environ.get('IAMINA_D1_REGISTRATION_HTTP_ENABLED') == '1':
+    # Never parse a default database credential in the exact protected Review
+    # registration deployment. The Vercel settings independently verify all
+    # source bindings before constructing only the two admitted role aliases.
+    if not (os.environ.get('VERCEL') == '1'
+            and os.environ.get('VERCEL_ENV') == 'preview'
+            and os.environ.get('VERCEL_PROJECT_ID') == 'prj_Pn9FnyconF3h2w9gOU74iV98kJoU'
+            and os.environ.get('IAMINA_ENV') == 'development'
+            and os.environ.get('IAMINA_D1_HTTP_MODE') == 'admission'
+            and os.environ.get('DATABASE_URL') == 'D1_REGISTRATION_NO_DEFAULT'):
+        raise ValueError('IAMINA protected registration database scope refused')
+    DATABASES = {'default': {'ENGINE': 'django.db.backends.dummy'}}
+else:
+    DATABASES = {
+        'default': dj_database_url.config(
+            default='sqlite:///' + str(BASE_DIR / 'db.sqlite3'),
+            conn_max_age=600
+        )
+    }
 
 AUTH_PASSWORD_VALIDATORS = [
     {

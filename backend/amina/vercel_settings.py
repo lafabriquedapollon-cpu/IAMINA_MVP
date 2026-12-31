@@ -13,31 +13,41 @@ from .vercel_environment import is_vercel_production, validate_vercel_database_i
 if DEBUG:  # noqa: F405
     raise ValueError("IAMINA Vercel backend requires DEBUG=False")
 
-_database_url = os.environ.get("DATABASE_URL", "").strip()
-if not _database_url:
-    raise ValueError("DATABASE_URL is required on Vercel; SQLite fallback is forbidden")
+from core.d1_registration_configuration import configure as _configure_d1_registration
 
-_database_scheme = urlparse(_database_url).scheme.lower()
-if _database_scheme not in {"postgres", "postgresql"}:
-    raise ValueError("IAMINA Vercel backend requires PostgreSQL DATABASE_URL")
+_d1_registration = _configure_d1_registration()
+if _d1_registration:
+    # Protected signup uses only the two pinned explicit aliases. No legacy
+    # owner/default ORM, database fallback, or provider cache is available.
+    DATABASES = {"default": {"ENGINE": "django.db.backends.dummy"}}
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
+    SECRET_KEY_FALLBACKS = []
+else:
+    _database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not _database_url:
+        raise ValueError("DATABASE_URL is required on Vercel; SQLite fallback is forbidden")
 
-validate_vercel_database_identity(_database_url)
+    _database_scheme = urlparse(_database_url).scheme.lower()
+    if _database_scheme not in {"postgres", "postgresql"}:
+        raise ValueError("IAMINA Vercel backend requires PostgreSQL DATABASE_URL")
 
-# The shared development production alias must not fall back to legacy HTTP
-# access while D1 admission is on HOLD. Missing config is safe; explicit
-# incompatible config is a deployment error. Other targets are unchanged.
-if (os.environ.get("VERCEL_ENV", "").strip().lower() == "production"
-        and os.environ.get("IAMINA_ENV", "").strip().lower() == "development"):
-    IAMINA_D1_HTTP_MODE = os.environ.get("IAMINA_D1_HTTP_MODE", "quarantine")
-    if IAMINA_D1_HTTP_MODE != "quarantine":
-        raise ValueError("IAMINA Vercel development production target requires D1 HTTP quarantine")
+    validate_vercel_database_identity(_database_url)
 
-DATABASES = {  # noqa: F405
-    "default": dj_database_url.parse(
-        _database_url,
-        conn_max_age=0,
-    )
-}
+    # The shared development production alias must not fall back to legacy HTTP
+    # access while D1 admission is on HOLD. Missing config is safe; explicit
+    # incompatible config is a deployment error. Other targets are unchanged.
+    if (os.environ.get("VERCEL_ENV", "").strip().lower() == "production"
+            and os.environ.get("IAMINA_ENV", "").strip().lower() == "development"):
+        IAMINA_D1_HTTP_MODE = os.environ.get("IAMINA_D1_HTTP_MODE", "quarantine")
+        if IAMINA_D1_HTTP_MODE != "quarantine":
+            raise ValueError("IAMINA Vercel development production target requires D1 HTTP quarantine")
+
+    DATABASES = {  # noqa: F405
+        "default": dj_database_url.parse(
+            _database_url,
+            conn_max_age=0,
+        )
+    }
 
 
 def _require_https_origins(name: str, origins: list[str]) -> None:
@@ -152,9 +162,6 @@ if _vercel_url:
 
 # Exact protected Review registration is separately dormant. No aliases are
 # constructed, no DSN is read and no HTTP transport is enabled by default.
-from core.d1_registration_configuration import configure as _configure_d1_registration
-
-_d1_registration = _configure_d1_registration()
 D1_REGISTRATION_HTTP_ENABLED = bool(_d1_registration)
 D1_NATIVE_REVIEW_ENABLED = False
 if D1_REGISTRATION_HTTP_ENABLED:

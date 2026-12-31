@@ -29,6 +29,19 @@ CANONICAL_TARGET_SHA256 = "16c0f47d83b17bbbf2746fd334d7a5b52d3130e904f7e725f8ec2
 # merely skip account throttling. The service repeats a cheap defense-in-depth check.
 MAX_AUTH_BODY_BYTES = 4096
 MAX_PASSWORD_BYTES = MAX_AUTH_BODY_BYTES
+# Exact owner-approved two fictive normalized identities; no generic signup.
+FICTIVE_EMAIL_SHA256S = frozenset({
+    "d4b15d1b437f5305345d80c63be7fba538e67764c4a03204dbda44563942d6c7",
+    "688225bf783b688faf78e7391c523c5f98e38160441178f247c7e8d52ba721fa",
+})
+
+
+def protected_email_allowed(email):
+    try:
+        return (type(email) is str and email == email.strip().lower()
+                and hashlib.sha256(email.encode("utf-8")).hexdigest() in FICTIVE_EMAIL_SHA256S)
+    except UnicodeError:
+        return False
 
 # Root catalog read confirmed the first eight (including exact source hashes).
 # Ninth receipt guard is committed in 0032; runtime still must verify all nine.
@@ -157,6 +170,8 @@ def _prepare(connection):
         _require(row[:6] == (REGISTRAR_NAME, REGISTRAR_NAME, REGISTRAR_OID,
                              REGISTRAR_OID, "neondb", True)
                  and not row[6] and not row[7] and row[8] == "origin")
+        from core.d1_registration_runtime_role import verify_runtime_registration_role
+        _require(verify_runtime_registration_role(cursor, REGISTRAR_NAME) == REGISTRAR_OID)
         _verify_trigger_catalog(cursor)
         nonce = secrets.token_hex(32)
         cursor.execute("SELECT pg_catalog.set_config('iamina.d1_birth_nonce', %s, true), "
@@ -238,6 +253,7 @@ def register_protected_native(request, data: RegistrationInput):
     _require(type(data) is RegistrationInput
              and all(type(v) is str for v in (data.email, data.password, data.first_name, data.last_name))
              and data.email == data.email.strip().lower() and "@" in data.email
+             and protected_email_allowed(data.email)
              and 0 < len(data.email) <= 254
              and not any("\\x00" in v for v in (data.email, data.password, data.first_name, data.last_name)))
     # Only the exact first-party HTTP admission path can establish this mark.

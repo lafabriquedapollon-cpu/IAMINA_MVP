@@ -3,9 +3,7 @@
   "git": {
     "deploymentEnabled": false
   },
-  "regions": [
-    "cdg1"
-  ],
+  "regions": ["cdg1"],
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
@@ -17,6 +15,5 @@
       "source": "/(.*)",
       "destination": "/api/index.py"
     }
-  ],
-  "buildCommand": "python -I -B scripts/d1_maintenance_vercel_adapter.py"
+  ]
 }

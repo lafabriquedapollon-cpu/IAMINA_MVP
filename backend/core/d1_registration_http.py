@@ -156,6 +156,8 @@ def _configured(request):
              and (request.method, request.path) in ROUTES
              and (request.path != REGISTER or getattr(settings, "D1_NATIVE_REVIEW_ENABLED", False) is not True)
              and request.is_secure() and request.META.get("wsgi.url_scheme") == "https"
+             and getattr(settings, "USE_X_FORWARDED_HOST", False) is False
+             and request.META.get("HTTP_HOST") == settings.D1_REGISTRATION_BACKEND_HOST
              and request.get_host() == settings.D1_REGISTRATION_BACKEND_HOST
              and request.headers.get("Origin") == ORIGIN
              and not request.META.get("QUERY_STRING")
@@ -208,6 +210,8 @@ def _rate_identity(connection):
         cursor.execute("""SELECT rolcanlogin,rolsuper,rolinherit,rolcreaterole,rolcreatedb,
             rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE oid=%s""", [identity])
         _require(cursor.fetchone() == (True,False,False,False,False,False,False))
+        from core.d1_registration_runtime_role import verify_runtime_registration_role
+        _require(verify_runtime_registration_role(cursor, RATE_ROLE) == RATE_ROLE_OID)
         # Reuse the actual acquired migration's exact rate-table/policy comparator.
         module = import_module("core.migrations.0033_d1_registrar_rate_acl")
         _require(module.BOUND_REVISION_APPROVED is True)
@@ -298,9 +302,11 @@ def handle(request):
         except (ValueError, UnicodeError, Refused):
             return _response("Registration refused.", "D1_REGISTRATION_REFUSED", 400)
         _consume("register_account", _hash_identifier("account", normalized))
-        from core.d1_registrar_service import (RegistrationInput, register_protected_native,
+        from core.d1_registrar_service import (RegistrationInput, protected_email_allowed, register_protected_native,
              RegistrationRefused, RegistrationExisting, RegistrationOutcomeUnverified,
              RegistrationCommittedSignInUnavailable)
+        if not protected_email_allowed(normalized):
+            return _response("Registration refused.", "D1_REGISTRATION_REFUSED", 400)
         try:
             data = RegistrationInput.model_validate(payload)
             request._d1_registration_admission = (_MARKER, hashlib.sha256(body).digest(),
