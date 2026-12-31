@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
+import '../../core/domain/glucose_quantity_evidence.dart' show GlucoseConversionContract;
 import '../../core/localization/dashboard_trend_localized_copy.dart';
 import '../../core/theme/amina_visual_language.dart';
 import '../../services/d1_journal_runtime_contract.dart';
@@ -17,6 +18,24 @@ String _t(BuildContext context, String fr, String en, String ar) =>
       'en' => en,
       _ => fr,
     };
+
+String _exactAxisLabel(double mgDl, String unit) {
+  // Axis ticks are nonnegative integers or exact quarter steps.
+  final parts = mgDl.toString().split('.');
+  final ten = BigInt.from(10);
+  var n = BigInt.parse(parts.join());
+  var d = ten.pow(parts.length == 2 ? parts.last.length : 0);
+  final decimals = unit == 'mmol/L' ? 1 : 0;
+  if (decimals == 1) {
+    final factor = GlucoseConversionContract.mgDlPerMmolL.toString().split('.');
+    n *= ten.pow(factor.last.length);
+    d *= BigInt.parse(factor.join());
+  }
+  n *= ten.pow(decimals);
+  final rounded = n ~/ d + ((n % d) * BigInt.two >= d ? BigInt.one : BigInt.zero);
+  final digits = rounded.toString().padLeft(decimals + 1,'0');
+  return decimals == 0 ? digits : '${digits.substring(0,digits.length-1)}.${digits.substring(digits.length-1)}';
+}
 
 /// The existing visual trend shell with a strictly descriptive point plot.
 /// No Drift row, integer ID, targets, medication events or remote service.
@@ -233,7 +252,7 @@ class _ObservedPointPainter extends CustomPainter {
       final cy = y(tick);
       canvas.drawLine(Offset(rect.left, cy), Offset(rect.right, cy), grid);
       final text = TextPainter(
-        text: TextSpan(text: DashboardTrendPainter.exactAxisLabel(tick, unit),
+        text: TextSpan(text: _exactAxisLabel(tick, unit),
           style: labelStyle),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: axis.left - 5);
