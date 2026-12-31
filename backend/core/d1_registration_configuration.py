@@ -109,8 +109,31 @@ def configure():
              and url.path.startswith("/") and len(url.path)<=256
              and re.fullmatch(r"/[A-Za-z0-9_./-]+", url.path)
              and not url.query and not url.fragment and ".." not in url.path.split("/"))
-    _require(not any(k.startswith("PG") or k in {"SSL_CERT_FILE","SSL_CERT_DIR","OPENSSL_CONF"}
-                     for k in os.environ))
+    # Diagnostic only: static names/categories, never values or unknown names.
+    forbidden_pg = any(k.startswith("PG") for k in os.environ)
+    forbidden_ssl = any(k in os.environ for k in ("SSL_CERT_FILE","SSL_CERT_DIR","OPENSSL_CONF"))
+    if forbidden_pg:
+        for key, marker in (
+            ("PGHOST","D1_ENV_PGHOST"), ("PGPORT","D1_ENV_PGPORT"),
+            ("PGDATABASE","D1_ENV_PGDATABASE"), ("PGUSER","D1_ENV_PGUSER"),
+            ("PGPASSWORD","D1_ENV_PGPASSWORD"), ("PGSSLMODE","D1_ENV_PGSSLMODE"),
+            ("PGSSLROOTCERT","D1_ENV_PGSSLROOTCERT"), ("PGSERVICE","D1_ENV_PGSERVICE"),
+            ("PGSERVICEFILE","D1_ENV_PGSERVICEFILE"), ("PGOPTIONS","D1_ENV_PGOPTIONS"),
+            ("PGSSLCERT","D1_ENV_PGSSLCERT"), ("PGSSLKEY","D1_ENV_PGSSLKEY"),
+            ("PGPASSFILE","D1_ENV_PGPASSFILE"), ("PGHOSTADDR","D1_ENV_PGHOSTADDR"),
+            ("PGAPPNAME","D1_ENV_PGAPPNAME"), ("PGCHANNELBINDING","D1_ENV_PGCHANNELBINDING"),
+            ("PGCONNECT_TIMEOUT","D1_ENV_PGCONNECT_TIMEOUT"),
+        ):
+            if key in os.environ:
+                print(marker, flush=True)
+        print("D1_ENV_PG_PRESENT", flush=True)
+    if "SSL_CERT_FILE" in os.environ:
+        print("D1_ENV_SSL_CERT_FILE", flush=True)
+    if "SSL_CERT_DIR" in os.environ:
+        print("D1_ENV_SSL_CERT_DIR", flush=True)
+    if "OPENSSL_CONF" in os.environ:
+        print("D1_ENV_OPENSSL_CONF", flush=True)
+    _require(not (forbidden_pg or forbidden_ssl))
     ca = Path(__file__).resolve().parents[1]/"scripts"/"cacert-2026-12-03.pem"
     _require(ca.is_file() and not ca.is_symlink())
     raw=ca.read_bytes()
