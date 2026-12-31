@@ -133,6 +133,60 @@ def configure():
         print("D1_ENV_SSL_CERT_DIR", flush=True)
     if "OPENSSL_CONF" in os.environ:
         print("D1_ENV_OPENSSL_CONF", flush=True)
+        # Read only known OS OpenSSL config paths; reject unknown or writable.
+        known = {
+            "/etc/ssl/openssl.cnf": "ETC_SSL",
+            "/etc/pki/tls/openssl.cnf": "ETC_PKI_TLS",
+            "/usr/lib/ssl/openssl.cnf": "USR_LIB_SSL",
+            "/var/lang/etc/openssl.cnf": "VAR_LANG_ETC",
+            "/var/lang/ssl/openssl.cnf": "VAR_LANG_SSL",
+            "/var/lang/lib/ssl/openssl.cnf": "VAR_LANG_LIB_SSL",
+            "/opt/openssl/ssl/openssl.cnf": "OPT_OPENSSL_SSL",
+        }
+        configured = os.environ["OPENSSL_CONF"]
+        if configured not in known:
+            print("D1_OPENSSL_PATH_UNKNOWN", flush=True)
+        else:
+            print("D1_OPENSSL_PATH_"+known[configured], flush=True)
+            try:
+                import stat
+                path = Path(configured)
+                canonical = path.resolve(strict=True)
+                if str(canonical) not in known:
+                    print("D1_OPENSSL_CANONICAL_UNKNOWN", flush=True)
+                else:
+                    print("D1_OPENSSL_CANONICAL_"+known[str(canonical)], flush=True)
+                    safe = path.lstat().st_uid == 0
+                    for parent in set(path.parents) | set(canonical.parents):
+                        info = parent.stat()
+                        safe = safe and info.st_uid == 0 and stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o022
+                    before = canonical.stat()
+                    safe = safe and before.st_uid == 0 and stat.S_ISREG(before.st_mode) and not before.st_mode & 0o022 and 0 < before.st_size <= 262144
+                    if not safe:
+                        raise ValueError("unsafe system config")
+                    fd = os.open(canonical, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                    try:
+                        info = os.fstat(fd)
+                        safe = safe and (before.st_dev,before.st_ino,before.st_size) == (info.st_dev,info.st_ino,info.st_size) and info.st_uid == 0 and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022 and 0 < info.st_size <= 262144
+                        if safe:
+                            raw = os.read(fd, 262145)
+                            if len(raw) == info.st_size:
+                                print("D1_OPENSSL_FILE_SHA256_"+hashlib.sha256(raw).hexdigest(), flush=True)
+                            else:
+                                print("D1_OPENSSL_FILE_CHANGED", flush=True)
+                        else:
+                            print("D1_OPENSSL_FILE_UNSAFE", flush=True)
+                    finally:
+                        os.close(fd)
+            except (OSError, RuntimeError, ValueError):
+                print("D1_OPENSSL_FILE_UNATTESTED", flush=True)
+        for key, marker in (
+            ("OPENSSL_CONF_INCLUDE","D1_OPENSSL_INCLUDE_PRESENT"),
+            ("OPENSSL_MODULES","D1_OPENSSL_MODULES_PRESENT"),
+            ("OPENSSL_ENGINES","D1_OPENSSL_ENGINES_PRESENT"),
+        ):
+            if key in os.environ:
+                print(marker, flush=True)
     _require(not (forbidden_pg or forbidden_ssl))
     ca = Path(__file__).resolve().parents[1]/"scripts"/"cacert-2026-12-03.pem"
     _require(ca.is_file() and not ca.is_symlink())
