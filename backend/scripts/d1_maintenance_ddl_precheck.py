@@ -1,5 +1,5 @@
-"""Dedicated owner-authorized atomic direct R6 migration 0031 only.
-Previously committed 0020–0030 remain untouched. No publication or reverse.
+"""Direct R6 migration 0032 maintenance draft, source-only.
+Previously committed 0020–0031 remain untouched. No publication or reverse.
 """
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
+import json
 import os
 import re
 from importlib import import_module
@@ -14,8 +15,8 @@ from pathlib import Path
 import sys
 
 BACKEND = Path(__file__).resolve().parents[1]
-TARGET = '0031_d1_registration_guard'
-BASELINE = '0030_d1_product_initial_consumption'
+TARGET = '0032_d1_registrar_receipt_update_guard'
+BASELINE = '0031_d1_registration_guard'
 # Independent non-secret fingerprint from the owner-confirmed Neon compute
 # host and database, matched to the existing Vercel Config values.
 CANONICAL_TARGET_SHA256 = '16c0f47d83b17bbbf2746fd334d7a5b52d3130e904f7e725f8ec290ca81fcd9b'
@@ -31,8 +32,9 @@ ACQUIRED = (
     ('0028_d1_account_birth', '7bcfff239e6e88ed325959d9dd67fbafd5ef8d98'),
     ('0029_d1_provision_operation', 'c3223d13afbe1d927ed08375949946ce0058aca9'),
     ('0030_d1_product_initial_consumption', 'c1da357f9438fcb59ac4eca68994287e6f273745'),
+    ('0031_d1_registration_guard', '2d1c5b071cb58524179d8eb01739304440460b2d'),
 )
-EXPECTED = (('0031_d1_registration_guard', '2d1c5b071cb58524179d8eb01739304440460b2d'),)
+EXPECTED = (('0032_d1_registrar_receipt_update_guard', 'e50ad2dd5a9c796ff8ce6797bd6df5c8398ac925'),)
 PRODUCT_TABLE = 'core_d1productinitialconsumption'
 ALTERNATE_SETUP_TABLE = 'core_d1productsetupjournal'
 PRODUCT_GUARD = 'core_d1_product_initial_guard'
@@ -45,16 +47,16 @@ PURPOSE_BEFORE = "CHECK ((((create_challenge IS NOT NULL) AND ((purpose)::text =
 PURPOSE_AFTER = "CHECK ((((create_challenge IS NOT NULL) AND ((purpose)::text = 'enroll'::text) AND (length(create_challenge) = 32)) OR ((create_challenge IS NULL) AND ((purpose)::text = ANY ((ARRAY['assert'::character varying, 'reserve'::character varying, 'redeem'::character varying, 'initial'::character varying, 'open'::character varying])::text[])))))"
 
 
-# Owner-approved historical recovery metadata. External no-use must be maintained; not a freeze.
+# Fresh owner-approved recovery binding required; never reuse R14 backup.
 BACKUP_ATTESTATION = {
     'project': 'square-sun-82359137',
     'parent': 'br-fragrant-frost-b1lbdfzs',
-    'backup': 'br-empty-base-b1zo34m0',
-    'backup_lsn': '0/35E00F8',
-    'observed_parent_lsn': '0/35E0130',
-    'backup_created_at': '2026-12-31T07:49:32Z',
-    'checked_at': '2026-12-31T07:49:49.744Z',
-    'expires_at': '2026-12-31T08:19:49Z',
+    'backup': 'br-rapid-sun-b13r14ha',
+    'backup_lsn': '0/364EF90',
+    'observed_parent_lsn': '0/364F138',
+    'backup_created_at': '2026-12-31T08:52:22Z',
+    'checked_at': '2026-12-31T08:52:29.246027Z',
+    'expires_at': '2026-12-31T09:22:29Z',
     'role_sha256': '6f198191100386e1f0c093fc1c902c0520c6382059d75fb4743ec1ec75cc7842',
     'target_sha256': '16c0f47d83b17bbbf2746fd334d7a5b52d3130e904f7e725f8ec290ca81fcd9b',
     'no_compute': True,
@@ -64,8 +66,8 @@ BACKUP_ATTESTATION = {
     'recovery_only': True,
     'automatic_restore': False,
     'wal_unattributed': True,
-    'baseline': '0030_d1_product_initial_consumption',
-    'scope': 'R6_0031_ONLY',
+    'baseline': '0031_d1_registration_guard',
+    'scope': 'R6_0032_ONLY',
 }
 
 STAGE = 'source_identity'
@@ -120,6 +122,7 @@ SOURCE_MANIFEST = (
     ('core/migrations/0029_d1_provision_operation.py', 'c3223d13afbe1d927ed08375949946ce0058aca9'),
     ('core/migrations/0030_d1_product_initial_consumption.py', 'c1da357f9438fcb59ac4eca68994287e6f273745'),
     ('core/migrations/0031_d1_registration_guard.py', '2d1c5b071cb58524179d8eb01739304440460b2d'),
+    ('core/migrations/0032_d1_registrar_receipt_update_guard.py', 'e50ad2dd5a9c796ff8ce6797bd6df5c8398ac925'),
     ('core/models/__init__.py', 'eef52c80f19533fb543e319e6633a67105b50e89'),
     ('core/models/ai_consent_receipt.py', 'ad4cf0a5fd6f35b954b7097c7f0e13f40b27e4b6'),
     ('core/models/ai_media_consent.py', 'c959ddfb38adb8c178669a306c314facb5cf54d0'),
@@ -230,6 +233,9 @@ def verify_manifest():
     migration=(BACKEND/'core/migrations/0031_d1_registration_guard.py').read_bytes()
     require(len(migration)==9712 and hashlib.sha256(migration).hexdigest()==
             '25be8df335f75ec82d66e4210ad66904466e07b7440f63654984df49c3daed85', 'R6_MIGRATION_BYTES_MISMATCH')
+    migration=(BACKEND/'core/migrations/0032_d1_registrar_receipt_update_guard.py').read_bytes()
+    require(len(migration)==11451 and hashlib.sha256(migration).hexdigest()==
+            '1bfa02dd598406ae6446fa571f26003eb922185d4e00ab2de62665e9309bec16', 'R6_MIGRATION_BYTES_MISMATCH')
 
 
 def registry(db):
@@ -264,17 +270,17 @@ def backup_gate():
             'target_sha256','no_compute','backup_ready','parent_ready',
             'operator_no_use','recovery_only','automatic_restore','wal_unattributed',
             'baseline','scope'}, 'BACKUP_ATTESTATION_REQUIRED')
-    # Fresh historical recovery point after acquired 0030, not a full write freeze.
+    # Fresh historical recovery point after acquired 0031, not a full write freeze.
     # No automatic restore, or equivalence of subsequent WAL, is asserted.
     require(gate['project']=='square-sun-82359137' and
             gate['parent']=='br-fragrant-frost-b1lbdfzs' and
             re.fullmatch(r'br-[a-z0-9-]{8,80}',gate['backup']) and
-            gate['backup'] not in {gate['parent'],'br-wild-snow-b1dydztq','br-rapid-dew-b1n21rg5','br-steep-mouse-b1j0nnkl'} and
+            gate['backup'] not in {gate['parent'],'br-wild-snow-b1dydztq','br-rapid-dew-b1n21rg5','br-steep-mouse-b1j0nnkl','br-empty-base-b1zo34m0'} and
             re.fullmatch(r'[0-9A-F]{1,8}/[0-9A-F]{1,8}',gate['backup_lsn']) and
             re.fullmatch(r'[0-9A-F]{1,8}/[0-9A-F]{1,8}',gate['observed_parent_lsn']) and
             gate['role_sha256']=='6f198191100386e1f0c093fc1c902c0520c6382059d75fb4743ec1ec75cc7842' and
             gate['target_sha256']==CANONICAL_TARGET_SHA256 and
-            gate['baseline']==BASELINE and gate['scope']=='R6_0031_ONLY' and
+            gate['baseline']==BASELINE and gate['scope']=='R6_0032_ONLY' and
             gate['no_compute'] is True and gate['backup_ready'] is True and
             gate['parent_ready'] is True and gate['operator_no_use'] is True and
             gate['recovery_only'] is True and gate['automatic_restore'] is False and
@@ -284,7 +290,7 @@ def backup_gate():
     expires=datetime.fromisoformat(gate['expires_at'])
     now=datetime.now(timezone.utc)
     require(created.tzinfo is not None and checked.tzinfo is not None and expires.tzinfo is not None and
-            datetime.fromisoformat('2026-12-31T07:43:40+00:00')<=created<=checked<=now<=expires and
+            datetime.fromisoformat('2026-12-31T08:44:17+00:00')<=created<=checked<=now<=expires and
             0<(expires-checked).total_seconds()<=1800,
             'BACKUP_ATTESTATION_EXPIRED')
     return gate
@@ -520,52 +526,37 @@ def verify_registrar_dormant(connection, *, installed):
                          FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
                         WHERE n.nspname NOT LIKE 'pg_%%' AND n.nspname<>'information_schema'
                         GROUP BY n.nspname ORDER BY n.nspname""", [role,role,oid])
-        n = 16 if installed else 13
+        n = 17 if installed else 16
         require(cur.fetchall()==[('e16_source',1,0,0,0,0),('public',n,n,0,0,n)],
                 'REGISTRAR_DORMANT_PUBLIC_ACL_MISMATCH')
 
 
-def verify_registrar_guards(connection):
-    # Compare exact function bodies and trigger topology; no patient reads.
+def verify_registrar_guards(connection, *, installed):
+    # Pin the complete actual noninternal public trigger catalog: 16 acquired
+    # including 0030 and 0031, then exactly one new receipt guard.
     with connection.cursor() as cur:
-        cur.execute("""SELECT p.proname,p.prosrc,p.pronargs,p.prorettype='pg_catalog.trigger'::regtype,
-                              p.proowner=current_user::regrole,p.prosecdef,l.lanname,p.proconfig
-                         FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-                         JOIN pg_catalog.pg_language l ON l.oid=p.prolang
-                        WHERE n.nspname='public' AND p.proname::text=ANY(%s)""", [list(REGISTRAR_GUARDS)])
-        rows=cur.fetchall()
-        require(Counter(r[0] for r in rows)==Counter(tuple(REGISTRAR_GUARDS)) and
-                all(r[2:]==(0,True,True,False,'plpgsql',['search_path=pg_catalog']) and
-                    hashlib.sha256(r[1].encode('utf-8')).hexdigest()==REGISTRAR_GUARDS[r[0]][4] for r in rows),
-                'REGISTRAR_GUARD_BODY_MISMATCH')
-        cur.execute("""SELECT t.tgname,c.relname,p.proname,pn.nspname,t.tgtype,t.tgenabled,
-                              t.tgisinternal,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgattr::text,
-                              pg_catalog.pg_get_expr(t.tgqual,t.tgrelid)
-                         FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+        cur.execute("""SELECT c.relname::text,t.tgname::text,p.proname::text,pn.nspname::text,
+                              t.tgtype,t.tgenabled,t.tgisinternal,t.tgdeferrable,t.tginitdeferred,
+                              t.tgconstraint<>0,t.tgnargs,t.tgattr::text,
+                              pg_catalog.pg_get_expr(t.tgqual,t.tgrelid),
+                              p.proowner,p.pronargs,p.prorettype='pg_catalog.trigger'::regtype,
+                              p.prosecdef,l.lanname::text,p.proconfig,
+                              pg_catalog.length(pg_catalog.convert_to(p.prosrc,'UTF8')),
+                              pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')
+                         FROM pg_catalog.pg_trigger t
+                         JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
                          JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                          JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
                          JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace
-                        WHERE n.nspname='public' AND t.tgname::text=ANY(%s)""", [list(REGISTRAR_GUARDS)])
+                         JOIN pg_catalog.pg_language l ON l.oid=p.prolang
+                        WHERE n.nspname='public' AND NOT t.tgisinternal
+                        ORDER BY t.tgname::text,c.relname::text""")
         rows=cur.fetchall()
-        require(Counter(r[0] for r in rows)==Counter(tuple(REGISTRAR_GUARDS)), 'REGISTRAR_GUARD_TRIGGER_MISMATCH')
-        for name, table, proc, schema, kind, enabled, internal, deferred, initially, nargs, attrs, condition in rows:
-            spec=REGISTRAR_GUARDS[name]
-            require((table,proc,schema,kind,enabled,internal,deferred,initially,nargs,attrs)==
-                    (spec[0],name,'public',spec[1],'O',False,spec[2],spec[3],0,''),
-                    'REGISTRAR_GUARD_TRIGGER_MISMATCH')
-            if not deferred:
-                require(condition is None,'REGISTRAR_GUARD_TRIGGER_MISMATCH')
-            else:
-                # Deparser introduces redundant parentheses and implicit name/text
-                # casts. This predicate is exclusively an ordered OR of four
-                # identity checks; reject every other token or connective.
-                require(isinstance(condition,str),'REGISTRAR_GUARD_TRIGGER_MISMATCH')
-                normalized=re.sub(r'[\s()]','',condition.lower()).replace('pg_catalog.','')
-                normalized=normalized.replace('::name','').replace('::text','').replace("'212992'::oid",'212992::oid')
-                expected=("current_user='iamina_d1_registrar_v1'orsession_user='iamina_d1_registrar_v1'"
-                          "orto_regrolequote_identcurrent_user::oid=212992::oid"
-                          "orto_regrolequote_identsession_user::oid=212992::oid")
-                require(normalized==expected,'REGISTRAR_GUARD_TRIGGER_MISMATCH')
+        expected=('91de4f1a9e8b4162757488ac24a6ed607f5b82d68438a0c1d2e14a20e455fd01'
+                  if installed else '5308c293d27f1a99aae6cecfb38d267d554d65ed95a890c6091e10e90e4c4d81')
+        encoded=json.dumps(rows,ensure_ascii=True,separators=(',',':')).encode('ascii')
+        require(len(rows)==(17 if installed else 16) and hashlib.sha256(encoded).hexdigest()==expected,
+                'REGISTRAR_GUARD_TRIGGER_MISMATCH')
 
 
 def observe_client_count(row):
@@ -802,6 +793,9 @@ def main():
                             [oid,oid,oid,oid])
                 trigger, lock = cur.fetchone()
                 require(trigger and lock, 'EXISTING_TRIGGER_OR_LOCK_PRIVILEGE_MISSING')
+            cur.execute("""SELECT pg_catalog.has_table_privilege(current_user,'public.core_d1accountbirth','TRIGGER'),
+                                  pg_catalog.has_table_privilege(current_user,'public.core_d1accountbirth','UPDATE')""")
+            require(cur.fetchone()==(True,True), 'EXISTING_TRIGGER_OR_LOCK_PRIVILEGE_MISSING')
             cur.execute("SELECT pg_catalog.has_column_privilege(current_user,%s::oid,'id','REFERENCES')", [user])
             require(cur.fetchone()[0], 'AUTH_USER_REFERENCE_PRIVILEGE_MISSING')
             cur.execute("""SELECT pg_catalog.has_table_privilege(current_user,%s::oid,'SELECT'),
@@ -840,18 +834,18 @@ def main():
             require(not cur.fetchone()[0], 'FUTURE_RELATION_COLLISION')
             cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p
                              JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-                            WHERE n.nspname='public' AND p.proname::text=ANY(%s))""", [list(REGISTRAR_GUARDS)])
+                            WHERE n.nspname='public' AND p.proname::text=ANY(%s))""", [['core_d1_registrar_receipt_update_guard_v1']])
             require(not cur.fetchone()[0], 'FUTURE_FUNCTION_COLLISION')
             cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t
                              JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
                              JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                            WHERE n.nspname='public' AND t.tgname::text=ANY(%s))""", [list(REGISTRAR_GUARDS)])
+                            WHERE n.nspname='public' AND t.tgname::text=ANY(%s))""", [['core_d1_registrar_receipt_update_guard_v1']])
             require(not cur.fetchone()[0], 'FUTURE_TRIGGER_COLLISION')
 
         STAGE = 'ledger_metadata'
         from django.db.migrations.executor import MigrationExecutor
         raw_applied=raw_ledger(connection)
-        require(len(raw_applied)==78 and sum(1 for key in raw_applied if key[0]=='core')==30,
+        require(len(raw_applied)==79 and sum(1 for key in raw_applied if key[0]=='core')==31,
                 'BASELINE_LEDGER_COUNT_CHANGED')
         executor=MigrationExecutor(connection)
         loader=executor.loader
@@ -873,6 +867,7 @@ def main():
                               functions+(PRODUCT_GUARD,),triggers+(PRODUCT_GUARD,),product=True)
         verify_ceremony_constraint(connection,product=True)
         verify_product_guard(connection)
+        verify_registrar_guards(connection, installed=False)
         verify_registrar_dormant(connection, installed=False)
         # Recheck freshness, primary and client observation before first DDL.
         STAGE = 'apply_precommit_gate'
@@ -893,8 +888,8 @@ def main():
         STAGE = 'apply_reconciliation'
         expected=raw_applied+Counter({('core',name):1 for name,_ in EXPECTED})
         actual=raw_ledger(connection)
-        require(actual==expected and len(actual)==79 and
-                sum(1 for key in actual if key[0]=='core')==31, 'FINAL_LEDGER_MISMATCH')
+        require(actual==expected and len(actual)==80 and
+                sum(1 for key in actual if key[0]=='core')==32, 'FINAL_LEDGER_MISMATCH')
         final_executor=MigrationExecutor(connection)
         final_loader=final_executor.loader
         require(not final_loader.replacements and set(actual)==set(final_loader.applied_migrations) and
@@ -908,7 +903,7 @@ def main():
                               functions+(PRODUCT_GUARD,),triggers+(PRODUCT_GUARD,),product=True)
         verify_ceremony_constraint(connection,product=True)
         verify_product_guard(connection)
-        verify_registrar_guards(connection)
+        verify_registrar_guards(connection, installed=True)
         verify_registrar_dormant(connection, installed=True)
         STAGE = 'apply_recheck'
         with connection.cursor() as cur:
@@ -937,7 +932,7 @@ def main():
     STAGE = 'connection_close'
     connection.close()
     STAGE = 'result_report'
-    print('D1_CERTIFIED_APPLY_COMMITTED count=1 target=0031 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false')
+    print('D1_CERTIFIED_APPLY_COMMITTED count=1 target=0032 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false')
     print('D1_MAINTENANCE_CONTEXT no_web=true no_product_secret=true tls_verified=true initial_ca=verified_mozilla')
     print('D1_DEPENDENCY_VERSIONS django=' + importlib.metadata.version('Django') + ' psycopg2_binary=' + importlib.metadata.version('psycopg2-binary'))
     print('D1_CLIENT_ACTIVITY_SAMPLES count=3 other_clients_seen=' + ('true' if any(client_samples) else 'false'))
