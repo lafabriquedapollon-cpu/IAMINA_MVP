@@ -7,9 +7,9 @@ import subprocess
 import sys
 
 BACKEND = Path(__file__).resolve().parents[1]
-CHILD_SHA256 = 'b1fdb4e0900d3add7b8f7257e1b5b0805e2ac4e6bfa9c76b0ad77d8398dfd401'
+CHILD_SHA256 = 'dc66bec279ad6580acc159d00551c354cc2e179387d614a704b7534c82f79920'
 SUCCESS = (
-    'D1_CERTIFIED_APPLY_COMMITTED count=1 target=0030 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false',
+    'D1_CERTIFIED_APPLY_COMMITTED count=1 target=0031 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false',
     'D1_MAINTENANCE_CONTEXT no_web=true no_product_secret=true tls_verified=true initial_ca=verified_mozilla',
     'D1_DEPENDENCY_VERSIONS django=6.1.4 psycopg2_binary=2.9.13',
 )
@@ -18,6 +18,13 @@ CLIENT_SAMPLE_RESULTS = frozenset((
     'D1_CLIENT_ACTIVITY_SAMPLES count=3 other_clients_seen=false',
 ))
 HOLD_RESULTS = frozenset((
+    'D1_MAINTENANCE_HOLD REGISTRAR_DORMANT_ROLE_MISMATCH',
+    'D1_MAINTENANCE_HOLD REGISTRAR_DORMANT_MEMBERSHIP_MISMATCH',
+    'D1_MAINTENANCE_HOLD REGISTRAR_DORMANT_OWNERSHIP_OR_ACL_MISMATCH',
+    'D1_MAINTENANCE_HOLD REGISTRAR_DORMANT_PUBLIC_ACL_MISMATCH',
+    'D1_MAINTENANCE_HOLD REGISTRAR_DORMANT_RELATION_ACL_MISMATCH',
+    'D1_MAINTENANCE_HOLD REGISTRAR_GUARD_BODY_MISMATCH',
+    'D1_MAINTENANCE_HOLD REGISTRAR_GUARD_TRIGGER_MISMATCH',
     'D1_MAINTENANCE_HOLD APPLIED_DEPENDENCY_MISSING',
     'D1_MAINTENANCE_HOLD APPROVED_ROLE_MISMATCH',
     'D1_MAINTENANCE_HOLD ATOMIC_WRITE_LOST',
@@ -177,7 +184,7 @@ def run():
         return
     for status in lines:
         print(status)
-    print('D1_CERTIFIED_APPLY_MATCH count=1 target=0030 atomic=true publication=false no_retry=true')
+    print('D1_CERTIFIED_APPLY_MATCH count=1 target=0031 atomic=true publication=false no_retry=true')
 
 if __name__ == '__main__':
     try:
