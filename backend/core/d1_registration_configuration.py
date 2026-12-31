@@ -16,7 +16,7 @@ RIGHTS_ROLE_OID = 262267
 RUNTIME_SCOPE_SHA256 = "eb853fcd0a16034626b489f853781afdca2854fefe232d1fed091085a01071d1"
 # Exact two previously born fictive owners; no caller/env-supplied registry.
 RIGHTS_OWNER_REFERENCES = {"200":"506e20e9-3111-442b-92e3-be142c8050be", "201":"31424019-8b95-4b9e-8d35-3d9c1f91d930"}
-REVIEW_FRONTEND_DEPLOYMENT_ID = "dpl_433E8sp4ZbzTJsHddQEUSMruEF8X"  # exact READY Review deployment
+REVIEW_FRONTEND_DEPLOYMENT_ID = "dpl_EeHFPqGKpc9grFovCJ93zn7HZABw"  # exact READY Review deployment
 REVIEW_SIGNER_SHA256 = "77af4c1d94b589b244f7b5af930b374a98b2b94958b2feabe0fa5888e8956926"  # fresh branch-specific non-secret digest only
 ORIGIN = "https://iamina-review.vercel.app"
 BACKEND_PROJECT = "prj_Pn9FnyconF3h2w9gOU74iV98kJoU"
