@@ -17,7 +17,7 @@ from core.d1_registration_configuration import configure as _configure_d1_regist
 
 _d1_registration = _configure_d1_registration()
 if _d1_registration:
-    # Protected signup uses only the two pinned explicit aliases. No legacy
+    # Protected native/rights uses only the three pinned explicit aliases. No legacy
     # owner/default ORM, database fallback, or provider cache is available.
     DATABASES = {"default": {"ENGINE": "django.db.backends.dummy"}}
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
@@ -164,12 +164,30 @@ if _vercel_url:
 # constructed, no DSN is read and no HTTP transport is enabled by default.
 D1_REGISTRATION_HTTP_ENABLED = bool(_d1_registration)
 D1_NATIVE_REVIEW_ENABLED = False
+D1_RIGHTS_PROTECTED_REVIEW = False
+D1_RIGHTS_PRODUCT_ADMITTED = False
+D1_RIGHTS_RUNTIME_LOGIN_RATE_ADMITTED = False
+D1_RIGHTS_RUNTIME_ACL_ADMITTED = False
+D1_RIGHTS_OTHER_WRITERS_CLOSED = False
 if D1_REGISTRATION_HTTP_ENABLED:
     D1_NATIVE_REVIEW_ENABLED = _d1_registration["native_enabled"]
     if D1_NATIVE_REVIEW_ENABLED:
         IAMINA_D1_WEBAUTHN_HTTP_ENABLED = True
         IAMINA_D1_PRODUCT_INITIAL_ENABLED = True
         IAMINA_D1_PRODUCT_HTTP_ENABLED = True
+        if _d1_registration.get("rights_enabled") is not True:
+            raise ValueError("IAMINA protected rights binding refused")
+        D1_RIGHTS_PROTECTED_REVIEW = True
+        D1_RIGHTS_PRODUCT_ADMITTED = True
+        D1_RIGHTS_RUNTIME_LOGIN_RATE_ADMITTED = True
+        D1_RIGHTS_RUNTIME_ACL_ADMITTED = True
+        D1_RIGHTS_OTHER_WRITERS_CLOSED = True
+        D1_RIGHTS_RUNTIME_ROLE = "iamina_d1_rights_v1"
+        D1_RIGHTS_NATIVE_ROLE = "iamina_d1_native_v1"
+        D1_RIGHTS_RUNTIME_ROLE_OID = _d1_registration["rights_oid"]
+        D1_RIGHTS_NATIVE_ROLE_OID = _d1_registration["native_oid"]
+        D1_RIGHTS_RUNTIME_ACL_SHA256 = _d1_registration["runtime_scope_sha"]
+        D1_RIGHTS_DEV_OWNER_REFERENCES = _d1_registration["rights_refs"]
     DATABASES.update(_d1_registration["databases"])
     D1_REGISTRATION_BACKEND_HOST = _d1_registration["host"]
     D1_REGISTRATION_DIRECT_HOST = _d1_registration["direct"]

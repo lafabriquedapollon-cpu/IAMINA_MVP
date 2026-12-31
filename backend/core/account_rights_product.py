@@ -1,5 +1,7 @@
 """D1 protected-development product rights. No fixture authority, no public/real owner admission."""
 from dataclasses import dataclass
+from datetime import datetime, timezone as utc_timezone
+from importlib import import_module
 from uuid import UUID,uuid4
 import unicodedata
 
@@ -22,9 +24,9 @@ FRONTEND="https://iamina-review.vercel.app"
 BACKEND_HOST="iamina-certified-d1-reg-review-achraf-benmoussa-s-projects.vercel.app"
 RIGHTS_ROLE="iamina_d1_rights_v1"
 NATIVE_ROLE="iamina_d1_native_v1"
-RIGHTS_BINDING_APPROVED=False
-RIGHTS_ROLE_OID=None
-RIGHTS_ACL_SHA256=None
+RIGHTS_BINDING_APPROVED=True
+RIGHTS_ROLE_OID=262267
+RIGHTS_ACL_SHA256="eb853fcd0a16034626b489f853781afdca2854fefe232d1fed091085a01071d1"
 RIGHTS_ROUTES=frozenset(("POST","/api/v1/account/rights/"+x) for x in ("access","rectify-names","export-metadata","withdraw-consent","status","erase"))
 _MARKER=object()
 @dataclass(frozen=True)
@@ -48,18 +50,22 @@ def refuse(code,status=503): raise HttpError(status,code)
 def _assert_rights_alias():
     db=connections[DB]
     oid=RIGHTS_ROLE_OID
-    if (getattr(settings,"D1_RIGHTS_RUNTIME_ROLE",None)!=RIGHTS_ROLE or type(oid) is not int or oid<=0
+    if (not db.in_atomic_block or db.get_autocommit()
+        or getattr(settings,"D1_RIGHTS_RUNTIME_ROLE",None)!=RIGHTS_ROLE or type(oid) is not int or oid<=0
         or getattr(settings,"D1_RIGHTS_RUNTIME_ROLE_OID",None)!=oid
         or type(RIGHTS_ACL_SHA256) is not str or len(RIGHTS_ACL_SHA256)!=64
         or getattr(settings,"D1_RIGHTS_RUNTIME_ACL_SHA256",None)!=RIGHTS_ACL_SHA256
         or getattr(settings,"D1_RIGHTS_RUNTIME_ACL_ADMITTED",False) is not True or db.vendor!="postgresql"):
         refuse("RIGHTS_ROLE_PIN_REQUIRED")
+    from core.d1_protected_tls_policy import negotiated_tls_ok
     with db.cursor() as c:
         p=db.connection.get_dsn_parameters()
         if not (p.get("host")==settings.D1_REGISTRATION_DIRECT_HOST and p.get("dbname")=="neondb"
                 and p.get("user")==RIGHTS_ROLE and p.get("port")=="5432"
                 and p.get("sslmode")=="verify-full" and p.get("sslrootcert")==settings.D1_REGISTRATION_CA_PATH
-                and p.get("channel_binding")=="require" and db.connection.info.ssl_in_use):
+                and p.get("channel_binding")=="require"
+                and p.get("ssl_min_protocol_version")=="TLSv1.2" and p.get("gssencmode")=="disable"
+                and negotiated_tls_ok(db.connection.info)):
             refuse("RIGHTS_DB_DSN_REFUSED")
         c.execute("""SELECT CURRENT_USER,SESSION_USER,
             pg_catalog.to_regrole(pg_catalog.quote_ident(CURRENT_USER))::oid,
@@ -72,6 +78,16 @@ def _assert_rights_alias():
             FROM pg_catalog.pg_roles WHERE oid=%s""",[oid])
         if c.fetchone()!=(True,False,False,False,False,False,False):
             refuse("RIGHTS_ROLE_REFUSED")
+        from core import d1_native_review_db as native_db
+        if not (native_db.NATIVE_BINDING_APPROVED is True and native_db.NATIVE_ROLE==NATIVE_ROLE
+                and type(native_db.NATIVE_ROLE_OID) is int and native_db.NATIVE_ROLE_OID>0
+                and getattr(settings,"D1_RIGHTS_NATIVE_ROLE_OID",None)==native_db.NATIVE_ROLE_OID):
+            refuse("NATIVE_ROLE_PIN_REQUIRED")
+        # Shared reviewed actual-catalog verifier from combined 0034; literal scope pin
+        # is None in this dormant source, no env-only digest or owner connection.
+        verifier=native_db.authority_module()
+        pair=verifier.verify_runtime_role_catalog(c,RIGHTS_ROLE,oid,native_db.NATIVE_ROLE_OID,oid,RIGHTS_ACL_SHA256)
+        return pair
 
 def _admitted(request):
     if not (RIGHTS_BINDING_APPROVED is True
@@ -101,7 +117,8 @@ def _admitted(request):
     import ipaddress
     if type(ip) is not str or ipaddress.ip_address(ip).compressed!=ip:
         refuse("RIGHTS_RELAY_IP_REFUSED")
-    _assert_rights_alias()
+    with transaction.atomic(using=DB,durable=True):
+        bound_pair=_assert_rights_alias()
     refs=getattr(settings,"D1_RIGHTS_DEV_OWNER_REFERENCES",None)
     if type(refs) is not dict or len(refs)!=2:
         refuse("RIGHTS_SYNTHETIC_REGISTRY_REQUIRED")
@@ -111,6 +128,8 @@ def _admitted(request):
     except (TypeError,ValueError): refuse("RIGHTS_SYNTHETIC_REGISTRY_REQUIRED")
     if len(keys)!=2 or len(set(keys))!=2 or len(values)!=2 or len(set(values))!=2:
         refuse("RIGHTS_SYNTHETIC_REGISTRY_REQUIRED")
+    if type(bound_pair) is not tuple or tuple(sorted((int(k),str(UUID(v))) for k,v in refs.items()))!=bound_pair:
+        refuse("RIGHTS_CATALOG_PAIR_MISMATCH")
     return RightsTransport(_MARKER,request,dict(refs),ip)
 
 def _native_owner(request,transport):
@@ -159,7 +178,9 @@ def _same_owner_password(request,owner,password):
     return uuid4()
 
 def _locked_owner(owner):
-    _assert_rights_alias()
+    pair=_assert_rights_alias()
+    if type(pair) is not tuple or (owner.pk,str(owner.reference)) not in pair:
+        refuse("RIGHTS_CATALOG_PAIR_MISMATCH")
     # Re-check the exact native profile/version and account after credential verification; no get_or_create.
     try:
         u=get_user_model().objects.using(DB).select_for_update().only("id","email","first_name","last_name","date_joined","is_active").get(pk=owner.pk,is_active=True)
@@ -179,10 +200,25 @@ def _name(s):
     if len(v)>150 or any(unicodedata.category(c).startswith("C") for c in v): refuse("NAME_INVALID",422)
     return v
 
+def _db_clock():
+    # One authoritative clock, selected inside the current scoped rights transaction.
+    db=connections[DB]
+    if not db.in_atomic_block or db.get_autocommit():
+        refuse("RIGHTS_CLOCK_TRANSACTION_REQUIRED")
+    with db.cursor() as c:
+        c.execute("SELECT pg_catalog.clock_timestamp()")
+        row=c.fetchone()
+    if not row or len(row)!=1 or type(row[0]) is not datetime or not timezone.is_aware(row[0]):
+        refuse("RIGHTS_CLOCK_UNAVAILABLE")
+    return row[0].astimezone(utc_timezone.utc)
+
 def _audit(owner,action,resource_id,metadata):
-    # Existing real core.AuditLog table, not legacy no-op sink. No IP, request payload or secret.
-    if not connections[DB].in_atomic_block or action not in ("view","update","export"):
+    # Existing real core.AuditLog. Its Django auto_now_add field is not used
+    # as chronology authority; immutable DB-selected receipt clock is in proof metadata.
+    if (not connections[DB].in_atomic_block or action not in ("view","update","export")
+        or type(metadata) is not dict or "receipt_clock_utc" in metadata):
         refuse("RIGHTS_AUDIT_REFUSED")
+    metadata={**metadata,"receipt_clock_utc":_db_clock().isoformat()}
     row=AuditLog.objects.using(DB).create(actor_id=owner.pk,action=action,resource_type=RESOURCE,
         resource_id=str(resource_id),metadata=metadata,ip_address=None,user_agent="")
     found=AuditLog.objects.using(DB).only("id","actor_id","action","resource_type","resource_id","metadata","ip_address","user_agent").get(
@@ -230,9 +266,13 @@ def _out(op):
 
 def rights_status(request,transport,operation_id):
     o=_native_owner(request,transport)
-    op=Op.objects.using(DB).filter(operation_id=operation_id,owner_reference=o.reference,scope="PROTECTED_DEV").first()
-    if op is None: refuse("OPERATION_UNAVAILABLE",404)
-    return _out(op)
+    # Recheck the same native version under lock through the status read.
+    with transaction.atomic(using=DB,durable=True):
+        _locked_owner(o)
+        op=Op.objects.using(DB).filter(operation_id=operation_id,owner_reference=o.reference,scope="PROTECTED_DEV").first()
+        if op is None: refuse("OPERATION_UNAVAILABLE",404)
+        result=_out(op)
+    return result
 
 def withdraw_consented(request,transport,password):
     o,actor=_owned(request,transport,password)
@@ -252,18 +292,20 @@ def withdraw_consented(request,transport,password):
         receipts=AIConsentReceipt.objects.using(DB).filter(patient_id=o.pk,revoked_at__isnull=True)
         grants=AIMediaConsentGrant.objects.using(DB).filter(patient_id=o.pk,revoked_at__isnull=True)
         before_receipts,before_grants=receipts.count(),grants.count()
-        now=timezone.now()
+        now=_db_clock()
         for f in FIELDS: setattr(p,f,None)
         p.save(using=DB,update_fields=list(FIELDS))
         if receipts.update(revoked_at=now)!=before_receipts or grants.update(revoked_at=now)!=before_grants:
             refuse("WITHDRAWAL_CONCURRENT_CHANGE")
         p.refresh_from_db(using=DB,fields=list(FIELDS))
-        if any(getattr(p,f) is not None for f in FIELDS) or receipts.exists() or grants.exists():
+        if (any(getattr(p,f) is not None for f in FIELDS) or receipts.exists() or grants.exists()
+            or AIConsentReceipt.objects.using(DB).filter(patient_id=o.pk,revoked_at=now).count()!=before_receipts
+            or AIMediaConsentGrant.objects.using(DB).filter(patient_id=o.pk,revoked_at=now).count()!=before_grants):
             refuse("WITHDRAWAL_POSTCONDITION")
         refs={k:str(uuid4()) for k in WITHDRAW}
         metadata={"scope":"PROTECTED_DEV","purpose":"WITHDRAW_CONSENT","actor_proof":str(actor),
                   "operation":str(op.operation_id),"component_refs":refs,
-                  "receipts_revoked":before_receipts,"media_grants_revoked":before_grants}
+                  "receipts_revoked":before_receipts,"media_grants_revoked":before_grants,"revoked_clock_utc":now.isoformat()}
         op.audit_receipt_id=_audit(o,"update",op.operation_id,metadata)
         op.component_evidence_refs=refs;op.status=Op.State.REVIEW;op.revision=1
         op.save(using=DB,update_fields=["audit_receipt_id","component_evidence_refs","status","revision","updated_at"])
@@ -278,7 +320,7 @@ def _finalize_withdrawal(o,operation_id,revision):
         row=AuditLog.objects.using(DB).only("id","actor_id","action","resource_type","resource_id","metadata","ip_address","user_agent").get(
             pk=op.audit_receipt_id,actor_id=o.pk,action="update",resource_type=RESOURCE,resource_id=str(op.operation_id))
         meta=row.metadata
-        expected={"scope","purpose","actor_proof","operation","component_refs","receipts_revoked","media_grants_revoked"}
+        expected={"scope","purpose","actor_proof","operation","component_refs","receipts_revoked","media_grants_revoked","revoked_clock_utc","receipt_clock_utc"}
         if (type(meta) is not dict or set(meta)!=expected or meta["scope"]!="PROTECTED_DEV"
             or meta["purpose"]!="WITHDRAW_CONSENT" or meta["actor_proof"]!=str(op.request_actor_evidence_ref)
             or meta["operation"]!=str(op.operation_id) or meta["component_refs"]!=op.component_evidence_refs
@@ -289,7 +331,18 @@ def _finalize_withdrawal(o,operation_id,revision):
             or AIMediaConsentGrant.objects.using(DB).filter(patient_id=o.pk,revoked_at__isnull=True).exists()):
             # No repeat of withdrawal; keep active for explicit manual reconciliation.
             refuse("WITHDRAWAL_FINAL_EVIDENCE_UNVERIFIED")
-        op.status=Op.State.COMPLETED;op.completed_at=timezone.now();op.revision+=1
+        try:
+            revoked_clock=datetime.fromisoformat(meta["revoked_clock_utc"])
+            receipt_clock=datetime.fromisoformat(meta["receipt_clock_utc"])
+        except (TypeError,ValueError): refuse("WITHDRAWAL_RECEIPT_CLOCK_UNVERIFIED")
+        completed_clock=_db_clock()
+        if (not timezone.is_aware(revoked_clock) or revoked_clock.utcoffset()!=utc_timezone.utc.utcoffset(None)
+            or not timezone.is_aware(receipt_clock) or receipt_clock.utcoffset()!=utc_timezone.utc.utcoffset(None)
+            or not revoked_clock<=receipt_clock<=completed_clock
+            or AIConsentReceipt.objects.using(DB).filter(patient_id=o.pk,revoked_at=revoked_clock).count()!=meta["receipts_revoked"]
+            or AIMediaConsentGrant.objects.using(DB).filter(patient_id=o.pk,revoked_at=revoked_clock).count()!=meta["media_grants_revoked"]):
+            refuse("WITHDRAWAL_RECEIPT_CLOCK_UNVERIFIED")
+        op.status=Op.State.COMPLETED;op.completed_at=completed_clock;op.revision+=1
         op.save(using=DB,update_fields=["status","completed_at","revision","updated_at"])
         result=_out(op)
     return result

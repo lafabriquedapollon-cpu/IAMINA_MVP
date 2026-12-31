@@ -8,7 +8,7 @@ from django.core import signing
 from django.db import transaction
 
 from core.d1_native_review_db import (NativeReviewRefused, native_connection,
-    native_manager, native_review_enabled, verify_native_transaction)
+    native_manager, native_review_enabled, native_owner_allowed, verify_native_transaction)
 from core.d1_session_proof import _locked, _native_identity, _session_digest
 from core.models import BasePatientProfile
 
@@ -64,7 +64,7 @@ def native_login(email,password):
             make_password(password)
             raise NativeCredentialRefused("D1_NATIVE_CREDENTIAL_REFUSED")
         user=matches[0]
-        _need(user.email.strip().lower()==email and check_password(password,user.password))
+        _need(native_owner_allowed(user.pk) and user.email.strip().lower()==email and check_password(password,user.password))
         profile=_profile(users,user,lock=True)
         version=profile.auth_token_version
         result={"id":user.pk,"email":user.email,"first_name":user.first_name,
@@ -80,6 +80,7 @@ def native_login(email,password):
 def verified_owner_for_rate(token):
     _need(native_review_enabled())
     identity=_native_identity(token)
+    _need(native_owner_allowed(identity.user_id))
     db=native_connection()
     _need(not db.in_atomic_block and db.get_autocommit())
     users=get_user_model()
@@ -97,6 +98,7 @@ def verified_owner_for_rate(token):
 def native_logout(token):
     _need(native_review_enabled())
     identity=_native_identity(token)
+    _need(native_owner_allowed(identity.user_id))
     def revoke(user,profile):
         _session_digest(token,user,profile,origin="https://iamina-review.vercel.app")
         _need(type(profile.auth_token_version) is int and 0<=profile.auth_token_version<2**31-1)
@@ -116,6 +118,7 @@ def reauthenticate_owner(token,password):
     except UnicodeError:
         raise NativeCredentialRefused("D1_NATIVE_CREDENTIAL_REFUSED") from None
     identity=_native_identity(token)
+    _need(native_owner_allowed(identity.user_id))
     def checked(user,profile):
         _session_digest(token,user,profile,origin="https://iamina-review.vercel.app")
         _need(check_password(password,user.password))

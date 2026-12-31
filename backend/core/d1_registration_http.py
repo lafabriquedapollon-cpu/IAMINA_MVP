@@ -37,7 +37,7 @@ RATE_ROLE = "iamina_d1_rate_v1"
 RATE_ROLE_OID = 237568
 REGISTER = "/api/v1/auth/register"
 CSRF = REGISTER + "/csrf"
-ROUTES = frozenset({("POST", REGISTER), ("GET", CSRF)})
+ROUTES = frozenset({("GET", CSRF)})  # registration permanently closed after two births
 _MAX_BODY = 4096
 _MARKER = object()
 _B64 = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -215,24 +215,17 @@ def _rate_identity(connection):
         cursor.execute("""SELECT rolcanlogin,rolsuper,rolinherit,rolcreaterole,rolcreatedb,
             rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE oid=%s""", [identity])
         _require(cursor.fetchone() == (True,False,False,False,False,False,False))
-        from core.d1_registration_runtime_role import verify_runtime_registration_role
-        _require(verify_runtime_registration_role(cursor, RATE_ROLE) == RATE_ROLE_OID)
-        # Reuse the actual acquired migration's exact rate-table/policy comparator.
-        module = import_module("core.migrations.0033_d1_registrar_rate_acl")
-        _require(module.BOUND_REVISION_APPROVED is True)
-        if getattr(settings, "D1_NATIVE_REVIEW_ENABLED", False) is True:
-            from core.d1_native_rate_contract import verify_rate_scope_catalog
-            verify_rate_scope_catalog(cursor, identity)
-        else:
-            module._rate_table(cursor, True, identity)
+        # The committed 0034 expanded the exact rate policies and trigger
+        # inventory; old registrar-only 0033 runtime authority is retired.
+        _require(getattr(settings, "D1_NATIVE_REVIEW_ENABLED", False) is True)
+        from core.d1_native_rate_contract import verify_rate_scope_catalog
+        verify_rate_scope_catalog(cursor, identity)
 
 
 def _consume(scope, key_hash):
-    if getattr(settings, "D1_NATIVE_REVIEW_ENABLED", False) is True:
-        from core.d1_native_rate_contract import RULES
-        rules = RULES
-    else:
-        rules = {"register_ip": (10, 3600), "register_account": (5, 3600)}
+    _require(getattr(settings, "D1_NATIVE_REVIEW_ENABLED", False) is True)
+    from core.d1_native_rate_contract import RULES
+    rules = RULES
     _require(scope in rules and re.fullmatch(r"[0-9a-f]{64}", key_hash) is not None)
     limit, window_seconds = rules[scope]
     _require(RATE_ALIAS in connections and RATE_ALIAS != "default")

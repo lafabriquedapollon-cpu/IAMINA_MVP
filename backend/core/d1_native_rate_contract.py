@@ -5,11 +5,10 @@ import re
 
 from core.d1_native_review_db import NativeReviewRefused
 
-# Existing legacy rule caps, no password_reset or general proof/hold route.
-RULES = {"register_ip":(10,3600),"register_account":(5,3600),
-         "login_ip":(20,600),"login_account":(10,600),
+# Existing approved native caps; registration is permanently closed here.
+RULES = {"login_ip":(20,600),"login_account":(10,600),
          "d1_probe_ip":(30,600),"d1_probe_account":(8,600)}
-RATE_SCOPE_CATALOG_SHA = None
+RATE_SCOPE_CATALOG_SHA = "d0b9ff244651b51f6bd3855966fd857d6370a2c6fd0c2ce37e5e9085602931e3"
 
 
 def _require(ok):
@@ -19,6 +18,25 @@ def _require(ok):
 
 def verify_rate_scope_catalog(cur,oid):
     _require(type(RATE_SCOPE_CATALOG_SHA) is str and re.fullmatch(r"[0-9a-f]{64}",RATE_SCOPE_CATALOG_SHA))
+    from core import d1_native_review_db as native_db
+    _require(native_db.native_review_enabled() and native_db.NATIVE_BINDING_APPROVED is True)
+    module=native_db.authority_module()
+    _require(oid==module.RATE_OID)
+    roles={module.REGISTRAR_ROLE:(module.REGISTRAR_OID,False),module.RATE_ROLE:(oid,True),
+           module.NATIVE_ROLE:(native_db.NATIVE_ROLE_OID,True),module.RIGHTS_ROLE:(native_db.RIGHTS_ROLE_OID,True)}
+    cur.execute("""SELECT rolname,oid,rolcanlogin,rolsuper,rolinherit,rolcreaterole,rolcreatedb,
+             rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil,rolconfig IS NULL FROM pg_catalog.pg_roles
+             WHERE rolname=ANY(%s)""",[list(roles)])
+    actual=cur.fetchall()
+    _require(len(actual)==4 and {r[0] for r in actual}==set(roles)
+             and all(r[1:3]==roles[r[0]] and r[3:]==(False,False,False,False,False,False,-1,None,True) for r in actual))
+    for role_oid,_ in roles.values():module._role_membership(cur,role_oid)
+    cur.execute("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usename=%s",[module.REGISTRAR_ROLE])
+    _require(cur.fetchone()==(0,))
+    scoped_acl={"core_authabusebucket":{"SELECT":"id scope key_hash window_started_at count updated_at",
+                 "INSERT":"scope key_hash window_started_at count updated_at","UPDATE":"window_started_at count updated_at"}}
+    module._verify_role_effective(cur,oid,scoped_acl)
+    _require(module._sha(module.runtime_scope_rows(cur))==native_db.RUNTIME_SCOPE_SHA256)
     cur.execute("""SELECT c.relowner,c.relkind,c.relrowsecurity,c.relforcerowsecurity,
               (SELECT count(*) FROM pg_catalog.aclexplode(c.relacl) x WHERE x.grantee<>c.relowner),
               (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal)

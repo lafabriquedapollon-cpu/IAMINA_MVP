@@ -4,6 +4,7 @@ import os
 import stat
 from pathlib import Path
 
+NATIVE_TLS_APPROVED = True
 POLICY_PATH = "/var/task/scripts/d1-openssl.cnf"
 POLICY_SHA256 = "8db765b45d28352c93ca8ddf1b73e8c29942cfe6ce33d137660eedd460145f56"
 TLS_CIPHERS = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20:@SECLEVEL=2"
@@ -23,7 +24,8 @@ def assert_protected_tls_policy():
             or os.environ.get("VERCEL_ENV") != "preview"
             or os.environ.get("VERCEL_PROJECT_ID") != "prj_Pn9FnyconF3h2w9gOU74iV98kJoU"
             or os.environ.get("IAMINA_D1_REGISTRATION_HTTP_ENABLED") != "1"
-            or os.environ.get("IAMINA_D1_NATIVE_REVIEW_ENABLED") not in {"", "0", None}):
+            or os.environ.get("IAMINA_D1_NATIVE_REVIEW_ENABLED") != "1"
+            or NATIVE_TLS_APPROVED is not True):
         _deny("D1_TLS_POLICY_TARGET_REFUSED")
     if any(k.startswith("PG") or k in _FORBIDDEN or k == "SSLKEYLOGFILE"
            or (k.startswith("OPENSSL_") and k != "OPENSSL_CONF") for k in os.environ):

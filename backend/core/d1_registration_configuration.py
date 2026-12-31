@@ -1,4 +1,4 @@
-"""Exact dormant Review backend registration-only database/relay configuration."""
+"""Exact protected Review native/rights phase; registration permanently closed."""
 from __future__ import annotations
 
 import hashlib
@@ -9,9 +9,15 @@ from urllib.parse import urlsplit
 
 
 CONFIG_BINDING_APPROVED = True
-NATIVE_CONFIG_APPROVED = False
-REVIEW_FRONTEND_DEPLOYMENT_ID = "dpl_BPC4NgTVtKFiXkNrHhuiNT5P3dhR"  # exact READY Review deployment
-REVIEW_SIGNER_SHA256 = "923a13b42c76641ffc12699b3f69f84e7f329d4fcd6e5a44b8cd678fe0ab9fff"  # fresh branch-specific non-secret digest only
+NATIVE_CONFIG_APPROVED = True
+RIGHTS_CONFIG_APPROVED = True
+NATIVE_ROLE_OID = 262265
+RIGHTS_ROLE_OID = 262267
+RUNTIME_SCOPE_SHA256 = "eb853fcd0a16034626b489f853781afdca2854fefe232d1fed091085a01071d1"
+# Exact two previously born fictive owners; no caller/env-supplied registry.
+RIGHTS_OWNER_REFERENCES = {"200":"506e20e9-3111-442b-92e3-be142c8050be", "201":"31424019-8b95-4b9e-8d35-3d9c1f91d930"}
+REVIEW_FRONTEND_DEPLOYMENT_ID = "dpl_433E8sp4ZbzTJsHddQEUSMruEF8X"  # exact READY Review deployment
+REVIEW_SIGNER_SHA256 = "77af4c1d94b589b244f7b5af930b374a98b2b94958b2feabe0fa5888e8956926"  # fresh branch-specific non-secret digest only
 ORIGIN = "https://iamina-review.vercel.app"
 BACKEND_PROJECT = "prj_Pn9FnyconF3h2w9gOU74iV98kJoU"
 REVIEW_PROJECT = "prj_AYaUi32KTDHak8I7dmdQpDrqd8SI"
@@ -61,8 +67,10 @@ def configure():
     if requested in {"", "0"}:
         _require(native_requested in {"", "0"})
         return {}
-    # This revision is registration-only: no native/rights mode is admitted.
-    _require(native_requested in {"", "0"} and NATIVE_CONFIG_APPROVED is False)
+    # The two approved registrations already exist. This source never reopens
+    # registration, even if a provider flag is missing or stale.
+    _require(native_requested == "1" and NATIVE_CONFIG_APPROVED is True
+             and RIGHTS_CONFIG_APPROVED is True)
     _require(requested == "1" and CONFIG_BINDING_APPROVED is True
              and type(REVIEW_FRONTEND_DEPLOYMENT_ID) is str
              and re.fullmatch(r"dpl_[A-Za-z0-9]{8,80}", REVIEW_FRONTEND_DEPLOYMENT_ID)
@@ -118,11 +126,16 @@ def configure():
     _require(len(raw)==189475 and hashlib.sha256(raw).hexdigest()==CA_SHA
              and raw.count(b"-----BEGIN CERTIFICATE-----")==113
              and raw.count(b"-----END CERTIFICATE-----")==113)
-    registrar = _alias("IAMINA_D1_REGISTRAR_DATABASE_URL", "iamina_d1_registrar_v1", ca)
+    # Never parse or construct the retired registrar alias. Its role remains
+    # NOLOGIN and no application fallback is possible.
     rate = _alias("IAMINA_D1_REGISTRATION_RATE_DATABASE_URL", "iamina_d1_rate_v1", ca)
-    _require(registrar["HOST"] == rate["HOST"])
-    databases={"d1_registrar":registrar,"d1_registration_rate":rate}
-    return {"databases":databases,"native_enabled":False,
-            "host":request_host, "direct":registrar["HOST"], "ca":str(ca),
+    native = _alias("IAMINA_D1_NATIVE_DATABASE_URL", "iamina_d1_native_v1", ca)
+    rights = _alias("IAMINA_D1_RIGHTS_DATABASE_URL", "iamina_d1_rights_v1", ca)
+    _require(native["HOST"] == rate["HOST"] == rights["HOST"])
+    databases={"d1_registration_rate":rate,"d1_native":native,"d1_rights":rights}
+    return {"databases":databases,"native_enabled":True,"rights_enabled":True,
+            "rights_refs":dict(RIGHTS_OWNER_REFERENCES),"native_oid":NATIVE_ROLE_OID,
+            "rights_oid":RIGHTS_ROLE_OID,"runtime_scope_sha":RUNTIME_SCOPE_SHA256,
+            "host":request_host, "direct":native["HOST"], "ca":str(ca),
             "relay":{"issuer":issuer,"audience":audience,"subject":subject,"owner_id":owner,
                      "deployment_id":deployment,"jwks_url":jwks}}

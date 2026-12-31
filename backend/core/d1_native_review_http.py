@@ -24,7 +24,7 @@ from core.d1_session_proof import SessionProofRefused
 from core.d1_webauthn_identity import begin_enrollment, finish_enrollment
 from core.d1_webauthn_verifier import WebAuthnRefused
 
-NATIVE_HTTP_APPROVED = False
+NATIVE_HTTP_APPROVED = True
 LOGIN = "/api/v1/auth/login"
 LOGOUT = "/api/v1/auth/logout"
 ENROLL = "/api/v1/d1/webauthn/enroll"
@@ -48,6 +48,8 @@ def _transport(request, *, routes, login=False):
           and type(routes) is frozenset and request.method=="POST"
           and request.path==request.path_info and (request.method,request.path) in routes
           and request.is_secure() and request.META.get("wsgi.url_scheme")=="https"
+          and getattr(settings,"USE_X_FORWARDED_HOST",False) is False
+          and request.META.get("HTTP_HOST")==settings.D1_REGISTRATION_BACKEND_HOST
           and request.get_host()==settings.D1_REGISTRATION_BACKEND_HOST
           and request.headers.get("Origin")==ORIGIN and not request.META.get("QUERY_STRING")
           and not getattr(getattr(request,"user",None),"is_authenticated",False)

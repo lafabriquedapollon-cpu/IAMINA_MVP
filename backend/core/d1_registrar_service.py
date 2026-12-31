@@ -19,7 +19,7 @@ from core.d1_protected_tls_policy import negotiated_tls_ok
 from core.models import BasePatientProfile, D1AccountBirth
 
 
-REGISTRATION_BINDING_APPROVED = True
+REGISTRATION_BINDING_APPROVED = False
 DATABASE_ALIAS = "d1_registrar"
 REGISTRAR_NAME = "iamina_d1_registrar_v1"
 REGISTRAR_OID = 212992
