@@ -149,9 +149,24 @@ def begin_assertion(token, password, *, origin):
 
 
 def _finish(token, ceremony_id, origin, purpose, registration, assertion, *, after_verified=None):
-    _require(type(ceremony_id) is str and _ID.fullmatch(ceremony_id) is not None)
+    diagnostic = purpose == _ENROLL and native_review_enabled()
+    stage = "D1_WA_ENROLL_FINISH_ARGUMENT"
+    def refused():
+        if diagnostic:
+            try:
+                print(stage, flush=True)
+            except Exception:
+                pass
+    try:
+        _require(type(ceremony_id) is str and _ID.fullmatch(ceremony_id) is not None)
+    except WebAuthnRefused:
+        refused()
+        raise
+    stage = "D1_WA_ENROLL_FINISH_LOCK_OR_SESSION"
 
     def work(user, profile, digest):
+        nonlocal stage
+        stage = "D1_WA_ENROLL_FINISH_CEREMONY_BINDING"
         row = native_manager(D1WebAuthnCeremony).select_for_update().filter(owner_id=user.pk).first()
         _require(row is not None and secrets.compare_digest(row.ceremony_id, ceremony_id)
                  and secrets.compare_digest(row.session_digest, digest)
@@ -159,21 +174,27 @@ def _finish(token, ceremony_id, origin, purpose, registration, assertion, *, aft
                  and row.purpose == purpose)
         # A matching attempt is one-shot, even for a bad signature. Failure
         # before commit rolls back consumption and any credential/counter write.
+        stage = "D1_WA_ENROLL_FINISH_CEREMONY_CONSUME"
         row.delete(using=native_connection().alias)
+        stage = "D1_WA_ENROLL_FINISH_EXPIRED_BEFORE_VERIFY"
         if _now() >= row.expires_at:
             return False
+        stage = "D1_WA_ENROLL_FINISH_CREDENTIAL_LOOKUP"
         credential = _credential(user.pk)
         try:
             if purpose == _ENROLL:
+                stage = "D1_WA_ENROLL_FINISH_BIRTH_AUTHORITY"
                 if native_review_enabled():
                     from core.d1_provision_authority import _birth
                     _birth(user, profile, origin, started=False)
+                stage = "D1_WA_ENROLL_FINISH_EXISTING_OR_CHALLENGE"
                 if credential is not None or row.create_challenge is None:
                     return False
+                stage = "D1_WA_ENROLL_FINISH_VERIFY"
                 binding = verify_enrollment(
                     registration, assertion, create_challenge=bytes(row.create_challenge),
                     proof_challenge=bytes(row.proof_challenge), origin=origin,
-                    user_handle=bytes(row.user_handle))
+                    user_handle=bytes(row.user_handle), diagnostic=diagnostic)
             else:
                 if not _current(credential, profile, origin) or row.create_challenge is not None:
                     return False
@@ -183,11 +204,14 @@ def _finish(token, ceremony_id, origin, purpose, registration, assertion, *, aft
                     assertion, challenge=bytes(row.proof_challenge), binding=_binding(credential))
         except WebAuthnRefused:
             return False
+        stage = "D1_WA_ENROLL_FINISH_EXPIRED_AFTER_VERIFY"
         if _now() >= row.expires_at:
             return False
+        stage = "D1_WA_ENROLL_FINISH_SESSION_RECHECK"
         _configured(origin)
         _require(_session_digest(token, user, profile, origin=origin) == digest)
         if purpose == _ENROLL:
+            stage = "D1_WA_ENROLL_FINISH_CREDENTIAL_INSERT"
             try:
                 # Duplicate credential/handle must not bind to another owner.
                 with transaction.atomic(using=native_connection().alias):
@@ -197,19 +221,25 @@ def _finish(token, ceremony_id, origin, purpose, registration, assertion, *, aft
                         user_handle=binding.user_handle, sign_count=binding.sign_count,
                     )
             except IntegrityError:
+                stage = "D1_WA_ENROLL_FINISH_CREDENTIAL_INTEGRITY"
                 return False
         else:
             credential.sign_count = counter
             credential.save(using=native_connection().alias, update_fields=["sign_count"])
+        stage = "D1_WA_ENROLL_FINISH_POSTCONDITION_OR_COMMIT"
         result = True if after_verified is None else after_verified(
             user, profile, digest, credential, row.ceremony_id)
         _require(_now() < row.expires_at)
         _require(_session_digest(token, user, profile, origin=origin) == digest)
         return result
 
-    result = _run(token, origin, work)
-    _require(result is not False and result is not None)
-    return result
+    try:
+        result = _run(token, origin, work)
+        _require(result is not False and result is not None)
+        return result
+    except WebAuthnRefused:
+        refused()
+        raise
 
 
 def finish_enrollment(token, ceremony_id, registration, assertion, *, origin):

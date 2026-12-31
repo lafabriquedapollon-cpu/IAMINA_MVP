@@ -191,32 +191,45 @@ def verify_assertion(raw, *, challenge, binding):
 
 
 def verify_enrollment(registration, assertion, *, create_challenge, proof_challenge,
-                      origin, user_handle):
+                      origin, user_handle, diagnostic=False):
     """Require no-attestation registration AND a distinct signed assertion."""
+    stage = "D1_WA_ENROLL_VERIFY_SERVER_CHALLENGES"
     try:
         rp = _origin(origin)
         _challenge(create_challenge)
         _challenge(proof_challenge)
         _challenge(user_handle)
         _require(create_challenge != proof_challenge)
+        stage = "D1_WA_ENROLL_VERIFY_REGISTRATION_ENVELOPE"
         obj, cid, response = _credential(registration, create=True)
+        stage = "D1_WA_ENROLL_VERIFY_CLIENT_CHALLENGE"
         _client(response["clientDataJSON"], typ="webauthn.create",
                 origin=origin, challenge=create_challenge)
+        stage = "D1_WA_ENROLL_VERIFY_ATTESTATION_CBOR"
         attestation = _one_cbor(_decode(response["attestationObject"], 8192))
         _require(type(attestation) is dict
                  and set(attestation) == {"fmt", "attStmt", "authData"}
                  and attestation["fmt"] == "none" and attestation["attStmt"] == {})
+        stage = "D1_WA_ENROLL_VERIFY_AUTH_DATA"
         cose = _auth_data(attestation["authData"], create=True, cid=cid)
+        stage = "D1_WA_ENROLL_VERIFY_REGISTRATION_LIBRARY"
         verified = verify_registration_response(
             credential=obj, expected_challenge=create_challenge,
             expected_rp_id=rp, expected_origin=origin, require_user_presence=True,
             require_user_verification=True,
             supported_pub_key_algs=[COSEAlgorithmIdentifier.ECDSA_SHA_256])
+        stage = "D1_WA_ENROLL_VERIFY_REGISTRATION_POSTCONDITION"
         _require(verified.user_verified is True and verified.credential_id == cid
                  and _one_cbor(verified.credential_public_key) == cose)
         binding = CredentialBinding(origin, cid, verified.credential_public_key,
                                     user_handle, verified.sign_count)
+        stage = "D1_WA_ENROLL_VERIFY_ASSERTION"
         counter = _verify_assertion(assertion, challenge=proof_challenge, binding=binding)
         return CredentialBinding(origin, cid, binding.public_key, user_handle, counter)
     except Exception:
+        if diagnostic is True:
+            try:
+                print(stage, flush=True)
+            except Exception:
+                pass
         raise WebAuthnRefused("D1_WEBAUTHN_REFUSED") from None
