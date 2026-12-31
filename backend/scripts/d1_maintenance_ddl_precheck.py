@@ -1,5 +1,5 @@
-"""Direct R6 migration 0032 maintenance draft, source-only.
-Previously committed 0020–0031 remain untouched. No publication or reverse.
+"""Direct R6 migration 0033 dormant ACL/RLS maintenance draft, source-only.
+Previously committed 0020–0032 remain untouched. No publication or reverse.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from pathlib import Path
 import sys
 
 BACKEND = Path(__file__).resolve().parents[1]
-TARGET = '0032_d1_registrar_receipt_update_guard'
-BASELINE = '0031_d1_registration_guard'
+TARGET = '0033_d1_registrar_rate_acl'
+BASELINE = '0032_d1_registrar_receipt_update_guard'
 # Independent non-secret fingerprint from the owner-confirmed Neon compute
 # host and database, matched to the existing Vercel Config values.
 CANONICAL_TARGET_SHA256 = '16c0f47d83b17bbbf2746fd334d7a5b52d3130e904f7e725f8ec290ca81fcd9b'
@@ -33,8 +33,9 @@ ACQUIRED = (
     ('0029_d1_provision_operation', 'c3223d13afbe1d927ed08375949946ce0058aca9'),
     ('0030_d1_product_initial_consumption', 'c1da357f9438fcb59ac4eca68994287e6f273745'),
     ('0031_d1_registration_guard', '2d1c5b071cb58524179d8eb01739304440460b2d'),
+    ('0032_d1_registrar_receipt_update_guard', 'e50ad2dd5a9c796ff8ce6797bd6df5c8398ac925'),
 )
-EXPECTED = (('0032_d1_registrar_receipt_update_guard', 'e50ad2dd5a9c796ff8ce6797bd6df5c8398ac925'),)
+EXPECTED = (('0033_d1_registrar_rate_acl', '67c72337aa170cbbe4b3295d49db2db118bcdc02'),)
 PRODUCT_TABLE = 'core_d1productinitialconsumption'
 ALTERNATE_SETUP_TABLE = 'core_d1productsetupjournal'
 PRODUCT_GUARD = 'core_d1_product_initial_guard'
@@ -47,16 +48,16 @@ PURPOSE_BEFORE = "CHECK ((((create_challenge IS NOT NULL) AND ((purpose)::text =
 PURPOSE_AFTER = "CHECK ((((create_challenge IS NOT NULL) AND ((purpose)::text = 'enroll'::text) AND (length(create_challenge) = 32)) OR ((create_challenge IS NULL) AND ((purpose)::text = ANY ((ARRAY['assert'::character varying, 'reserve'::character varying, 'redeem'::character varying, 'initial'::character varying, 'open'::character varying])::text[])))))"
 
 
-# Fresh owner-approved recovery binding required; never reuse R14 backup.
+# Fresh owner-approved recovery binding required; never reuse R15 backup.
 BACKUP_ATTESTATION = {
     'project': 'square-sun-82359137',
     'parent': 'br-fragrant-frost-b1lbdfzs',
-    'backup': 'br-rapid-sun-b13r14ha',
-    'backup_lsn': '0/364EF90',
-    'observed_parent_lsn': '0/364F138',
-    'backup_created_at': '2026-12-31T08:52:22Z',
-    'checked_at': '2026-12-31T08:52:29.246027Z',
-    'expires_at': '2026-12-31T09:22:29Z',
+    'backup': 'br-crimson-waterfall-b1tezpci',
+    'backup_lsn': '0/3695EE0',
+    'observed_parent_lsn': '0/3695F18',
+    'backup_created_at': '2026-12-31T09:16:45Z',
+    'checked_at': '2026-12-31T09:16:52.980824Z',
+    'expires_at': '2026-12-31T09:46:52Z',
     'role_sha256': '6f198191100386e1f0c093fc1c902c0520c6382059d75fb4743ec1ec75cc7842',
     'target_sha256': '16c0f47d83b17bbbf2746fd334d7a5b52d3130e904f7e725f8ec290ca81fcd9b',
     'no_compute': True,
@@ -66,8 +67,8 @@ BACKUP_ATTESTATION = {
     'recovery_only': True,
     'automatic_restore': False,
     'wal_unattributed': True,
-    'baseline': '0031_d1_registration_guard',
-    'scope': 'R6_0032_ONLY',
+    'baseline': '0032_d1_registrar_receipt_update_guard',
+    'scope': 'R6_0033_ONLY',
 }
 
 STAGE = 'source_identity'
@@ -123,6 +124,7 @@ SOURCE_MANIFEST = (
     ('core/migrations/0030_d1_product_initial_consumption.py', 'c1da357f9438fcb59ac4eca68994287e6f273745'),
     ('core/migrations/0031_d1_registration_guard.py', '2d1c5b071cb58524179d8eb01739304440460b2d'),
     ('core/migrations/0032_d1_registrar_receipt_update_guard.py', 'e50ad2dd5a9c796ff8ce6797bd6df5c8398ac925'),
+    ('core/migrations/0033_d1_registrar_rate_acl.py', '67c72337aa170cbbe4b3295d49db2db118bcdc02'),
     ('core/models/__init__.py', 'eef52c80f19533fb543e319e6633a67105b50e89'),
     ('core/models/ai_consent_receipt.py', 'ad4cf0a5fd6f35b954b7097c7f0e13f40b27e4b6'),
     ('core/models/ai_media_consent.py', 'c959ddfb38adb8c178669a306c314facb5cf54d0'),
@@ -236,6 +238,9 @@ def verify_manifest():
     migration=(BACKEND/'core/migrations/0032_d1_registrar_receipt_update_guard.py').read_bytes()
     require(len(migration)==11451 and hashlib.sha256(migration).hexdigest()==
             '1bfa02dd598406ae6446fa571f26003eb922185d4e00ab2de62665e9309bec16', 'R6_MIGRATION_BYTES_MISMATCH')
+    migration=(BACKEND/'core/migrations/0033_d1_registrar_rate_acl.py').read_bytes()
+    require(len(migration)==22003 and hashlib.sha256(migration).hexdigest()==
+            'a8760d14e3c5642dc285919a712f06af6d74fdd3e360ee6f11b992c5ae29daa5', 'R6_MIGRATION_BYTES_MISMATCH')
 
 
 def registry(db):
@@ -270,17 +275,17 @@ def backup_gate():
             'target_sha256','no_compute','backup_ready','parent_ready',
             'operator_no_use','recovery_only','automatic_restore','wal_unattributed',
             'baseline','scope'}, 'BACKUP_ATTESTATION_REQUIRED')
-    # Fresh historical recovery point after acquired 0031, not a full write freeze.
+    # Fresh historical recovery point after acquired 0032, not a full write freeze.
     # No automatic restore, or equivalence of subsequent WAL, is asserted.
     require(gate['project']=='square-sun-82359137' and
             gate['parent']=='br-fragrant-frost-b1lbdfzs' and
             re.fullmatch(r'br-[a-z0-9-]{8,80}',gate['backup']) and
-            gate['backup'] not in {gate['parent'],'br-wild-snow-b1dydztq','br-rapid-dew-b1n21rg5','br-steep-mouse-b1j0nnkl','br-empty-base-b1zo34m0'} and
+            gate['backup'] not in {gate['parent'],'br-wild-snow-b1dydztq','br-rapid-dew-b1n21rg5','br-steep-mouse-b1j0nnkl','br-empty-base-b1zo34m0','br-rapid-sun-b13r14ha'} and
             re.fullmatch(r'[0-9A-F]{1,8}/[0-9A-F]{1,8}',gate['backup_lsn']) and
             re.fullmatch(r'[0-9A-F]{1,8}/[0-9A-F]{1,8}',gate['observed_parent_lsn']) and
             gate['role_sha256']=='6f198191100386e1f0c093fc1c902c0520c6382059d75fb4743ec1ec75cc7842' and
             gate['target_sha256']==CANONICAL_TARGET_SHA256 and
-            gate['baseline']==BASELINE and gate['scope']=='R6_0032_ONLY' and
+            gate['baseline']==BASELINE and gate['scope']=='R6_0033_ONLY' and
             gate['no_compute'] is True and gate['backup_ready'] is True and
             gate['parent_ready'] is True and gate['operator_no_use'] is True and
             gate['recovery_only'] is True and gate['automatic_restore'] is False and
@@ -290,7 +295,7 @@ def backup_gate():
     expires=datetime.fromisoformat(gate['expires_at'])
     now=datetime.now(timezone.utc)
     require(created.tzinfo is not None and checked.tzinfo is not None and expires.tzinfo is not None and
-            datetime.fromisoformat('2026-12-31T08:44:17+00:00')<=created<=checked<=now<=expires and
+            datetime.fromisoformat('2026-12-31T08:56:32+00:00')<=created<=checked<=now<=expires and
             0<(expires-checked).total_seconds()<=1800,
             'BACKUP_ATTESTATION_EXPIRED')
     return gate
@@ -712,6 +717,7 @@ def main():
             STAGE = 'apply_locks'
             cur.execute('LOCK TABLE public.django_migrations IN SHARE ROW EXCLUSIVE MODE')
             cur.execute('LOCK TABLE public.auth_user, public.core_basepatientprofile, public.core_d1accountbirth, public.core_d1provisionoperation, public.core_d1webauthncredential, public.core_d1vaultinventory, public.core_d1webauthnceremony IN SHARE ROW EXCLUSIVE MODE')
+            cur.execute('LOCK TABLE public.core_authabusebucket IN ACCESS EXCLUSIVE MODE')
             STAGE = 'backup_point'
             gate=backup_gate()
             # Confirm the live primary only. The approved backup is a historical
@@ -832,20 +838,15 @@ def main():
                                       WHERE pg_catalog.left(c.relname::text,pg_catalog.length(prefix.name)+1)=prefix.name||'_')))""",
                         [[ALTERNATE_SETUP_TABLE],[ALTERNATE_SETUP_TABLE]])
             require(not cur.fetchone()[0], 'FUTURE_RELATION_COLLISION')
-            cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p
-                             JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-                            WHERE n.nspname='public' AND p.proname::text=ANY(%s))""", [['core_d1_registrar_receipt_update_guard_v1']])
-            require(not cur.fetchone()[0], 'FUTURE_FUNCTION_COLLISION')
-            cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t
-                             JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
-                             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                            WHERE n.nspname='public' AND t.tgname::text=ANY(%s))""", [['core_d1_registrar_receipt_update_guard_v1']])
-            require(not cur.fetchone()[0], 'FUTURE_TRIGGER_COLLISION')
+            cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='iamina_d1_rate_v1'),
+                                   EXISTS(SELECT 1 FROM pg_catalog.pg_policy
+                                           WHERE polrelid='public.core_authabusebucket'::regclass)""")
+            require(cur.fetchone()==(False,False), 'FUTURE_FUNCTION_COLLISION')
 
         STAGE = 'ledger_metadata'
         from django.db.migrations.executor import MigrationExecutor
         raw_applied=raw_ledger(connection)
-        require(len(raw_applied)==79 and sum(1 for key in raw_applied if key[0]=='core')==31,
+        require(len(raw_applied)==80 and sum(1 for key in raw_applied if key[0]=='core')==32,
                 'BASELINE_LEDGER_COUNT_CHANGED')
         executor=MigrationExecutor(connection)
         loader=executor.loader
@@ -867,8 +868,10 @@ def main():
                               functions+(PRODUCT_GUARD,),triggers+(PRODUCT_GUARD,),product=True)
         verify_ceremony_constraint(connection,product=True)
         verify_product_guard(connection)
-        verify_registrar_guards(connection, installed=False)
-        verify_registrar_dormant(connection, installed=False)
+        verify_registrar_guards(connection, installed=True)
+        verify_registrar_dormant(connection, installed=True)
+        acl_module=import_module('core.migrations.0033_d1_registrar_rate_acl')
+        acl_module.verify_acl_phase(connection,False)
         # Recheck freshness, primary and client observation before first DDL.
         STAGE = 'apply_precommit_gate'
         gate=backup_gate()
@@ -888,8 +891,8 @@ def main():
         STAGE = 'apply_reconciliation'
         expected=raw_applied+Counter({('core',name):1 for name,_ in EXPECTED})
         actual=raw_ledger(connection)
-        require(actual==expected and len(actual)==80 and
-                sum(1 for key in actual if key[0]=='core')==32, 'FINAL_LEDGER_MISMATCH')
+        require(actual==expected and len(actual)==81 and
+                sum(1 for key in actual if key[0]=='core')==33, 'FINAL_LEDGER_MISMATCH')
         final_executor=MigrationExecutor(connection)
         final_loader=final_executor.loader
         require(not final_loader.replacements and set(actual)==set(final_loader.applied_migrations) and
@@ -904,7 +907,7 @@ def main():
         verify_ceremony_constraint(connection,product=True)
         verify_product_guard(connection)
         verify_registrar_guards(connection, installed=True)
-        verify_registrar_dormant(connection, installed=True)
+        acl_module.verify_acl_phase(connection,True)
         STAGE = 'apply_recheck'
         with connection.cursor() as cur:
             cur.execute('SHOW transaction_read_only')
@@ -932,7 +935,7 @@ def main():
     STAGE = 'connection_close'
     connection.close()
     STAGE = 'result_report'
-    print('D1_CERTIFIED_APPLY_COMMITTED count=1 target=0032 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false')
+    print('D1_CERTIFIED_APPLY_COMMITTED count=1 target=0033 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false')
     print('D1_MAINTENANCE_CONTEXT no_web=true no_product_secret=true tls_verified=true initial_ca=verified_mozilla')
     print('D1_DEPENDENCY_VERSIONS django=' + importlib.metadata.version('Django') + ' psycopg2_binary=' + importlib.metadata.version('psycopg2-binary'))
     print('D1_CLIENT_ACTIVITY_SAMPLES count=3 other_clients_seen=' + ('true' if any(client_samples) else 'false'))

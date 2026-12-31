@@ -7,9 +7,9 @@ import subprocess
 import sys
 
 BACKEND = Path(__file__).resolve().parents[1]
-CHILD_SHA256 = '1b0524f026f186f8b810ca58387133c6401bde3bbb54cc971fd477dc34b8f0d9'
+CHILD_SHA256 = '5b8cfc12e7a436cd15bdcaefe7de16ce0fe1a0a82c5adfffd4acd933821eccd2'
 SUCCESS = (
-    'D1_CERTIFIED_APPLY_COMMITTED count=1 target=0032 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false',
+    'D1_CERTIFIED_APPLY_COMMITTED count=1 target=0033 atomic=true recovery_backup=true exact_ledger=true schema_verified=true residual_plan=0 publication=false',
     'D1_MAINTENANCE_CONTEXT no_web=true no_product_secret=true tls_verified=true initial_ca=verified_mozilla',
     'D1_DEPENDENCY_VERSIONS django=6.1.4 psycopg2_binary=2.9.13',
 )
@@ -184,7 +184,7 @@ def run():
         return
     for status in lines:
         print(status)
-    print('D1_CERTIFIED_APPLY_MATCH count=1 target=0032 atomic=true publication=false no_retry=true')
+    print('D1_CERTIFIED_APPLY_MATCH count=1 target=0033 atomic=true publication=false no_retry=true')
 
 if __name__ == '__main__':
     try:
