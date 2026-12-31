@@ -150,7 +150,7 @@ def _prepare(connection):
         direct = host.replace("-pooler.c-", ".c-", 1)
         _require(direct.count(".c-") == 1 and "-pooler" not in direct
                  and host in {direct, direct.replace(".c-", "-pooler.c-", 1)}
-                 and hashlib.sha256((direct + "\\n" + params.get("dbname", "")).encode()).hexdigest()
+                 and hashlib.sha256((direct + "\n" + params.get("dbname", "")).encode()).hexdigest()
                      == CANONICAL_TARGET_SHA256
                  and params.get("dbname") == "neondb" and params.get("user") == REGISTRAR_NAME
                  and params.get("port") == "5432" and params.get("sslmode") == "verify-full"
