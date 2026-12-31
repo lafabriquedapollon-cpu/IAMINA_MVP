@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/mobile_page_header.dart';
@@ -13,6 +14,7 @@ import '../../data/drift/patient_treatment_declaration_store.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/auth_service.dart';
 import '../../services/country_choices.dart';
+import '../../services/d1_first_onboarding_profile_contract.dart';
 import '../../services/locale_preference_service.dart';
 import '../../services/sync_service.dart';
 import '../profile/medical_treatment_declaration_v1.dart';
@@ -31,13 +33,40 @@ String _preferencesCopy(
   };
 }
 
+/// Presentation callback only. The real admitted host is responsible for
+/// same-session provenance, absence, durable commit and retirement checks.
+/// This form never acquires a lease or asserts that an account has no profile.
+typedef D1FirstOnboardingFormSubmit = Future<void> Function(
+  D1FirstOnboardingInput input, {
+  required String operationId,
+});
+
+final class D1FirstOnboardingFormCallbacks {
+  const D1FirstOnboardingFormCallbacks({
+    required this.submit,
+    required this.onCommitted,
+    required this.onUnconfirmed,
+  });
+
+  final D1FirstOnboardingFormSubmit submit;
+  final VoidCallback onCommitted;
+  final VoidCallback onUnconfirmed;
+}
+
 class OnboardingChatScreen extends StatefulWidget {
   final bool preferencesOnly;
+  final D1FirstOnboardingFormCallbacks? firstUseCallbacks;
 
   const OnboardingChatScreen({
     super.key,
     this.preferencesOnly = false,
-  });
+  }) : firstUseCallbacks = null;
+
+  const OnboardingChatScreen.d1FirstUse({
+    super.key,
+    required D1FirstOnboardingFormCallbacks callbacks,
+  }) : preferencesOnly = false,
+       firstUseCallbacks = callbacks;
 
   @override
   State<OnboardingChatScreen> createState() => _OnboardingChatScreenState();
@@ -56,6 +85,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   // Existing preferences are read unchanged in preferencesOnly.
   String? _unit;
   bool _saving = false;
+  bool _retiredForm = false;
   bool _preferencesInitialized = false;
   bool _countrySuggestionRequested = false;
   bool _countryTouched = false;
@@ -68,11 +98,31 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   final GlobalKey _treatmentStepKey = GlobalKey(debugLabel: 'onboarding-treatment');
   final GlobalKey _unitStepKey = GlobalKey(debugLabel: 'onboarding-unit');
 
-  AppLocalizations get l10n => AppLocalizations.of(context)!;
+  // Resolve localized form copy from the active subtree, including D1 preview.
+
+  @override
+  void didUpdateWidget(covariant OnboardingChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A D1 form belongs to exactly one presentation lifetime. A different
+    // callback/mode requires a newly keyed empty form, never field reuse.
+    if (!identical(oldWidget.firstUseCallbacks, widget.firstUseCallbacks)) {
+      _retiredForm = true;
+      _language = null;
+      _country = null;
+      _diabetesType = null;
+      _treatment = null;
+      _declaredTreatments = D7TreatmentDeclaration.later();
+      _treatmentTouched = false;
+      _unit = null;
+      _countrySuggestedByIp = false;
+      _saving = true;
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_retiredForm || widget.firstUseCallbacks != null) return;
     if (widget.preferencesOnly && !_preferencesInitialized) {
       final localeService = context.read<LocalePreferenceService>();
       final profile = context.read<PatientProfileData?>();
@@ -91,7 +141,10 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
 
   Future<void> _suggestCountryFromIp() async {
     final code = await context.read<LocalePreferenceService>().suggestCountryFromIp();
-    if (!mounted || _countryTouched || _country != null) return;
+    if (!mounted || _retiredForm || widget.firstUseCallbacks != null ||
+        _countryTouched || _country != null) {
+      return;
+    }
     final choice = countryByCode(code);
     if (choice == null) return;
     setState(() {
@@ -101,6 +154,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   }
 
   void _selectCountry(String country) {
+    if (!mounted || _retiredForm) return;
     setState(() {
       _country = country;
       _countryTouched = true;
@@ -110,6 +164,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   }
 
   void _confirmSuggestedCountry() {
+    if (!mounted || _retiredForm) return;
     if (_country == null || !_countrySuggestedByIp) return;
     setState(() {
       _countryTouched = true;
@@ -119,6 +174,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   }
 
   void _clearCountry() {
+    if (!mounted || _retiredForm) return;
     if (_country == null && _countryTouched) return;
     setState(() {
       _country = null;
@@ -128,6 +184,13 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   }
 
   void _selectLanguage(String value) {
+    if (!mounted || _retiredForm) return;
+    // The D1 form previews language in memory, without device persistence.
+    if (widget.firstUseCallbacks != null) {
+      setState(() => _language = value);
+      _revealStep(_countryStepKey);
+      return;
+    }
     // W01 #1128: show the following question without waiting for Web storage.
     setState(() => _language = value);
     unawaited(
@@ -146,17 +209,19 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
   }
 
   void _selectDiabetesType(String value) {
+    if (!mounted || _retiredForm) return;
     setState(() => _diabetesType = value);
     _revealStep(_treatmentStepKey);
   }
 
   void _revealStep(GlobalKey stepKey) {
+    if (!mounted || _retiredForm) return;
     // Desktop already shows the full form; forcing an alignment would clip
     // the intro at 1280x900 (verified BEFORE/AFTER Chrome #40793238189).
     if (MediaQuery.sizeOf(context).width >= 900) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = stepKey.currentContext;
-      if (!mounted || target == null) return;
+      if (!mounted || _retiredForm || target == null) return;
       final reduceMotion = MediaQuery.of(context).disableAnimations;
       unawaited(Scrollable.ensureVisible(
         target,
@@ -169,11 +234,61 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
     });
   }
 
+  // One confirmed form submission. The host must bind it to its actual
+  // admitted session. No local absence, DB, locale persistence or grant.
+  Future<void> _finishD1(D1FirstOnboardingFormCallbacks callbacks) async {
+    if (!mounted || _retiredForm || _saving ||
+        !identical(widget.firstUseCallbacks, callbacks)) {
+      return;
+    }
+    final D1FirstOnboardingInput input;
+    try {
+      input = D1FirstOnboardingInput.fromForm(
+        preferencesOnly: false,
+        language: _language,
+        countryCode: _country,
+        countryStillSuggestedByIp: _countrySuggestedByIp,
+        diabetesType: _diabetesType,
+        legacyTreatment: _treatment,
+        unit: _unit,
+        touchedTreatmentDeclaration:
+            _treatmentTouched ? _declaredTreatments : null,
+      );
+    } on FormatException {
+      return;
+    }
+    final operationId = const Uuid().v4();
+    // Keep the form closed after the first submission; the admitted host
+    // handles an uncertain outcome and must never silently replay it.
+    setState(() => _saving = true);
+    try {
+      await callbacks.submit(input, operationId: operationId);
+    } catch (_) {
+      if (mounted && !_retiredForm &&
+          identical(widget.firstUseCallbacks, callbacks)) {
+        callbacks.onUnconfirmed();
+      }
+      return;
+    }
+    if (mounted && !_retiredForm &&
+        identical(widget.firstUseCallbacks, callbacks)) {
+      callbacks.onCommitted();
+    }
+  }
+
   Future<void> _finish() async {
+    if (!mounted || _retiredForm) return;
     if (_language == null ||
         _country == null ||
         _countrySuggestedByIp ||
-        (!widget.preferencesOnly && _unit == null)) return;
+        (!widget.preferencesOnly && _unit == null)) {
+      return;
+    }
+    final firstUse = widget.firstUseCallbacks;
+    if (firstUse != null) {
+      await _finishD1(firstUse);
+      return;
+    }
     setState(() => _saving = true);
 
     try {
@@ -186,7 +301,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
           )
           .timeout(_persistenceTimeout);
 
-      if (!mounted) return;
+      if (!mounted || _retiredForm) return;
       if (widget.preferencesOnly) {
         final router = GoRouter.of(context);
         if (router.canPop()) {
@@ -222,6 +337,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
       // explicit. Once the patient has saved this real profile, recover only
       // a server-explicit declaration and only if the patient made no new
       // treatment choice on this device.
+      if (_retiredForm) return;
       if (!_treatmentTouched && mounted &&
           db.patientVaultScope?.nativeDjangoUserId != null &&
           context.read<AuthService>().hasRemoteApiCredential) {
@@ -239,12 +355,13 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
         ).timeout(_persistenceTimeout);
         // Keep any offline choice in the patient vault. The native upload
         // uses conditional CAS and generation-scoped ACK, never legacy PATCH.
-        if (mounted && db.patientVaultScope?.nativeDjangoUserId != null &&
+        if (mounted && !_retiredForm &&
+            db.patientVaultScope?.nativeDjangoUserId != null &&
             context.read<AuthService>().hasRemoteApiCredential) {
           final mirrored = await context.read<SyncService>()
               .sendPendingTreatmentDeclaration()
               .timeout(_persistenceTimeout, onTimeout: () => false);
-          if (!mirrored && mounted) {
+          if (!mirrored && mounted && !_retiredForm) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
               content: Text(_preferencesCopy(context,
                 fr: 'Traitements enregistrés localement. Synchronisation non confirmée.',
@@ -256,7 +373,7 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
         }
       }
 
-      if (mounted) context.go('/dashboard');
+      if (mounted && !_retiredForm) context.go('/dashboard');
     } on TimeoutException catch (error, stackTrace) {
       developer.log(
         'Onboarding local persistence timed out.',
@@ -278,6 +395,27 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_retiredForm) return const SizedBox.shrink();
+    if (widget.firstUseCallbacks == null) return _buildForm(context);
+    return Localizations.override(
+      context: context,
+      locale: _language == null
+          ? Localizations.localeOf(context)
+          : Locale(_language!),
+      child: Builder(
+        builder: (context) => ExcludeFocus(
+          excluding: _saving,
+          child: AbsorbPointer(
+            absorbing: _saving,
+            child: _buildForm(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final preferenceSteps = <Widget>[
       _Question(
         title: l10n.onboardingChooseLanguage,
@@ -411,10 +549,13 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
                 MedicalTreatmentMultiSelector(
                   diabetesType: _diabetesType,
                   value: _declaredTreatments,
-                  onChanged: (value) => setState(() {
-                    _declaredTreatments = value;
-                    _treatmentTouched = true;
-                  }),
+                  onChanged: (value) {
+                    if (!mounted || _retiredForm) return;
+                    setState(() {
+                      _declaredTreatments = value;
+                      _treatmentTouched = true;
+                    });
+                  },
                 ),
                 const SizedBox(height: 8),
                 // Multi-choice is patient-driven: never jump after one chip.
@@ -442,12 +583,18 @@ class _OnboardingChatScreenState extends State<OnboardingChatScreen> {
             _Choice(
               label: l10n.onboardingUnitMg,
               selected: _unit == 'mg/dL',
-              onTap: () => setState(() => _unit = 'mg/dL'),
+              onTap: () {
+                if (!mounted || _retiredForm) return;
+                setState(() => _unit = 'mg/dL');
+              },
             ),
             _Choice(
               label: l10n.onboardingUnitMmol,
               selected: _unit == 'mmol/L',
-              onTap: () => setState(() => _unit = 'mmol/L'),
+              onTap: () {
+                if (!mounted || _retiredForm) return;
+                setState(() => _unit = 'mmol/L');
+              },
             ),
             if (_unit == null)
               SizedBox(

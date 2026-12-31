@@ -19,6 +19,8 @@ import 'services/auth_service.dart';
 import 'services/d1_cutover_policy.dart';
 import 'services/d1_synthetic_entry_stub.dart'
     if (dart.library.js_interop) 'services/d1_synthetic_entry_web.dart';
+import 'services/d1_product_release_host_stub.dart'
+    if (dart.library.js_interop) 'services/d1_product_release_host_web.dart';
 import 'services/firebase_migration_policy.dart';
 import 'services/medical_vault_protected_state.dart';
 import 'services/locale_preference_service.dart';
@@ -47,7 +49,7 @@ Future<void> main() async {
 
   // The cutover build must not initialize credentials, legacy probes, or
   // patient providers. D2 remains available as a separate synthetic build.
-  if (kD1CutoverCandidate || kD1SyntheticEntryCandidate ||
+  if (kD1ProtectedRegistrationReviewEnabled || kD1ProductReleaseCandidate || kD1CutoverCandidate || kD1SyntheticEntryCandidate ||
       const bool.fromEnvironment('IAMINA_D2_GUEST_CANDIDATE', defaultValue: false)) {
     runApp(MaterialApp(
       title: 'IAmina',
@@ -59,11 +61,14 @@ Future<void> main() async {
       // Do not persist a bearer or enroll an account outside the normal
       // protected-state/app-lock/vault admission path. Widget tests inject
       // synthetic authentication; real admission must be integrated separately.
-      home: const D2GuestEntry(),
+      home: createD1ProductReleaseHost() ??
+          (kD1ProtectedRegistrationReviewEnabled
+            ? const Scaffold(body: Center(child: Text('Review indisponible. Aucun accès ouvert.')))
+            : const D2GuestEntry()),
     ));
     // An extra explicit compile-time gate only enables the loopback test
     // composition. No missing flag or failed bootstrap can reach legacy main.
-    if (kD1CutoverCandidate && kD1SyntheticEntryCandidate && !kFirebaseMigrationEnabled) {
+    if (kD1CutoverCandidate && kD1SyntheticEntryCandidate && !kD1ProductReleaseCandidate && !kFirebaseMigrationEnabled) {
       registerD1SyntheticEntry();
     }
     return;

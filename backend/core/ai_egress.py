@@ -19,6 +19,7 @@ from functools import wraps
 from types import MappingProxyType
 from typing import Callable, Iterator, get_type_hints
 
+from django.conf import settings
 from django.utils import timezone
 
 from core.consent_notice import profile_has_current_consent
@@ -187,6 +188,8 @@ def grant_media_consent(
     modality: str,
 ) -> AIMediaConsentGrant:
     """Create or reactivate one explicit purpose/modality media grant."""
+    if getattr(settings,"D1_RIGHTS_PROTECTED_REVIEW",False) is True:
+        raise AIEgressDenied("Media grant deferred in protected rights Review")
     if not isinstance(patient_id, int) or patient_id <= 0:
         raise AIEgressDenied("A valid patient id is required for media consent")
     _validate_raw_media_grant(purpose, modality)
@@ -203,6 +206,8 @@ def grant_media_consent(
 
 def revoke_media_consent(patient_id: int, purpose: str, modality: str) -> bool:
     """Revoke one grant; return False when no active grant existed."""
+    if getattr(settings,"D1_RIGHTS_PROTECTED_REVIEW",False) is True:
+        raise AIEgressDenied("Media revoke deferred in protected rights Review")
     if not isinstance(patient_id, int) or patient_id <= 0:
         raise AIEgressDenied("A valid patient id is required for media consent")
     _validate_raw_media_grant(purpose, modality)

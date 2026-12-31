@@ -1,5 +1,5 @@
 {
-  "buildCommand": "bash vercel_build.sh",
+  "buildCommand": "IAMINA_D1_REGISTRATION_REVIEW_ENABLED=1 IAMINA_D1_PROTECTED_NATIVE_CONTINUATION_ENABLED=1 bash vercel_build.sh",
   "outputDirectory": "build/web",
   "git": {
     "deploymentEnabled": false

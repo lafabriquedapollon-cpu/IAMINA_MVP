@@ -130,12 +130,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   try {
                     final auth = context.read<AuthService>();
                     await auth.registerWithEmail(email, password);
-                    if (mounted) context.go('/onboarding');
+                    if (mounted && !kD1ProtectedRegistrationReviewEnabled) context.go('/onboarding');
                   } catch (error) {
                     if (mounted) {
                       final isArabic =
                           Localizations.localeOf(context).languageCode == 'ar';
                       final message = switch (error) {
+                        RegistrationCreatedPasskeyPending() => isArabic
+                          ? 'تم إنشاء الحساب. التسجيل بمفتاح المرور غير متاح هنا بعد؛ لم يُفتح أي وصول. لا تنشئ الحساب مرة أخرى.'
+                          : 'Compte créé. L’enrôlement par passkey reste indisponible ici : aucun accès n’est ouvert. Ne recréez pas le compte.',
                         RegistrationFailure(
                           code: RegistrationFailureCode.weakPassword,
                         ) =>
@@ -145,9 +148,40 @@ class _LoginScreenState extends State<LoginScreen> {
                         RegistrationFailure(
                           code: RegistrationFailureCode.accountExists,
                         ) =>
-                          isArabic
+                          kD1ProtectedRegistrationReviewEnabled
+                            ? (isArabic
+                              ? 'الحساب موجود بالفعل. لا تنشئه مرة أخرى؛ تسجيل الدخول والاستعادة غير متاحين هنا.'
+                              : 'Un compte existe déjà. Ne le recréez pas : la connexion et la récupération restent indisponibles ici.')
+                            : (isArabic
                               ? 'يوجد حساب بالفعل بهذا البريد الإلكتروني. سجّل الدخول أو استخدم «نسيت كلمة المرور».'
-                              : 'Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez « Mot de passe oublié ».',
+                              : 'Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez « Mot de passe oublié ».'),
+                        RegistrationFailure(
+                          code: RegistrationFailureCode.outcomeUnverified,
+                        ) =>
+                          kD1ProtectedRegistrationReviewEnabled
+                            ? (isArabic
+                              ? 'لم يتم تأكيد نتيجة التسجيل. لا تنشئ الحساب مرة أخرى؛ تسجيل الدخول والاستعادة غير متاحين هنا.'
+                              : 'Résultat de l’inscription non confirmé. Ne recréez pas le compte : la connexion et la récupération restent indisponibles ici.')
+                            : (isArabic
+                              ? 'لم يتم تأكيد نتيجة التسجيل. لا تنشئ الحساب مرة أخرى: سجّل الدخول أو استخدم «نسيت كلمة المرور».'
+                              : 'Résultat de l’inscription non confirmé. Ne recréez pas le compte : connectez-vous ou utilisez « Mot de passe oublié ».'),
+                        RegistrationFailure(
+                          code: RegistrationFailureCode.inputRefused,
+                        ) =>
+                          isArabic
+                              ? 'تم رفض التسجيل: تحقق من البريد الإلكتروني وكلمة المرور.'
+                              : 'Inscription refusée : vérifiez l’adresse e-mail et le mot de passe.',
+                        RegistrationFailure(
+                          code: RegistrationFailureCode.phaseUnavailable,
+                        ) => isArabic
+                          ? 'التسجيل غير متاح في هذه المرحلة. حدّث الصفحة؛ لا تُعد إنشاء الحساب.'
+                          : 'Inscription indisponible dans cette phase. Actualisez la page : ne recréez pas le compte.',
+                        RegistrationFailure(
+                          code: RegistrationFailureCode.rateLimited,
+                        ) =>
+                          isArabic
+                              ? 'طلبات كثيرة. انتظر قبل المتابعة.'
+                              : 'Trop de demandes. Attendez avant de poursuivre.',
                         _ => l10n.accountCreationFailed,
                       };
                       setState(() => _error = message);
@@ -166,6 +200,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleLogin({bool isDemo = false}) async {
+    if (kD1ProtectedRegistrationReviewEnabled) return;
     setState(() { _isLoading = true; _error = null; });
     final auth = context.read<AuthService>();
     final db = context.read<AppDatabase>();
@@ -383,7 +418,7 @@ class _LoginCard extends StatelessWidget {
             onSubmit: (_) => onSubmit(),
           ),
           const SizedBox(height: 4),
-          if (!syntheticLoginOnly) Align(
+          if (!syntheticLoginOnly && !kD1ProtectedRegistrationReviewEnabled) Align(
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
               onPressed: onForgotPassword,
@@ -404,13 +439,14 @@ class _LoginCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 12),
-          _PrimaryLoginButton(isLoading: isLoading, label: l10n.signIn, onTap: () => onSubmit()),
-          if (!syntheticLoginOnly) ...[
+          if (!kD1ProtectedRegistrationReviewEnabled) _PrimaryLoginButton(isLoading: isLoading, label: l10n.signIn, onTap: () => onSubmit()),
+          if (!syntheticLoginOnly && !kD1ProtectedRegistrationReviewEnabled) ...[
             const SizedBox(height: 16),
             _DemoButton(isLoading: isLoading, onTap: onDemo),
             const SizedBox(height: 14),
-            _SignupRow(isLoading: isLoading, onTap: onSignup),
           ],
+          if (!syntheticLoginOnly || kD1ProtectedRegistrationReviewEnabled)
+            _SignupRow(isLoading: isLoading, onTap: onSignup),
         ],
       ),
     );

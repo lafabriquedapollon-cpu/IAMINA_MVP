@@ -149,3 +149,32 @@ if _vercel_url:
         ALLOWED_HOSTS.append(_vercel_url)  # noqa: F405
 
 # The stable production alias remains explicit through ALLOWED_HOSTS env.
+
+# Exact protected Review registration is separately dormant. No aliases are
+# constructed, no DSN is read and no HTTP transport is enabled by default.
+from core.d1_registration_configuration import configure as _configure_d1_registration
+
+_d1_registration = _configure_d1_registration()
+D1_REGISTRATION_HTTP_ENABLED = bool(_d1_registration)
+D1_NATIVE_REVIEW_ENABLED = False
+if D1_REGISTRATION_HTTP_ENABLED:
+    D1_NATIVE_REVIEW_ENABLED = _d1_registration["native_enabled"]
+    if D1_NATIVE_REVIEW_ENABLED:
+        IAMINA_D1_WEBAUTHN_HTTP_ENABLED = True
+        IAMINA_D1_PRODUCT_INITIAL_ENABLED = True
+        IAMINA_D1_PRODUCT_HTTP_ENABLED = True
+    DATABASES.update(_d1_registration["databases"])
+    D1_REGISTRATION_BACKEND_HOST = _d1_registration["host"]
+    D1_REGISTRATION_DIRECT_HOST = _d1_registration["direct"]
+    D1_REGISTRATION_CA_PATH = _d1_registration["ca"]
+    D1_REGISTRATION_RELAY = _d1_registration["relay"]
+    if D1_REGISTRATION_BACKEND_HOST not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(D1_REGISTRATION_BACKEND_HOST)
+    CSRF_COOKIE_NAME = "csrftoken"
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_HTTPONLY = True
+    CSRF_COOKIE_SAMESITE = "Strict"
+    CSRF_COOKIE_PATH = "/"
+    CSRF_COOKIE_DOMAIN = None
+    CSRF_USE_SESSIONS = False
+    del _d1_registration

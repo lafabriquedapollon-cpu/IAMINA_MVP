@@ -5,6 +5,8 @@ import 'dart:js_interop';
 import 'dart:convert';
 import 'app_lock_authenticator.dart';
 import 'd1_prf_possession.dart';
+import 'd1_journal_runtime_contract.dart';
+import 'd1_product_journal_response.dart';
 
 @JS('iaminaD1PrfBridge.acquire')
 external JSPromise<JSObject> _acquire(JSString credential, JSNumber owner,
@@ -22,6 +24,18 @@ external JSPromise<JSBoolean> _verifyLease(JSObject token);
 external JSPromise<JSString> _readEvidence(JSObject token, JSString uuid);
 @JS('iaminaD1PrfBridge.retireLease')
 external JSPromise<JSBoolean> _retireLease(JSObject token);
+@JS('iaminaD1PrfBridge.readJournalEntry')
+external JSPromise<JSString> _readProductJournalEntry(JSObject token, JSString uuid);
+@JS('iaminaD1PrfBridge.readJournalMeasures')
+external JSPromise<JSString> _readProductJournalMeasures(JSObject token, JSString query);
+@JS('iaminaD1PrfBridge.createJournalEntry')
+external JSPromise<JSString> _createProductJournalEntry(JSObject token, JSString command);
+@JS('iaminaD1PrfBridge.createFirstUseProfile')
+external JSPromise<JSString> _createProductFirstUseProfile(JSObject token, JSString command);
+@JS('iaminaD1PrfBridge.readFirstUseRoutingObservation')
+external JSPromise<JSString> _readFirstUseRoutingObservation(JSObject token);
+@JS('iaminaD1PrfBridge.waitRevocation')
+external JSPromise<JSBoolean> _waitProductRevocation(JSObject token);
 
 final class D1WebPrfAcquirer implements D1PrfAcquirer {
   const D1WebPrfAcquirer();
@@ -49,6 +63,47 @@ final class D1WebPrfAcquirer implements D1PrfAcquirer {
       return lease;
     } catch (_) {
       if (lease != null) await lease.retire();
+      throw const AppLockException('vault_prf_possession_refused');
+    }
+  }
+
+  // This method is only used by the product-specific runtime backend.
+  // Failed acquisition never becomes permission to retry or initialize.
+  Future<D1WebPrfLease> openBoundProductLease(D1PrfPossession possession, {
+    required int owner, required int epoch, required int generation,
+    required String acquisitionId, required bool Function() isPending,
+    required bool Function() isSessionCurrent,
+  }) async {
+    if (possession is! _WebPossession) {
+      throw const AppLockException('vault_prf_possession_refused');
+    }
+    D1WebPrfLease? lease;
+    try {
+      if (!possession.isLive || !isPending()) {
+        throw const AppLockException('vault_prf_possession_refused');
+      }
+      final identity = jsonEncode({'owner':owner,'epoch':epoch,
+        'generation':generation,'acquisitionId':acquisitionId});
+      final token = await _openLease(possession._token, identity.toJS,
+          (() => isPending().toJS).toJS,
+          (() => isSessionCurrent().toJS).toJS).toDart;
+      lease = D1WebPrfLease._(token);
+      if (!isPending() || !possession.isLive) {
+        throw const AppLockException('vault_prf_possession_refused');
+      }
+      return lease;
+    } catch (error) {
+      possession.revoke();
+      try {
+        if (lease != null) {
+          await lease.retireProduct();
+        } else if (!(await _waitProductRevocation(possession._token).toDart).toDart) {
+          throw const D1JournalRetirementUnconfirmed();
+        }
+      } catch (_) {
+        throw const D1JournalRetirementUnconfirmed();
+      }
+      if (error is D1JournalRetirementUnconfirmed) rethrow;
       throw const AppLockException('vault_prf_possession_refused');
     }
   }
@@ -125,6 +180,43 @@ final class D1WebPrfLease {
       return result;
     } catch (_) {
       throw const AppLockException('vault_prf_possession_refused');
+    }
+  }
+
+  Future<Object?> _productResult(Future<JSString> Function() work) async {
+    if (_retired) throw const AppLockException('vault_prf_possession_refused');
+    final wire = (await work()).toDart;
+    final result = decodeD1ProductJournalResponse(wire);
+    if (_retired) throw const AppLockException('vault_prf_possession_refused');
+    return result;
+  }
+
+  Future<Object?> readProductEvidence(String uuid) =>
+      _productResult(() => _readEvidence(_token, uuid.toJS).toDart);
+
+  Future<Object?> readProductJournalEntry(String uuid) =>
+      _productResult(() => _readProductJournalEntry(_token, uuid.toJS).toDart);
+
+  Future<Object?> readProductJournalMeasures(String query) =>
+      _productResult(() => _readProductJournalMeasures(_token, query.toJS).toDart);
+
+  Future<Object?> createProductJournalEntry(String command) =>
+      _productResult(() => _createProductJournalEntry(_token, command.toJS).toDart);
+
+  Future<Object?> createProductFirstUseProfile(String command) =>
+      _productResult(() => _createProductFirstUseProfile(_token, command.toJS).toDart);
+
+  Future<Object?> readFirstUseRoutingObservation() =>
+      _productResult(() => _readFirstUseRoutingObservation(_token).toDart);
+
+  Future<void> retireProduct() async {
+    _retired = true;
+    try {
+      if (!(await _retireLease(_token).toDart).toDart) {
+        throw const D1JournalRetirementUnconfirmed();
+      }
+    } catch (_) {
+      throw const D1JournalRetirementUnconfirmed();
     }
   }
 

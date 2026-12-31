@@ -10,6 +10,7 @@ GET    /api/v1/account/consent — consent status
 import logging
 
 import firebase_admin.auth
+from django.conf import settings
 from django.contrib.auth import logout
 from django.db import transaction
 from django.utils import timezone
@@ -86,6 +87,8 @@ def get_consent_status(request):
 @router.post("/account/consent", response=ConsentStatusSchema)
 def give_consent(request, data: ConsentGrantSchema):
     """Bind explicit AI consent to the exact rendered notice the patient accepted."""
+    if getattr(settings, "D1_RIGHTS_PROTECTED_REVIEW", False) is True:
+        raise HttpError(503, "Consent grant deferred in protected rights Review.")
     try:
         claim = validate_notice_claim(
             version=data.notice_version,
@@ -149,6 +152,8 @@ def give_consent(request, data: ConsentGrantSchema):
 @router.delete("/account/consent", response=ConsentStatusSchema)
 def withdraw_consent(request):
     """Withdraw AI processing consent and every grant derived from that epoch."""
+    if getattr(settings, "D1_RIGHTS_PROTECTED_REVIEW", False) is True:
+        raise HttpError(503, "Consent withdrawal is unavailable in protected Review pending verified atomic receipts.")
     now = timezone.now()
     try:
         with transaction.atomic():
@@ -193,6 +198,8 @@ def delete_account(request, data: DeleteConfirmSchema):
     """Delete the authenticated patient's account and associated patient data."""
     if data.confirm != "DELETE MY ACCOUNT":
         raise HttpError(400, "Confirmation string mismatch. Send: DELETE MY ACCOUNT")
+    if getattr(settings, "D1_RIGHTS_PROTECTED_REVIEW", False) is True:
+        raise HttpError(503, "Account erasure is unavailable in protected Review pending verified rights operation.")
 
     user = request.user
     patient_id = user.id

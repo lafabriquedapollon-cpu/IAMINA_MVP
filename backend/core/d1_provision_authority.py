@@ -16,6 +16,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection
 
+from core.d1_native_review_db import native_connection, native_manager, native_review_enabled
 from core.d1_session_proof import _now
 from core.d1_webauthn_identity import _begin, _finish, _require
 from core.d1_webauthn_verifier import WebAuthnRefused, _cose, _one_cbor
@@ -44,7 +45,7 @@ def _digest(credential):
 
 
 def _birth(user, profile, origin, *, started):
-    with connection.cursor() as cursor:
+    with native_connection().cursor() as cursor:
         cursor.execute("""
             SELECT count(*) FROM pg_catalog.pg_trigger
              WHERE NOT tgisinternal AND tgenabled IN ('O', 'A')
@@ -60,11 +61,14 @@ def _birth(user, profile, origin, *, started):
               D1VaultInventory._meta.db_table, D1AccountBirth._meta.db_table,
               D1ProvisionOperation._meta.db_table])
         _require(cursor.fetchone()[0] == 7)
-    receipt = D1AccountBirth.objects.select_for_update().filter(owner_id=user.pk).first()
+    rows = native_manager(D1AccountBirth).select_for_update().filter(owner_id=user.pk)
+    if native_review_enabled():
+        rows = rows.only("id", "owner_id", "profile_anchor", "origin", "birth_nonce", "held", "provision_started")
+    receipt = rows.first()
     _require(receipt is not None and not receipt.held
              and receipt.profile_anchor == profile.pk and receipt.origin == origin
              and receipt.provision_started is started
-             and not D1VaultInventory.objects.filter(owner_id=user.pk).exists())
+             and not native_manager(D1VaultInventory).filter(owner_id=user.pk).exists())
     return receipt
 
 

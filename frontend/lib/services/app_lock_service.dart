@@ -8,6 +8,7 @@ import 'app_lock_authenticator.dart';
 import 'app_lock_authenticator_factory.dart';
 import 'auth_service.dart';
 import 'd1_prf_possession.dart';
+import 'd1_product_credential_store.dart';
 
 typedef ProtectedLocalStateProbe = Future<bool> Function();
 
@@ -93,7 +94,9 @@ final class D1VaultAdmissionGuard {
 
   bool activate(int owner, int epoch) {
     if (!checkPending(owner, epoch) ||
-        (_proof._possession != null && !_possessionTaken)) return false;
+        (_proof._possession != null && !_possessionTaken)) {
+      return false;
+    }
     _active = true;
     return true;
   }
@@ -144,6 +147,7 @@ class AppLockService extends ChangeNotifier {
   final FlutterSecureStorage _storage;
   final AppLockAuthenticator _authenticator;
   final D1PrfAcquirer? _d1PrfAcquirer;
+  final D1ProductCredentialStore? _d1ProductCredentials;
   final AuthService? _authService;
   final ProtectedLocalStateProbe? _protectedLocalStateProbe;
   final DateTime Function() _now;
@@ -173,6 +177,7 @@ class AppLockService extends ChangeNotifier {
     AppLockAuthenticator? authenticator,
     // Isolated composition only. Not a preference, not installed by main.
     D1PrfAcquirer? d1PrfAcquirer,
+    D1ProductCredentialStore? d1ProductCredentials,
     AuthService? authService,
     ProtectedLocalStateProbe? protectedLocalStateProbe,
     DateTime Function()? now,
@@ -183,6 +188,7 @@ class AppLockService extends ChangeNotifier {
         _authenticator =
             authenticator ?? createPlatformAppLockAuthenticator(),
         _d1PrfAcquirer = d1PrfAcquirer,
+        _d1ProductCredentials = d1ProductCredentials,
         _authService = authService,
         _protectedLocalStateProbe = protectedLocalStateProbe,
         _now = now ?? DateTime.now,
@@ -207,7 +213,9 @@ class AppLockService extends ChangeNotifier {
   // before comparing identities; the old verifier accepts padded forms.
   static bool _canonicalD1Field(String value) {
     if (value.isEmpty || value.length > 8192 ||
-        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(value)) return false;
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(value)) {
+      return false;
+    }
     try {
       return base64Url.encode(base64Url.decode(base64Url.normalize(value)))
           .replaceAll('=', '') == value;
@@ -235,11 +243,16 @@ class AppLockService extends ChangeNotifier {
     _credential = null;
 
     try {
+      if (_d1ProductCredentials != null && _d1PrfAcquirer == null) {
+        throw const AppLockException('vault_prf_provisioning_required');
+      }
       if (_d1PrfAcquirer != null) {
         // Read only: no enrollment, migration, recovery, or mutation of the
         // floor in this candidate. Missing/ambiguous state fails closed.
         _required = true;
-        final raw = await _storage.read(key: _d1PrfCredentialKey);
+        final raw = _d1ProductCredentials == null
+            ? await _storage.read(key: _d1PrfCredentialKey)
+            : await _d1ProductCredentials.readVerifiedRaw();
         final legacyRaw = await _storage.read(key: _credentialKey);
         if (raw == null || raw.isEmpty) {
           throw const AppLockException('vault_prf_provisioning_required');
@@ -766,7 +779,9 @@ class AppLockService extends ChangeNotifier {
       final scopedChoice = scope == null ? null
           : await _storage.read(key: _ownerChoiceKey(scope.databaseName));
       if (generation != _choiceGeneration || !_initialized ||
-          _recoveryRequired) return;
+          _recoveryRequired) {
+        return;
+      }
       final allowed = scopedChoice == _skippedChoice ||
           (choice == _skippedChoice &&
               owner != null && owner == scope?.databaseName);

@@ -190,10 +190,12 @@ class _LoginScreenState extends State<LoginScreen> {
                     email,
                     password,
                   );
-                  if (mounted) context.go('/onboarding');
+                  if (mounted && !kD1ProtectedRegistrationReviewEnabled) context.go('/onboarding');
                 } catch (error) {
                   if (mounted) {
                     final message = switch (error) {
+                      RegistrationCreatedPasskeyPending() =>
+                        'Compte créé. L’enrôlement par passkey reste indisponible ici : aucun accès n’est ouvert. Ne recréez pas le compte.',
                       RegistrationFailure(
                         code: RegistrationFailureCode.weakPassword,
                       ) =>
@@ -201,7 +203,27 @@ class _LoginScreenState extends State<LoginScreen> {
                       RegistrationFailure(
                         code: RegistrationFailureCode.accountExists,
                       ) =>
-                        'Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez « Mot de passe oublié ».',
+                        kD1ProtectedRegistrationReviewEnabled
+                          ? 'Un compte existe déjà. Ne le recréez pas : la connexion et la récupération restent indisponibles ici.'
+                          : 'Un compte existe déjà avec cette adresse e-mail. Connectez-vous ou utilisez « Mot de passe oublié ».',
+                      RegistrationFailure(
+                        code: RegistrationFailureCode.outcomeUnverified,
+                      ) =>
+                        kD1ProtectedRegistrationReviewEnabled
+                          ? 'Résultat de l’inscription non confirmé. Ne recréez pas le compte : la connexion et la récupération restent indisponibles ici.'
+                          : 'Résultat de l’inscription non confirmé. Ne recréez pas le compte : connectez-vous ou utilisez « Mot de passe oublié ».',
+                      RegistrationFailure(
+                        code: RegistrationFailureCode.inputRefused,
+                      ) =>
+                        'Inscription refusée : vérifiez l’adresse e-mail et le mot de passe.',
+                      RegistrationFailure(
+                        code: RegistrationFailureCode.phaseUnavailable,
+                      ) =>
+                        'Inscription indisponible dans cette phase. Actualisez la page : ne recréez pas le compte.',
+                      RegistrationFailure(
+                        code: RegistrationFailureCode.rateLimited,
+                      ) =>
+                        'Trop de demandes. Attendez avant de poursuivre.',
                       _ =>
                         'Échec de la création du compte — vérifiez votre connexion puis réessayez.',
                     };
@@ -220,6 +242,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleLogin({bool isDemo = false}) async {
+    if (kD1ProtectedRegistrationReviewEnabled) return;
     setState(() {
       _isLoading = true;
       _error = null;
@@ -607,7 +630,7 @@ class _LoginCard extends StatelessWidget {
             ),
             onSubmit: (_) => onSubmit(),
           ),
-          if (!syntheticLoginOnly) Align(
+          if (!syntheticLoginOnly && !kD1ProtectedRegistrationReviewEnabled) Align(
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
               onPressed: onForgotPassword,
@@ -656,19 +679,20 @@ class _LoginCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 13),
-          _PrimaryLoginButton(
+          if (!kD1ProtectedRegistrationReviewEnabled) _PrimaryLoginButton(
             isLoading: isLoading,
             label: l10n.signIn,
             onTap: () => onSubmit(),
           ),
-          if (!syntheticLoginOnly) ...[
+          if (!syntheticLoginOnly && !kD1ProtectedRegistrationReviewEnabled) ...[
             const SizedBox(height: 6),
             _DividerOr(label: l10n.or),
             const SizedBox(height: 6),
             _DemoButton(isLoading: isLoading, label: demoLabel, onTap: onDemo),
             const SizedBox(height: 8),
-            _SignupRow(isLoading: isLoading, onTap: onSignup),
           ],
+          if (!syntheticLoginOnly || kD1ProtectedRegistrationReviewEnabled)
+            _SignupRow(isLoading: isLoading, onTap: onSignup),
         ],
       ),
     );

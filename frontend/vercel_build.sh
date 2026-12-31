@@ -22,6 +22,9 @@ IAMINA_REVIEW_VERCEL_PROJECT_ID="prj_AYaUi32KTDHak8I7dmdQpDrqd8SI"
 IAMINA_CERTIFIED_API_BASE_URL="https://iamina-certified.vercel.app"
 IAMINA_W01_SESSION_PROBE=false
 IAMINA_D2_PREVIEW_SAME_ORIGIN=false
+IAMINA_D1_PROTECTED_REGISTRATION_REVIEW=false
+IAMINA_D1_PROTECTED_NATIVE_CONTINUATION=false
+IAMINA_D1_PRODUCT_RELEASE_BUILD=false
 
 # Fail closed on Vercel if this Flutter build is ever invoked by another
 # project. This prevents the certified backend project from accidentally
@@ -71,6 +74,16 @@ if [ "${VERCEL_PROJECT_ID:-}" = "$IAMINA_REVIEW_VERCEL_PROJECT_ID" ]; then
       API_BASE_URL="$IAMINA_CERTIFIED_API_BASE_URL"
       IAMINA_REMOTE_ACCOUNT_ENROLLMENT=true
       IAMINA_REMOTE_ACCOUNT_SIGN_IN=true
+      # Registration-only transport is separately gated and defaults closed.
+      if [ "${IAMINA_D1_REGISTRATION_REVIEW_ENABLED:-}" = "1" ]; then
+        IAMINA_D1_PROTECTED_REGISTRATION_REVIEW=true
+        API_BASE_URL="https://d1-registration-only.invalid"
+        IAMINA_REMOTE_ACCOUNT_SIGN_IN=false
+        if [ "${IAMINA_D1_PROTECTED_NATIVE_CONTINUATION_ENABLED:-}" = "1" ]; then
+          IAMINA_D1_PROTECTED_NATIVE_CONTINUATION=true
+          IAMINA_D1_PRODUCT_RELEASE_BUILD=true
+        fi
+      fi
       ;;
     *)
       echo "ERROR: refusing IAMINA Web build for unknown Vercel environment" >&2
@@ -99,7 +112,11 @@ if [ -n "${API_BASE_URL:-}" ]; then
     --dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT="${IAMINA_REMOTE_ACCOUNT_ENROLLMENT:-false}" \
     --dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN="${IAMINA_REMOTE_ACCOUNT_SIGN_IN:-false}" \
     --dart-define=IAMINA_REMOTE_ACCOUNT_LOGIN_ENABLED="${IAMINA_D2_PREVIEW_SAME_ORIGIN}" \
-    --dart-define=IAMINA_W01_SESSION_PROBE="${IAMINA_W01_SESSION_PROBE:-false}"
+    --dart-define=IAMINA_W01_SESSION_PROBE="${IAMINA_W01_SESSION_PROBE:-false}" \
+    --dart-define=IAMINA_D1_PROTECTED_REGISTRATION_REVIEW="$IAMINA_D1_PROTECTED_REGISTRATION_REVIEW" \
+    --dart-define=IAMINA_D1_PROTECTED_NATIVE_CONTINUATION="$IAMINA_D1_PROTECTED_NATIVE_CONTINUATION" \
+    --dart-define=IAMINA_D1_CUTOVER_CANDIDATE="$IAMINA_D1_PRODUCT_RELEASE_BUILD" \
+    --dart-define=IAMINA_D1_PRODUCT_RELEASE_CANDIDATE="$IAMINA_D1_PRODUCT_RELEASE_BUILD"
 else
   echo "Building IAMINA frontend-only demo: no API_BASE_URL configured"
   flutter build web --release --no-pub --no-web-resources-cdn --dart-define=IAMINA_OFFLINE_DEMO=true
