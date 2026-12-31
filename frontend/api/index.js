@@ -43,9 +43,9 @@ function validPath(value) {
 }
 
 
-// Dormant until the separately reviewed deployment/role/protection proof is admitted.
-const D1_REGISTRATION_SOURCE_ADMITTED = false;
-const D1_NATIVE_CONTINUATION_SOURCE_ADMITTED = false;
+// Admitted protected relay availability; backend authoritative phase enforces birth versus native routes.
+const D1_REGISTRATION_SOURCE_ADMITTED = true;
+const D1_NATIVE_CONTINUATION_SOURCE_ADMITTED = true;
 const D1_NATIVE_LOGIN = 'auth/login';
 const D1_NATIVE_LOGOUT = 'auth/logout';
 const D1_PRODUCT_NATIVE_PATHS = new Set([
@@ -174,14 +174,13 @@ async function protectedRegistration(req, res, env, fetchImpl) {
   const isLogin = path === D1_NATIVE_LOGIN && method === 'POST';
   const isBearer = method === 'POST' && (path === D1_NATIVE_LOGOUT || D1_PRODUCT_NATIVE_PATHS.has(path));
   const native = isLogin || isBearer;
-  const nativeRequested = env.IAMINA_D1_PROTECTED_NATIVE_CONTINUATION_ENABLED === '1';
-  const nativeEnabled = D1_NATIVE_CONTINUATION_SOURCE_ADMITTED && nativeRequested;
+  // Both route families belong to this exact admitted protected source only.
+  // The backend alone determines registration versus native runtime phase.
   const maxBody = isBearer && path.endsWith('/finish') ? D1_WEBAUTHN_MAX_FINISH : D1_MAX_BODY;
   const reject = (status, ambiguous=false) => native ? nativeFailure(res,status) : registrationFailure(res,status,ambiguous);
-  if (!D1_REGISTRATION_SOURCE_ADMITTED || env.IAMINA_D1_REGISTRATION_REVIEW_ENABLED !== '1' ||
-      env.IAMINA_D1_REGISTRATION_CERTIFIED_API_BASE_URL !== D1_REGISTRATION_TARGET ||
-      req.headers?.host !== 'iamina-review.vercel.app' || (!isGet && !isPost && !native) ||
-      (isPost && nativeRequested) || (native && !nativeEnabled) || (isGet && nativeRequested && !nativeEnabled)) {
+  if (!D1_REGISTRATION_SOURCE_ADMITTED || !D1_NATIVE_CONTINUATION_SOURCE_ADMITTED ||
+      env.VERCEL_ENV !== 'production' || env.VERCEL_PROJECT_ID !== EXPECTED_PROJECT ||
+      req.headers?.host !== 'iamina-review.vercel.app' || (!isGet && !isPost && !native)) {
     fail(res, 404, 'Not found'); return;
   }
   const headersIn = req.headers || {};
@@ -262,7 +261,7 @@ async function protectedRegistration(req, res, env, fetchImpl) {
     if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) throw new Error('json');
     const cookies = upstream.headers.getSetCookie();
     if (isGet && upstream.status === 200) {
-      if (!exactKeys(decoded,['csrfToken','phase']) || decoded.phase !== (nativeEnabled ? 'native' : 'registration') ||
+      if (!exactKeys(decoded,['csrfToken','phase']) || !['registration','native'].includes(decoded.phase) ||
           typeof decoded.csrfToken !== 'string' ||
           !/^[A-Za-z0-9]{64}$/.test(decoded.csrfToken) || cookies.length !== 1 ||
           !approvedCsrfSetCookie(cookies[0])) throw new Error('csrf');
