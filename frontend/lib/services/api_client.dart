@@ -307,7 +307,7 @@ class ApiClient {
   final bool Function()? _allowClinicalTransportForSyntheticTests;
   /// Local-only by default, including when a native bearer exists.
   bool get canSyncClinicalData =>
-      _allowClinicalTransportForSyntheticTests?.call() ?? false;
+      !kD1ProtectedRegistrationReviewEnabled && (_allowClinicalTransportForSyntheticTests?.call() ?? false);
   final PendingDocumentDeduplicator<PulperPreview> _documentDeduplicator =
       PendingDocumentDeduplicator<PulperPreview>();
 
@@ -316,7 +316,9 @@ class ApiClient {
     AuthService? authService,
     bool Function()? canUsePatientSyncTransport,
     bool Function()? allowClinicalTransportForSyntheticTests,
-  }) : baseUrl = baseUrl ?? resolvePatientApiOrigin(
+  }) : baseUrl = kD1ProtectedRegistrationReviewEnabled
+       ? kD1RegistrationOnlyDisabledApi
+       : baseUrl ?? resolvePatientApiOrigin(
          isWeb: kIsWeb,
          // Main does not define the D7-only remote-login symbol. Keep
          // local-first/production transport unchanged unless explicitly built

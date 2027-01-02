@@ -15,12 +15,18 @@ class D2GuestEntry extends StatefulWidget {
   final bool registrationAvailable;
   /// Diagnostic candidate only; unchanged default production behavior.
   final bool nativeWebFields;
+  final Widget? identityChoice;
+  final bool identityChoiceReady;
+  final VoidCallback? resetIdentityChoice;
 
   const D2GuestEntry({
     super.key,
     this.authenticate,
     this.registrationAvailable = false,
     this.nativeWebFields = false,
+    this.identityChoice,
+    this.identityChoiceReady = true,
+    this.resetIdentityChoice,
   });
 
   @override
@@ -55,6 +61,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
       _failed = false;
       _verified = false;
     });
+    widget.resetIdentityChoice?.call();
   }
 
   void _cancel() {
@@ -66,12 +73,15 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
       _failed = false;
       _register = false;
     });
+    widget.resetIdentityChoice?.call();
   }
 
   Future<void> _submit() async {
     final authenticate = widget.authenticate;
-    if (_busy || _verified || authenticate == null || _pending == null ||
-        (_register && !widget.registrationAvailable)) return;
+    if (_busy || _verified || !widget.identityChoiceReady || authenticate == null || _pending == null ||
+        (_register && !widget.registrationAvailable)) {
+      return;
+    }
     if (_useNativeFields && _nativeFieldsKey.currentState?.syncBeforeSubmit() != true) {
       setState(() => _failed = true);
       return;
@@ -163,6 +173,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                   if (unavailable)
                     Text(_t('Connexion indisponible dans cette version de test.', 'تسجيل الدخول غير متاح في هذه النسخة التجريبية.', 'Sign-in unavailable in this test build.'))
                   else ...[
+                    if (widget.identityChoice != null) widget.identityChoice!,
                     if (_useNativeFields)
                       D2NativeCredentialFields(
                         key: _nativeFieldsKey,
@@ -201,7 +212,7 @@ class _D2GuestEntryState extends State<D2GuestEntry> {
                       key: const Key('d2-submit'),
                       focusNode: _useNativeFields ? _submitFocus : null,
                       style: _useNativeFields ? focusRing(colors.onPrimary) : null,
-                      onPressed: _busy ? null : _submit,
+                      onPressed: _busy || !widget.identityChoiceReady ? null : _submit,
                       child: Text(_register
                         ? _t('Créer un compte', 'إنشاء حساب', 'Create account')
                         : _t('Se connecter', 'تسجيل الدخول', 'Sign in')),

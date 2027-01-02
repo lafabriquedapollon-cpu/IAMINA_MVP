@@ -18,37 +18,11 @@ const IAMINA_HOSTED_REVIEW =
   (window.location.hostname.startsWith('iamina-review-') &&
     window.location.hostname.endsWith('.vercel.app'));
 
-const cleanupHostedReviewCaches = async () => {
-  try {
-    const registrations = await navigator.serviceWorker.getRegistrations();
-    await Promise.all(
-      registrations
-        .filter((registration) =>
-          registration.scope.startsWith(window.location.origin),
-        )
-        .map((registration) => registration.unregister()),
-    );
-  } catch (error) {
-    console.warn('IAMINA hosted-review service worker cleanup failed', error);
-  }
-
-  try {
-    const names = await caches.keys();
-    await Promise.all(
-      names
-        .filter((name) => name.startsWith('iamina-app-shell-'))
-        .map((name) => caches.delete(name)),
-    );
-  } catch (error) {
-    console.warn('IAMINA hosted-review cache cleanup failed', error);
-  }
-};
 
 if ('serviceWorker' in navigator) {
   if (IAMINA_HOSTED_REVIEW) {
-    // Hosted Vercel is the dev/test surface. Do not preserve an offline shell
-    // between deployments because it can hide the current candidate.
-    cleanupHostedReviewCaches();
+    // Hosted Review cleanup is awaited in index.html before module import.
+    // Never unregister or mutate cache state again after Flutter starts.
   } else {
     const IAMINA_FALLBACK_RELEASE = '0.1.1+2';
 

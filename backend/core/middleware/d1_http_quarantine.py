@@ -38,6 +38,29 @@ class D1HttpQuarantineMiddleware:
 
     def __call__(self, request):
         mode = getattr(settings, "IAMINA_D1_HTTP_MODE", None)
+        if getattr(settings, "D1_REGISTRATION_HTTP_ENABLED", False) is True:
+            # Protected native/rights Review deployment. No legacy/default DB route
+            # may fall through, regardless of method, mode or alternate path.
+            if (mode == "admission"
+                    and request.path == request.path_info
+                    and (request.method, request.path_info) == ("GET", "/api/v1/auth/register/csrf")):
+                from core.d1_registration_http import handle
+                return handle(request)
+            if mode == "admission" and getattr(settings, "D1_NATIVE_REVIEW_ENABLED", False) is True:
+                from core.d1_native_review_http import ROUTES, handle
+                if request.path == request.path_info and (request.method,request.path_info) in ROUTES:
+                    return handle(request)
+                from core.d1_erasure_r2_http import matches_status, handle_status
+                if matches_status(request):
+                    return handle_status(request)
+                from core.d1_account_rights_http import matches as rights_matches, handle as rights_handle
+                if rights_matches(request):
+                    return rights_handle(request)
+            response = JsonResponse(
+                {"error": {"code": "D1_HTTP_QUARANTINE", "retryable": False}}, status=503)
+            response["Cache-Control"] = "no-store"
+            response["X-Content-Type-Options"] = "nosniff"
+            return response
         if mode == "legacy":
             return self.get_response(request)
         # No prefix matching, redirects, request-supplied mode, method

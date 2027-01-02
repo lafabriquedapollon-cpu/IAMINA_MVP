@@ -33,6 +33,37 @@
   <!-- Local-only WebAuthn verifier. It performs no network calls. -->
   <script src="iamina_app_lock.js"></script>
   <!-- Flutter bootstrap. Offline app-shell behavior is qualified separately. -->
-  <script src="flutter_bootstrap.js" async></script>
+  <script type="module">
+    // Hosted Review must not start a protected module graph under an older
+    // controlling worker. Only app-shell caches are removed, never IndexedDB
+    // or other site data. A remaining controller requires an explicit reload.
+    const hostedReview = window.location.hostname === 'iamina-review.vercel.app' ||
+      (window.location.hostname.startsWith('iamina-review-') && window.location.hostname.endsWith('.vercel.app'));
+    if (hostedReview && 'serviceWorker' in navigator) {
+      try {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.filter(r=>r.scope.startsWith(window.location.origin+'/')).map(r=>r.unregister()));
+      } catch (_) { /* unique graph cannot depend on cleanup success */ }
+      try {
+        if ('caches' in window) {
+          const names = await caches.keys();
+          await Promise.all(names.filter(n=>n.startsWith('iamina-app-shell-')).map(n=>caches.delete(n)));
+        }
+      } catch (_) { /* only a live controller blocks protected launch */ }
+      if(navigator.serviceWorker.controller!==null){
+        document.body.textContent='Review : un ancien cache contrôle cette page. Rechargez une fois sans effacer les données du site.';
+        throw new Error('REVIEW_STALE_WORKER');
+      }
+    }
+    try {
+      await import('./d1_release/d1_product_release_bootstrap.mjs');
+    } catch (_) {
+      // Host Flutter ne pourra pas installer le bridge : guest uniquement.
+    }
+    const flutter = document.createElement('script');
+    flutter.src = 'flutter_bootstrap.js';
+    flutter.async = true;
+    document.body.appendChild(flutter);
+  </script>
 </body>
 </html>

@@ -6,6 +6,12 @@ import 'dart:math';
 
 import '../core/domain/glucose_quantity_evidence.dart';
 import '../core/domain/glucose_display_projection.dart';
+import '../features/journal/d1_journal_collection_v1.dart';
+import '../features/journal/journal_business_payload_v1.dart';
+import '../features/journal/journal_read_contract_v1.dart';
+import 'd1_first_onboarding_profile_contract.dart';
+import 'd1_first_use_routing_observation.dart';
+import 'd1_journal_runtime_contract.dart';
 import 'app_lock_service.dart';
 import 'auth_service.dart';
 import 'd1_prf_possession.dart';
@@ -78,8 +84,9 @@ final class D1RuntimeAdmissionException implements Exception {
   const D1RuntimeAdmissionException();
 }
 
-/// A read-only first slice. No DB, key, transport or generic mutation escape.
-final class D1RuntimeSession {
+/// An admitted session with explicitly supported journal operations, no generic escape.
+final class D1RuntimeSession implements D1FirstOnboardingWritePort,
+    D1FirstUseRoutingReadPort {
   final D1RuntimeAcquisition _acquisition;
   final D1DurableRuntimeLease _lease;
   bool _retired = false;
@@ -95,9 +102,11 @@ final class D1RuntimeSession {
       _lease.acquisitionId == _acquisition.acquisitionId;
 
   // Local authorization only; durable currency is checked on every read.
+  @override
   bool get isActive => !_retired && _acquisition.isSessionCurrent;
 
   /// Local invalidation signal, not evidence of durable retirement.
+  @override
   Future<void> get locallyRetired => _acquisition.cancelled;
 
   void _requireActive() {
@@ -126,10 +135,203 @@ final class D1RuntimeSession {
         throw const D1RuntimeAdmissionException();
       }
       return result;
-    } catch (_) {
+    } catch (error) {
+      if (_lease is D1CompleteJournalLease) {
+        return _failJournalOperation(error);
+      }
       await retire();
       throw const D1RuntimeAdmissionException();
     }
+  }
+
+  // Complete business journal operations are available only on this SAME
+  // admitted durable lease, if its product implementation supports them.
+  // This does not acquire a second lease or modify authorization.
+  D1CompleteJournalLease _requireJournalLease() {
+    final lease = _lease;
+    if (lease is! D1CompleteJournalLease) {
+      throw const D1RuntimeAdmissionException();
+    }
+    return lease as D1CompleteJournalLease;
+  }
+
+  static final RegExp _journalUuid = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+  );
+
+  void _requireJournalUuid(String uuid) {
+    if (uuid.length != 36 || !_journalUuid.hasMatch(uuid)) {
+      throw const D1RuntimeAdmissionException();
+    }
+  }
+
+  void _checkCompleteEntry(JournalCompleteReadV1 entry) {
+    _requireJournalUuid(entry.metadata.clientUuid);
+    // R2 rejects malformed/non-finite quantities and invalid evidence.
+    // This is validation of an already typed business value, not attestation.
+    JournalBusinessPayloadV1.decode(JournalBusinessPayloadV1.encode(entry));
+    final fatigue = entry.context.fatigueLevel;
+    if (fatigue != null &&
+        (fatigue < -9007199254740991 || fatigue > 9007199254740991)) {
+      throw const D1RuntimeAdmissionException();
+    }
+    // A new product measurement must have an explicit original unit.
+    // Do not manufacture evidence for a historical partial entry.
+    if (!entry.evidence.hasExplicitSourceUnit) {
+      throw const D1RuntimeAdmissionException();
+    }
+  }
+
+  Future<D1JournalReadResult> readJournalEntry(String clientUuid) async {
+    try {
+      await _verify();
+      _requireJournalUuid(clientUuid);
+      final journal = _requireJournalLease();
+      _requireActive();
+      final result = await journal.readJournalEntry(clientUuid);
+      await _verify();
+      _requireActive();
+      if (result.clientUuid != clientUuid) {
+        throw const D1RuntimeAdmissionException();
+      }
+      if (result is D1JournalFull) {
+        _checkCompleteEntry(result.entry);
+      } else if (result is D1JournalPartial &&
+          !result.reading.evidence.hasExplicitSourceUnit) {
+        throw const D1RuntimeAdmissionException();
+      }
+      _requireActive();
+      return result;
+    } catch (error) {
+      return _failJournalOperation(error);
+    }
+  }
+
+  /// Measures only. A successful empty list is not a failed read.
+  Future<List<D1JournalMeasureV1>> readJournalMeasures({
+    required D1JournalRangeV1 range,
+    required DateTime now,
+  }) async {
+    try {
+      await _verify();
+      final lease = _lease;
+      if (lease is! D1JournalMeasureLease) {
+        throw const D1RuntimeAdmissionException();
+      }
+      _requireActive();
+      final rows = await (lease as D1JournalMeasureLease).readJournalMeasures(
+        days: range.days, now: now,
+      );
+      await _verify();
+      _requireActive();
+      if (rows.length > 2048) throw const D1RuntimeAdmissionException();
+      final seen = <String>{};
+      final lower = now.subtract(Duration(days: range.days));
+      for (final row in rows) {
+        _requireJournalUuid(row.clientUuid);
+        if (!seen.add(row.clientUuid) ||
+            !row.evidence.hasExplicitSourceUnit ||
+            (range.days != 0 && (row.effectiveAt.isBefore(lower) ||
+                row.effectiveAt.isAfter(now)))) {
+          throw const D1RuntimeAdmissionException();
+        }
+      }
+      final result = List<D1JournalMeasureV1>.unmodifiable(rows);
+      await _verify();
+      _requireActive();
+      return result;
+    } catch (error) {
+      return _failJournalOperation(error);
+    }
+  }
+
+  Future<D1JournalCreateReceipt> createJournalEntry(
+      JournalCompleteReadV1 entry, {required String operationId}) async {
+    try {
+      await _verify();
+      _checkCompleteEntry(entry);
+      _requireJournalUuid(operationId);
+      final journal = _requireJournalLease();
+      _requireActive();
+      // The durable implementation, not this wrapper, is the only source
+      // of a commit result. It MUST recheck its existing authorization in
+      // the real transaction. Local checks cannot substitute that guarantee.
+      final receipt = await journal.createJournalEntry(entry, operationId: operationId);
+      await _verify();
+      _requireActive();
+      if (receipt.clientUuid != entry.metadata.clientUuid) {
+        throw const D1RuntimeAdmissionException();
+      }
+      return receipt;
+    } catch (error) {
+      return _failJournalOperation(error);
+    }
+  }
+
+  /// This port uses only the already-admitted session. The product lease
+  /// checks the actual full V3 absent state in its private transaction; no
+  /// caller or local projection can claim that an old vault is empty.
+  @override
+  Future<void> createProfileFromOnboarding(
+    D1FirstOnboardingInput input, {
+    required String operationId,
+  }) async {
+    try {
+      await _verify();
+      _requireJournalUuid(operationId);
+      final lease = _lease;
+      if (lease is! D1FirstOnboardingDurableLease) {
+        throw const D1RuntimeAdmissionException();
+      }
+      _requireActive();
+      final committedOperationId =
+          await (lease as D1FirstOnboardingDurableLease).createFirstUseProfile(
+            input, operationId: operationId,
+          );
+      await _verify();
+      _requireActive();
+      if (committedOperationId != operationId) {
+        throw const D1RuntimeAdmissionException();
+      }
+    } catch (error) {
+      await _failJournalOperation(error);
+    }
+  }
+
+  /// Same admitted lease only. A failed read is not a missing profile.
+  @override
+  Future<D1FirstUseRoutingObservation> readFirstUseRoutingObservation() async {
+    try {
+      await _verify();
+      final lease = _lease;
+      if (lease is! D1FirstUseRoutingDurableLease) {
+        throw const D1RuntimeAdmissionException();
+      }
+      _requireActive();
+      final result = await (lease as D1FirstUseRoutingDurableLease)
+          .readFirstUseRoutingObservation();
+      await _verify();
+      _requireActive();
+      return result;
+    } catch (error) {
+      return _failJournalOperation(error);
+    }
+  }
+
+  Future<Never> _failJournalOperation(Object error) async {
+    if (error is D1JournalRetirementUnconfirmed) {
+      // Invalidate locally, but a failed durable retirement is not retried here.
+      _retired = true;
+      _durableRetirementFailed = true;
+      _acquisition._cancel();
+      throw error;
+    }
+    try {
+      await retire();
+    } catch (_) {
+      throw const D1JournalRetirementUnconfirmed();
+    }
+    throw const D1RuntimeAdmissionException();
   }
 
   /// D1/D5 read-only seam. Derive a display from admitted evidence, never
@@ -146,7 +348,10 @@ final class D1RuntimeSession {
       await _verify();
       _requireActive();
       return display;
-    } catch (_) {
+    } catch (error) {
+      if (_lease is D1CompleteJournalLease) {
+        return _failJournalOperation(error);
+      }
       await retire();
       throw const D1RuntimeAdmissionException();
     }
@@ -157,7 +362,10 @@ final class D1RuntimeSession {
   Future<void> confirmDisplayAuthority() async {
     try {
       await _verify();
-    } catch (_) {
+    } catch (error) {
+      if (_lease is D1CompleteJournalLease) {
+        await _failJournalOperation(error);
+      }
       await retire();
       throw const D1RuntimeAdmissionException();
     }
@@ -174,7 +382,11 @@ final class D1RuntimeSession {
       (_) { _durableRetirementFailed = false; },
       onError: (Object _, StackTrace __) {
         _durableRetirementFailed = true;
-        _retirement = null; // explicit retry, never restore local authority
+        if (_lease is D1CompleteJournalLease) {
+          // Product retreat retains the first unresolved result; never retry implicitly.
+          throw const D1JournalRetirementUnconfirmed();
+        }
+        _retirement = null; // legacy explicit retry, never restore local authority
         throw const D1RuntimeAdmissionException();
       },
     );
@@ -248,8 +460,9 @@ final class D1RuntimeAdmission {
       session = D1RuntimeSession._(acquisition, lease);
       if (!session.isActive) throw const D1RuntimeAdmissionException();
       return session;
-    } catch (_) {
+    } catch (error) {
       acquisition._cancel();
+      if (error is D1JournalRetirementUnconfirmed) rethrow;
       if (session != null) {
         await session.retire();
       } else if (lease != null && matches(lease)) {

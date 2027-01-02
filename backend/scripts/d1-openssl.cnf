@@ -1,0 +1,13 @@
+config_diagnostics = 1
+openssl_conf = d1_init
+
+[d1_init]
+ssl_conf = d1_ssl
+
+[d1_ssl]
+system_default = d1_tls
+
+[d1_tls]
+MinProtocol = TLSv1.2
+CipherString = ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20:@SECLEVEL=2
+Ciphersuites = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256

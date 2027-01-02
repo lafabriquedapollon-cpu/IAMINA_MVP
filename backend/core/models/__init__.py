@@ -7,11 +7,13 @@ Exports all models discovered by Django's migration framework for the `core` app
 from django.contrib.auth.models import User
 from django.db import models as _models
 
+from core.models.account_rights_operation import AccountRightsOperation  # noqa: F401
 from core.models.ai_consent_receipt import AIConsentReceipt  # noqa: F401
 from core.models.ai_media_consent import AIMediaConsentGrant  # noqa: F401
 from core.models.auth_abuse import AuthAbuseBucket  # noqa: F401
 from core.models.d1_account_birth import D1AccountBirth  # noqa: F401
 from core.models.d1_provision import D1ProvisionOperation  # noqa: F401
+from core.models.d1_product_initial import D1ProductInitialConsumption  # noqa: F401
 from core.models.d1_session_challenge import D1SessionChallenge  # noqa: F401
 from core.models.d1_vault_inventory import D1VaultInventory  # noqa: F401
 from core.models.d1_webauthn import D1WebAuthnCeremony, D1WebAuthnCredential  # noqa: F401

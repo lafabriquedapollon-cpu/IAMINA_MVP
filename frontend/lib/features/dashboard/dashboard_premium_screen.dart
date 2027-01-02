@@ -1,15 +1,22 @@
+import 'dart:async';
+
 import 'package:amina/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/domain/glucose_quantity_evidence.dart';
 import '../../core/localization/dashboard_localized_copy.dart';
 import '../../core/theme/amina_visual_language.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/drift/database.dart';
 import '../../data/drift/d5_reading_set.dart';
 import '../../services/companion_service.dart';
+import '../../services/d1_journal_runtime_contract.dart';
+import '../journal/d1_journal_measure_read_port.dart';
+import 'd1_dashboard_measure_snapshot_v1.dart';
+import 'd1_dashboard_trend_view.dart';
 import 'widgets/dashboard_my_reminders_card.dart';
 import 'widgets/dashboard_responsive_sections.dart';
 import 'widgets/dashboard_today_section.dart';
@@ -72,18 +79,47 @@ String _latestReadingTimestampLabel(
   return DateFormat('d MMM · HH:mm', locale).format(latestAt);
 }
 
+/// Presentation only, supplied by the existing admitted owner session.
+final class D1DashboardPremiumInput {
+  const D1DashboardPremiumInput({
+    required this.readPort,
+    required this.displayUnit,
+    required this.onLock,
+    required this.onFailure,
+    this.onAddReading,
+  });
+
+  final D1JournalMeasureReadPort readPort;
+  final GlucoseSourceUnit? displayUnit;
+  final Future<void> Function() onLock;
+  final Future<void> Function(Object error) onFailure;
+  final VoidCallback? onAddReading;
+}
+
 class DashboardPremiumScreen extends StatelessWidget {
   final CompanionService? companionService;
   final ScrollController? scrollController;
+  final D1DashboardPremiumInput? _d1Input;
 
   const DashboardPremiumScreen({
     super.key,
     this.companionService,
     this.scrollController,
-  });
+  }) : _d1Input = null;
+
+  const DashboardPremiumScreen.d1({
+    super.key,
+    required D1DashboardPremiumInput input,
+    this.scrollController,
+  }) : _d1Input = input,
+       companionService = null;
 
   @override
   Widget build(BuildContext context) {
+    final d1 = _d1Input;
+    if (d1 != null) {
+      return _D1DashboardBody(input: d1, scrollController: scrollController);
+    }
     final db = context.read<AppDatabase>();
 
     return StreamBuilder<PatientProfileData?>(
@@ -151,6 +187,280 @@ class DashboardPremiumScreen extends StatelessWidget {
       },
     );
   }
+}
+
+/// The D1 view holds only one ephemeral projection. A new admission or
+/// changed unit must remount a new view; never retain a previous result.
+class _D1DashboardBody extends StatefulWidget {
+  const _D1DashboardBody({required this.input, this.scrollController});
+
+  final D1DashboardPremiumInput input;
+  final ScrollController? scrollController;
+
+  @override
+  State<_D1DashboardBody> createState() => _D1DashboardBodyState();
+}
+
+class _D1DashboardBodyState extends State<_D1DashboardBody> {
+  late final D1DashboardPremiumInput _input;
+  D1DashboardMeasureSnapshotV1? _snapshot;
+  bool _retired = false;
+  bool _failed = false;
+
+  bool get _sameContext => mounted &&
+      identical(widget.input.readPort, _input.readPort) &&
+      widget.input.displayUnit == _input.displayUnit;
+  bool get _current =>
+      _sameContext && !_retired && !_failed && _input.readPort.isActive;
+
+  @override
+  void initState() {
+    super.initState();
+    _input = widget.input;
+    unawaited(_watchRetirement());
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _D1DashboardBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameContext) {
+      _retired = true;
+      _snapshot = null;
+    }
+  }
+
+  Future<void> _watchRetirement() async {
+    try {
+      await _input.readPort.locallyRetired;
+    } catch (error) {
+      _fail(error);
+      return;
+    }
+    if (_sameContext && !_retired) {
+      setState(() {
+        _retired = true;
+        _snapshot = null;
+      });
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      if (!_current) throw StateError('Dashboard unavailable');
+      final snapshot = await D1DashboardMeasureSnapshotV1.read(
+        _input.readPort,
+        now: DateTime.now(),
+        displayUnit: _input.displayUnit,
+      );
+      if (!_current) return;
+      setState(() => _snapshot = snapshot);
+    } catch (error) {
+      _fail(error);
+    }
+  }
+
+  Future<void> _notifyFailure(Object error) async {
+    try {
+      await _input.onFailure(error);
+    } catch (_) {
+      // The local presentation stays closed; do not claim durable lock.
+    }
+  }
+
+  void _fail(Object error) {
+    if (!_sameContext || _retired || _failed) return;
+    setState(() {
+      _failed = true;
+      _snapshot = null;
+    });
+    unawaited(_notifyFailure(error));
+  }
+
+  Future<void> _lock() async {
+    if (!_current) return;
+    // Close the local view immediately; the real host owns durable retirement.
+    setState(() {
+      _retired = true;
+      _snapshot = null;
+    });
+    try {
+      await _input.onLock();
+    } catch (error) {
+      if (_sameContext) await _notifyFailure(error);
+    }
+  }
+
+  void _addReading() {
+    if (!_current) return;
+    try {
+      _input.onAddReading?.call();
+    } catch (error) {
+      _fail(error);
+    }
+  }
+
+  Widget _closed(BuildContext context) => _PremiumState(
+    notificationsAvailable: false,
+    icon: Icons.cloud_off_rounded,
+    title: _t(context, 'Données indisponibles', 'Data unavailable',
+      'البيانات غير متاحة'),
+    body: _t(context, 'Accès interrompu. Aucune donnée affichée.',
+      'Access interrupted. No data displayed.',
+      'توقف الوصول. لا تُعرض أي بيانات.'),
+  );
+
+  Widget _lockAction(BuildContext context) => TextButton.icon(
+    key: const ValueKey('d1-dashboard-lock'),
+    onPressed: () => unawaited(_lock()),
+    icon: const Icon(Icons.lock_outline),
+    label: Text(_t(context, 'Verrouiller', 'Lock', 'قفل')),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_current) return _closed(context);
+    final data = _snapshot;
+    if (data == null) {
+      return _PremiumState(
+        notificationsAvailable: false,
+        loading: true,
+        title: _t(context, 'Préparation', 'Preparing', 'جارٍ التحضير'),
+        body: _t(context, 'Lecture de vos mesures locales.',
+          'Reading your local measurements.', 'جارٍ قراءة قياساتك المحلية.'),
+        action: _lockAction(context),
+      );
+    }
+
+    final latest = data.latest;
+    final add = _input.onAddReading == null ? null : _addReading;
+    if (latest == null && data.futureCount == 0) {
+      return _EmptyPremiumDashboard(
+        scrollController: widget.scrollController,
+        d1: true,
+        onD1AddReading: add,
+        d1Action: _lockAction(context),
+      );
+    }
+
+    final locale = _dashboardDateLocale(context);
+    return Scaffold(
+      backgroundColor: AminaTheme.isDark(context)
+          ? AminaTheme.bg(context)
+          : const Color(0xFFF4FBF9),
+      body: Stack(
+        children: [
+          const Positioned.fill(child: _AmbientBackground()),
+          SafeArea(
+            bottom: false,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final padding = width >= 1200
+                    ? (width - 1120) / 2
+                    : width >= 700 ? 32.0 : 20.0;
+                return CustomScrollView(
+                  controller: widget.scrollController,
+                  physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsetsDirectional.fromSTEB(
+                        padding, 16, padding, 128,
+                      ),
+                      sliver: SliverList(
+                        delegate: SliverChildListDelegate([
+                          const PremiumDashboardBrandHeader(
+                            notificationsAvailable: false,
+                          ),
+                          _lockAction(context),
+                          const SizedBox(height: 12),
+                          Text(
+                            _t(context, 'Bonjour', 'Welcome back', 'مرحباً'),
+                            style: TextStyle(
+                              fontFamily: 'Georgia',
+                              fontSize: 31,
+                              height: 1.02,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -.8,
+                              color: AminaVisualLanguage.primaryText(context),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          if (latest != null)
+                            _LatestReadingCard(
+                              hasReading: true,
+                              latestAt: latest.row.effectiveAt.toLocal(),
+                              display: latest.display?.numericText ?? '—',
+                              unit: latest.display?.unit.ucumCode ?? '',
+                              showUnit: latest.display != null,
+                              status: AppLocalizations.of(context)!
+                                  .dashboardTargetNotConfigured,
+                              inRange: false,
+                              targetConfigured: false,
+                              locale: locale,
+                              onAddReading: add,
+                            )
+                          else
+                            Text(_t(context,
+                              'Aucune mesure datée au plus tard à cet instant.',
+                              'No measurement dated at or before this time.',
+                              'لا يوجد قياس مؤرخ حتى هذه اللحظة.')),
+                          if (latest?.row.format == D1JournalMeasureFormatV1.partialSource)
+                            Text(_t(context, 'Mesure historique : contexte indisponible.',
+                              'Historical measure: context unavailable.',
+                              'قياس سابق: السياق غير متاح.')),
+                          if (latest != null && latest.display == null)
+                            Text(_t(context, 'Affichage de la mesure indisponible.',
+                              'Measurement display unavailable.',
+                              'عرض القياس غير متاح.')),
+                          if (data.futureCount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Text(_t(context,
+                                'Dates futures à vérifier : ${data.futureCount}.',
+                                'Future dates to review: ${data.futureCount}.',
+                                'تواريخ مستقبلية للمراجعة: ${data.futureCount}.'),
+                                key: const ValueKey('d1-dashboard-future-count')),
+                            ),
+                          const SizedBox(height: 18),
+                          D1DashboardTrendView(snapshot: data),
+                          const SizedBox(height: 18),
+                          const _D1DashboardUnavailableNotice(),
+                        ]),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _retired = true;
+    _snapshot = null;
+    super.dispose();
+  }
+}
+
+class _D1DashboardUnavailableNotice extends StatelessWidget {
+  const _D1DashboardUnavailableNotice();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(14),
+    decoration: AminaVisualLanguage.cardDecoration(context, radius: 18),
+    child: Text(_t(context,
+      'Contexte, médicaments, rappels, notifications, IA, import et CGM : indisponibles dans cette vue locale.',
+      'Context, medicines, reminders, notifications, AI, import and CGM: unavailable in this local view.',
+      'السياق والأدوية والتذكيرات والإشعارات والذكاء الاصطناعي والاستيراد وأجهزة CGM غير متاحة في هذا العرض المحلي.',
+    ), key: const ValueKey('d1-dashboard-unavailable-modules')),
+  );
 }
 
 class _DashboardBody extends StatelessWidget {
@@ -235,8 +545,9 @@ class _DashboardBody extends StatelessWidget {
                           ),
                           const SizedBox(height: 18),
                           _LatestReadingCard(
-                            latest: latest,
+                            hasReading: true,
                             latestAt: latestAt,
+                            onAddReading: () => context.go('/ajouter'),
                             display: readings?.display(latest,unit) ?? _display(latest.bloodSugar),
                             unit: unit,
                             status: !hasTarget
@@ -342,7 +653,9 @@ class _DataTools extends StatelessWidget {
 
 /// The real dashboard brand header and D2 bell; testable without patient data.
 class PremiumDashboardBrandHeader extends StatelessWidget {
-  const PremiumDashboardBrandHeader();
+  const PremiumDashboardBrandHeader({super.key, this.notificationsAvailable = true});
+
+  final bool notificationsAvailable;
 
   @override
   Widget build(BuildContext context) {
@@ -391,7 +704,7 @@ class PremiumDashboardBrandHeader extends StatelessWidget {
         IconButton(
           key: const ValueKey('dashboard-notifications-action'),
           tooltip: _t(context, 'Notifications', 'Notifications', 'الإشعارات'),
-          onPressed: () => context.go('/notifications'),
+          onPressed: notificationsAvailable ? () => context.go('/notifications') : null,
           icon: const Icon(Icons.notifications_none_rounded),
           style: IconButton.styleFrom(
             minimumSize: const Size(48, 48),
@@ -406,8 +719,10 @@ class PremiumDashboardBrandHeader extends StatelessWidget {
 }
 
 class _LatestReadingCard extends StatelessWidget {
-  final LogEntryData? latest;
+  final bool hasReading;
   final DateTime? latestAt;
+  final VoidCallback? onAddReading;
+  final bool showUnit;
   final String display;
   final String unit;
   final String status;
@@ -416,8 +731,10 @@ class _LatestReadingCard extends StatelessWidget {
   final String locale;
 
   const _LatestReadingCard({
-    required this.latest,
+    required this.hasReading,
     required this.latestAt,
+    required this.onAddReading,
+    this.showUnit = true,
     required this.display,
     required this.unit,
     required this.status,
@@ -428,7 +745,7 @@ class _LatestReadingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasData = latest != null && latestAt != null;
+    final hasData = hasReading && latestAt != null;
     final timestampNeedsReview =
         latestAt != null && _readingTimestampNeedsReview(latestAt!);
     final freshness = latestAt == null
@@ -537,7 +854,7 @@ class _LatestReadingCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (latest != null) ...[
+              if (hasReading && showUnit) ...[
                 const SizedBox(width: 8),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 3),
@@ -601,7 +918,7 @@ class _LatestReadingCard extends StatelessWidget {
             width: double.infinity,
             height: 48,
             child: FilledButton.icon(
-              onPressed: () => context.go('/ajouter'),
+              onPressed: onAddReading,
               style: FilledButton.styleFrom(
                 backgroundColor: hasData
                     ? Colors.white
@@ -680,12 +997,16 @@ class _PremiumState extends StatelessWidget {
   final IconData? icon;
   final String title;
   final String body;
+  final bool notificationsAvailable;
+  final Widget? action;
 
   const _PremiumState({
     this.loading = false,
     this.icon,
     required this.title,
     required this.body,
+    this.notificationsAvailable = true,
+    this.action,
   });
 
   @override
@@ -702,7 +1023,10 @@ class _PremiumState extends StatelessWidget {
               padding: const EdgeInsets.all(22),
               child: Column(
                 children: [
-                  const PremiumDashboardBrandHeader(),
+                  PremiumDashboardBrandHeader(
+                    notificationsAvailable: notificationsAvailable,
+                  ),
+                  if (action != null) action!,
                   const Spacer(),
                   Container(
                     width: double.infinity,
@@ -761,8 +1085,12 @@ class _PremiumState extends StatelessWidget {
 
 class _EmptyPremiumDashboard extends StatelessWidget {
   final ScrollController? scrollController;
+  final bool d1;
+  final VoidCallback? onD1AddReading;
+  final Widget? d1Action;
 
-  const _EmptyPremiumDashboard({this.scrollController});
+  const _EmptyPremiumDashboard({this.scrollController, this.d1 = false,
+    this.onD1AddReading, this.d1Action});
 
   @override
   Widget build(BuildContext context) {
@@ -783,7 +1111,8 @@ class _EmptyPremiumDashboard extends StatelessWidget {
                   padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 20, 128),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
-                      const PremiumDashboardBrandHeader(),
+                      PremiumDashboardBrandHeader(notificationsAvailable: !d1),
+                      if (d1Action != null) d1Action!,
                       const SizedBox(height: 28),
                       Text(
                         _t(
@@ -873,7 +1202,7 @@ class _EmptyPremiumDashboard extends StatelessWidget {
                                 key: const ValueKey(
                                   'dashboard-first-reading-primary',
                                 ),
-                                onPressed: () => context.go('/ajouter'),
+                                onPressed: d1 ? onD1AddReading : () => context.go('/ajouter'),
                                 icon: const Icon(Icons.add_rounded, size: 20),
                                 label: Text(
                                   _t(
@@ -907,7 +1236,7 @@ class _EmptyPremiumDashboard extends StatelessWidget {
                                 key: const ValueKey(
                                   'dashboard-first-import-secondary',
                                 ),
-                                onPressed: () => context.go('/importer'),
+                                onPressed: d1 ? null : () => context.go('/importer'),
                                 icon: const Icon(
                                   Icons.upload_file_outlined,
                                   size: 18,
@@ -953,7 +1282,8 @@ class _EmptyPremiumDashboard extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 20),
-                      const DashboardMyRemindersCard(),
+                      if (d1) const _D1DashboardUnavailableNotice()
+                      else const DashboardMyRemindersCard(),
                     ]),
                   ),
                 ),

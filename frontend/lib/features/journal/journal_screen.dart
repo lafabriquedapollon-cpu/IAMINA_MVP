@@ -11,11 +11,25 @@ import '../../core/widgets/clinical_card.dart';
 import '../../core/widgets/mobile_page_header.dart';
 import '../../core/widgets/first_use_panel.dart';
 import 'journal_queries.dart';
+import 'd1_journal_measure_read_port.dart';
+import 'd1_journal_measure_screen.dart';
 import 'widgets/insulin_logging.dart';
 import 'widgets/personal_response_section.dart';
 
 class JournalScreen extends StatefulWidget {
-  const JournalScreen({super.key});
+  const JournalScreen({super.key}) : measurePort = null,
+       onMeasureBack = null, onMeasureLock = null, onMeasureFailure = null;
+  const JournalScreen.measures({
+    super.key,
+    required D1JournalMeasureReadPort this.measurePort,
+    required VoidCallback onBack,
+    required Future<void> Function() onLock,
+    required Future<void> Function(Object) onFailure,
+  }) : onMeasureBack = onBack, onMeasureLock = onLock, onMeasureFailure = onFailure;
+  final D1JournalMeasureReadPort? measurePort;
+  final VoidCallback? onMeasureBack;
+  final Future<void> Function()? onMeasureLock;
+  final Future<void> Function(Object)? onMeasureFailure;
 
   @override
   State<JournalScreen> createState() => _JournalScreenState();
@@ -38,6 +52,14 @@ class _JournalScreenState extends State<JournalScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final measurePort = widget.measurePort;
+    if (measurePort != null) {
+      return D1JournalMeasureScreen(
+        key: ObjectKey(measurePort), readPort: measurePort,
+        onBack: widget.onMeasureBack!, onLock: widget.onMeasureLock!,
+        onFailure: widget.onMeasureFailure!,
+      );
+    }
     final db = Provider.of<AppDatabase>(context, listen: false);
     final profile = context.watch<PatientProfileData?>();
     final unit = profile?.unitPreference ?? 'mg/dL';

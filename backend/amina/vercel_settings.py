@@ -13,32 +13,39 @@ from .vercel_environment import is_vercel_production, validate_vercel_database_i
 if DEBUG:  # noqa: F405
     raise ValueError("IAMINA Vercel backend requires DEBUG=False")
 
-_database_url = os.environ.get("DATABASE_URL", "").strip()
-if not _database_url:
-    raise ValueError("DATABASE_URL is required on Vercel; SQLite fallback is forbidden")
+from core.d1_registration_configuration import configure as _configure_d1_registration
 
-_database_scheme = urlparse(_database_url).scheme.lower()
-if _database_scheme not in {"postgres", "postgresql"}:
-    raise ValueError("IAMINA Vercel backend requires PostgreSQL DATABASE_URL")
+_d1_registration = _configure_d1_registration()
+if _d1_registration:
+    # Protected native/rights uses only the three pinned explicit aliases. No legacy
+    # owner/default ORM, database fallback, or provider cache is available.
+    DATABASES = {"default": {"ENGINE": "django.db.backends.dummy"}}
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
+    SECRET_KEY_FALLBACKS = []
+else:
+    _database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not _database_url:
+        raise ValueError("DATABASE_URL is required on Vercel; SQLite fallback is forbidden")
 
-validate_vercel_database_identity(_database_url)
+    _database_scheme = urlparse(_database_url).scheme.lower()
+    if _database_scheme not in {"postgres", "postgresql"}:
+        raise ValueError("IAMINA Vercel backend requires PostgreSQL DATABASE_URL")
 
-# Every IAMINA development target on Vercel must remain confined while
-# release authority is absent. Preview DB identity is necessary but is not
-# admission authority. The validated target names above include production,
-# preview and development. Missing mode defaults to quarantine; an explicit
-# incompatible mode is a boot error. Local laboratory settings are unchanged.
-if os.environ.get("IAMINA_ENV", "").strip().lower() == "development":
-    IAMINA_D1_HTTP_MODE = os.environ.get("IAMINA_D1_HTTP_MODE", "quarantine")
-    if IAMINA_D1_HTTP_MODE != "quarantine":
-        raise ValueError("IAMINA Vercel development target requires D1 HTTP quarantine")
+    validate_vercel_database_identity(_database_url)
 
-DATABASES = {  # noqa: F405
-    "default": dj_database_url.parse(
-        _database_url,
-        conn_max_age=0,
-    )
-}
+    # Preserve main's all-hosted-development quarantine when the separately
+    # protected Review binding is dormant or absent. Never widen admission.
+    if os.environ.get("IAMINA_ENV", "").strip().lower() == "development":
+        IAMINA_D1_HTTP_MODE = os.environ.get("IAMINA_D1_HTTP_MODE", "quarantine")
+        if IAMINA_D1_HTTP_MODE != "quarantine":
+            raise ValueError("IAMINA Vercel development target requires D1 HTTP quarantine")
+
+    DATABASES = {  # noqa: F405
+        "default": dj_database_url.parse(
+            _database_url,
+            conn_max_age=0,
+        )
+    }
 
 
 def _require_https_origins(name: str, origins: list[str]) -> None:
@@ -150,3 +157,52 @@ if _vercel_url:
         ALLOWED_HOSTS.append(_vercel_url)  # noqa: F405
 
 # The stable production alias remains explicit through ALLOWED_HOSTS env.
+
+# Exact protected Review registration is separately dormant. No aliases are
+# constructed, no DSN is read and no HTTP transport is enabled by default.
+D1_REGISTRATION_HTTP_ENABLED = bool(_d1_registration)
+D1_NATIVE_REVIEW_ENABLED = False
+D1_RIGHTS_PROTECTED_REVIEW = False
+D1_RIGHTS_PRODUCT_ADMITTED = False
+D1_RIGHTS_RUNTIME_LOGIN_RATE_ADMITTED = False
+D1_RIGHTS_RUNTIME_ACL_ADMITTED = False
+D1_RIGHTS_OTHER_WRITERS_CLOSED = False
+if D1_REGISTRATION_HTTP_ENABLED:
+    D1_NATIVE_REVIEW_ENABLED = _d1_registration["native_enabled"]
+    if D1_NATIVE_REVIEW_ENABLED:
+        IAMINA_D1_WEBAUTHN_HTTP_ENABLED = True
+        IAMINA_D1_PRODUCT_INITIAL_ENABLED = True
+        IAMINA_D1_PRODUCT_HTTP_ENABLED = True
+        if _d1_registration.get("rights_enabled") is not True:
+            raise ValueError("IAMINA protected rights binding refused")
+        D1_RIGHTS_PROTECTED_REVIEW = True
+        D1_RIGHTS_PRODUCT_ADMITTED = True
+        D1_RIGHTS_RUNTIME_LOGIN_RATE_ADMITTED = True
+        D1_RIGHTS_RUNTIME_ACL_ADMITTED = True
+        D1_RIGHTS_OTHER_WRITERS_CLOSED = True
+        D1_RIGHTS_RUNTIME_ROLE = "iamina_d1_rights_v1"
+        D1_RIGHTS_NATIVE_ROLE = "iamina_d1_native_v1"
+        D1_RIGHTS_RUNTIME_ROLE_OID = _d1_registration["rights_oid"]
+        D1_RIGHTS_NATIVE_ROLE_OID = _d1_registration["native_oid"]
+        D1_RIGHTS_RUNTIME_ACL_SHA256 = _d1_registration["runtime_scope_sha"]
+        D1_RIGHTS_DEV_OWNER_REFERENCES = _d1_registration["rights_refs"]
+    DATABASES.update(_d1_registration["databases"])
+    from core import d1_erasure_r2_bound_db as _d1_r2_db
+    _d1_r2_db.verify_build_pin()
+    if _d1_r2_db.BINDING_APPROVED is True:
+        DATABASES.update(_d1_r2_db.configure(_d1_registration["ca"],("request","status")))
+    del _d1_r2_db
+    D1_REGISTRATION_BACKEND_HOST = _d1_registration["host"]
+    D1_REGISTRATION_DIRECT_HOST = _d1_registration["direct"]
+    D1_REGISTRATION_CA_PATH = _d1_registration["ca"]
+    D1_REGISTRATION_RELAY = _d1_registration["relay"]
+    if D1_REGISTRATION_BACKEND_HOST not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(D1_REGISTRATION_BACKEND_HOST)
+    CSRF_COOKIE_NAME = "csrftoken"
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_HTTPONLY = True
+    CSRF_COOKIE_SAMESITE = "Strict"
+    CSRF_COOKIE_PATH = "/"
+    CSRF_COOKIE_DOMAIN = None
+    CSRF_USE_SESSIONS = False
+    del _d1_registration

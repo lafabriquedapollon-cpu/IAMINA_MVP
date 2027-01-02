@@ -21,6 +21,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
 from django.db import DatabaseError, connection, transaction
 
+from core.d1_native_review_db import native_connection, native_manager, native_review_enabled, verify_native_transaction
 from core.d1_vault_inventory import InventoryRefused, _record_negative_locked
 from core.models import BasePatientProfile, D1SessionChallenge
 from core.native_auth import NativeTokenError, decode_native_identity
@@ -71,19 +72,28 @@ def _require_identity_invalidation(cursor, users):
 
 def _locked(owner_id, work):
     _require(type(owner_id) is int and 0 < owner_id <= 2**53 - 1)
-    _require(connection.vendor == "postgresql" and connection.get_autocommit()
-             and not connection.in_atomic_block)
+    db = native_connection()
+    _require(db.vendor == "postgresql" and db.get_autocommit()
+             and not db.in_atomic_block)
     users = get_user_model()
     try:
-        with transaction.atomic(durable=True):
-            with connection.cursor() as cursor:
+        with transaction.atomic(using=db.alias, durable=True):
+            with db.cursor() as cursor:
                 cursor.execute("SET LOCAL synchronous_commit = on")
                 cursor.execute("SET LOCAL lock_timeout = '2s'")
                 cursor.execute("SET LOCAL statement_timeout = '4s'")
                 _require_identity_invalidation(cursor, users)
+            verify_native_transaction(db)
             # Account changes lock User first; revocation serializes on profile.
-            user = users.objects.select_for_update().get(pk=owner_id)
-            profile = BasePatientProfile.objects.select_for_update().get(patient_id=owner_id)
+            uq = native_manager(users).select_for_update()
+            pq = native_manager(BasePatientProfile).select_for_update()
+            if native_review_enabled():
+                uq = uq.only("id", "password", "is_active", "is_staff", "is_superuser")
+                pq = pq.only("id", "patient_id", "firebase_uid", "auth_token_version")
+            user = uq.get(pk=owner_id)
+            profile = pq.get(patient_id=owner_id)
+            if native_review_enabled():
+                _require(not user.is_staff and not user.is_superuser)
             _require(user.is_active and user.has_usable_password()
                      and not profile.firebase_uid)
             result = work(user, profile)
@@ -94,7 +104,7 @@ def _locked(owner_id, work):
 
 
 def _now():
-    with connection.cursor() as cursor:
+    with native_connection().cursor() as cursor:
         cursor.execute("SELECT clock_timestamp()")
         return cursor.fetchone()[0]
 
@@ -135,6 +145,7 @@ def _session_digest(token, user, profile, *, origin=None):
 
 def _begin(owner_id, password, public_key, scope, *, native_token=None, origin=None):
     """Recheck native password and persist the exact permitted scope."""
+    _require(not native_review_enabled())  # historical proof is not a Review lifecycle route
     _require(scope in (_PROBE, _HOLD))
     _require(type(password) is str and 0 < len(password) <= 1024)
     _public_key(public_key)
@@ -167,6 +178,7 @@ def begin_vault_hold(owner_id, password, public_key):
 
 def _consume(owner_id, nonce, signature, scope, *, native_token=None, origin=None):
     """Consume the exact scope and its fixed effect in one durable transaction."""
+    _require(not native_review_enabled())  # no Review probe/hold route
     _require(scope in (_PROBE, _HOLD))
     _require(type(nonce) is str and _NONCE.fullmatch(nonce) is not None)
     _require(type(signature) is bytes and len(signature) == 64)
